@@ -16,7 +16,7 @@ import { StudyPlanRecord } from '../../database/entities/study-plan-record.entit
 import { ContentsService } from '../contents/contents.service';
 import { GenerateCoursePackTool } from '../ai/agent/tools/generate-course-pack';
 import { GenerateActivityTool } from '../ai/agent/tools/generate-activity';
-import { isActivityType, type ActivityType } from '../../agent-framework/core/types/tool-metadata';
+import { type ActivityType } from '../../agent-framework/core/types/tool-metadata';
 import { AiService } from '../ai/ai.service';
 import { AssignmentService } from '../assignment/assignment.service';
 import { LearningTrackerService } from './learning-tracker.service';
@@ -38,9 +38,15 @@ import {
   sanitizeSceneDocument,
   type LessonSceneDocument,
 } from './lesson-scene';
-import { getCoursePackCurriculumSeed } from './course-curriculum-fallback';
-import { getDomainStepPlan, type LessonDomain, type OutputModuleType } from './domain-step-plan';
+import type { LessonDomain } from './domain-step-plan';
 import { pickPracticeActivityType } from '../../common/learning/practice-type-pool';
+import { buildFallbackActivity as buildFallbackActivityPayload } from './deterministic-activity';
+import {
+  assembleStructuredLesson,
+  type LessonQualityInfo,
+  type LessonStep,
+  type StructuredLessonContent,
+} from './lesson-assembler';
 import { bankRecordResults } from '../../common/activity/question-bank-registry';
 
 type AgeGroup = '3-4' | '5-6';
@@ -89,45 +95,7 @@ export interface CompleteStepParams {
   interactionData?: Record<string, any>;
 }
 
-interface LessonStep {
-  id: string;
-  label: string;
-  icon: string;
-  order: number;
-  module: {
-    type: string;
-    [key: string]: any;
-  };
-  assignmentId?: number;
-}
 
-interface StructuredLessonContent {
-  type: 'structured_lesson';
-  version: 1;
-  topic: string;
-  ageGroup: AgeGroup;
-  domain?: LessonDomain;
-  summary: string;
-  outcomes: string[];
-  sourceCoursePackId: number | null;
-  steps: LessonStep[];
-  parentGuide: {
-    beforeClass: string[];
-    duringClass: string[];
-    afterClass: string[];
-  };
-  generatedAt: string;
-  quality?: LessonQualityInfo;
-}
-
-interface LessonQualityInfo {
-  score: number;
-  passed: boolean;
-  warning: boolean;
-  issues: string[];
-  suggestions: string[];
-  breakdown?: Record<string, number>;
-}
 
 interface ModifyLessonDraftOptions {
   stepId?: string;
@@ -1312,301 +1280,16 @@ export class LessonContentService implements OnModuleInit {
       outcomes: string[];
     },
   ): StructuredLessonContent {
-    const modules = coursePack.modules || {};
-    const parentGuide = coursePack.parentGuide || {};
-    const domain = ((coursePack.domain as LessonDomain) ||
-      meta.domain ||
-      'language') as LessonDomain;
-    const plan = getDomainStepPlan(domain);
-    const watchScene = this.resolveWatchScene(coursePack, meta.topic, domain);
-    // 外层 activityType 必须跟随实际题型数据，否则渲染端按外层类型取题会拿到空题
-    const dataType = practiceData?.type;
-    const practiceType = isActivityType(dataType)
-      ? dataType
-      : this.resolveGameType(domain);
-    const practiceScene = this.resolvePracticeScene(
-      coursePack,
-      practiceData,
-      practiceType,
-      meta.topic,
-    );
-
-    const steps: LessonStep[] = [
-      {
-        id: 'watch',
-        label: '看',
-        icon: 'eye',
-        order: 1,
-        module: {
-          type: 'video',
-          scene: watchScene,
-          visualStory: coursePack.visualStory || {},
-          videoLesson: coursePack.videoLesson || {},
-        },
-      },
-      {
-        id: 'read',
-        label: plan.step2.label,
-        icon: plan.step2.icon,
-        order: 2,
-        module: {
-          type: 'reading',
-          reading: modules.reading || {},
-        },
-      },
-      this.buildOutputStep(coursePack, plan.step3, meta.topic),
-      {
-        id: 'practice',
-        label: '练',
-        icon: 'gamepad',
-        order: 4,
-        module: {
-          type: 'game',
-          scene: practiceScene,
-          game: {
-            activityType: practiceType,
-            activityData: practiceData || {},
-          },
-        },
-      },
-    ];
-
-    return {
-      type: 'structured_lesson',
-      version: 1,
-      topic: meta.topic,
-      ageGroup: meta.ageGroup,
-      domain,
-      summary: meta.summary || `围绕${meta.topic}的四步综合课程`,
-      outcomes: meta.outcomes || [],
-      sourceCoursePackId: null,
-      steps,
-      parentGuide: {
-        beforeClass: parentGuide.beforeClass || [],
-        duringClass: parentGuide.duringClass || [],
-        afterClass: parentGuide.afterClass || [],
-      },
-      generatedAt: new Date().toISOString(),
-    };
-  }
-
-  private buildOutputStep(
-    coursePack: Record<string, any>,
-    plan: { label: string; icon: string; moduleType: OutputModuleType },
-    topic: string,
-  ): LessonStep {
-    const modules = coursePack.modules || {};
-    const base = { id: 'write', label: plan.label, icon: plan.icon, order: 3 };
-
-    if (plan.moduleType === 'drawing') {
-      const drawing = sanitizeDrawingModule(modules.drawing || coursePack.drawing, topic);
-      return {
-        ...base,
-        module: {
-          type: 'drawing',
-          scene: this.resolveDrawingScene(coursePack, drawing, topic),
-          drawing,
-        },
-      };
-    }
-
-    if (plan.moduleType === 'roleplay') {
-      const roleplay = sanitizeRoleplayModule(modules.roleplay || coursePack.roleplay, topic);
-      return {
-        ...base,
-        module: {
-          type: 'roleplay',
-          scene: this.resolveRoleplayScene(coursePack, roleplay, topic),
-          roleplay,
-        },
-      };
-    }
-
-    if (plan.moduleType === 'experiment') {
-      const experiment = sanitizeExperimentModule(
-        modules.experiment || coursePack.experiment,
-        topic,
-      );
-      return {
-        ...base,
-        module: {
-          type: 'experiment',
-          scene: this.resolveExperimentScene(coursePack, experiment, topic),
-          experiment,
-        },
-      };
-    }
-
-    return {
-      ...base,
-      module: {
-        type: 'writing',
-        scene: this.resolveWriteScene(coursePack, topic),
-        writing: modules.writing || {},
-      },
-    };
-  }
-
-  private resolveGameType(domain: string): ActivityType {
-    const map: Record<string, ActivityType> = {
-      language: 'fill_blank',
-      math: 'quiz',
-      science: 'connection',
-    };
-    return map[domain] || 'matching';
+    return assembleStructuredLesson(coursePack, practiceData, meta);
   }
 
   private buildFallbackActivity(
     type: string,
     topic: string,
     ageGroup: string,
-    domain?: LessonDomain,
+    domain?: string,
   ): Record<string, any> {
-    const curriculumSeed =
-      ageGroup === '3-4' || ageGroup === '5-6'
-        ? getCoursePackCurriculumSeed({ topic, ageGroup, domain })
-        : null;
-
-    // 题型池会选到没有静态兜底的类型（tap_target 等）；降级到有种子的连线或测评，
-    // 保证兜底 payload 与 type 字段始终匹配（assembleLesson 跟随 data.type）。
-    if (!['quiz', 'matching', 'connection', 'fill_blank'].includes(type)) {
-      type = curriculumSeed?.matchingPairs?.length ? 'connection' : 'quiz';
-    }
-
-    if (type === 'quiz') {
-      const quizItems = curriculumSeed?.quizItems?.length
-        ? curriculumSeed.quizItems.slice(0, 3)
-        : [];
-
-      return {
-        type: 'quiz',
-        title: `${topic} 测评`,
-        topic,
-        ageGroup,
-        questions:
-          quizItems.length > 0
-            ? quizItems.map((item, index) => ({
-                question: item.question,
-                options: item.options,
-                correctIndex: Math.max(
-                  0,
-                  item.options.findIndex((option) => option === item.answer),
-                ),
-                explanation: curriculumSeed?.outcomes?.[index] || `${topic}包含很多有趣的内容`,
-              }))
-            : [
-                {
-                  question: `关于${topic}，你学到了什么？`,
-                  options: ['新知识', '新技能', '新发现', '全部都是'],
-                  correctIndex: 3,
-                  explanation: `${topic}包含很多有趣的内容`,
-                },
-                {
-                  question: `你觉得${topic}最有趣的地方是？`,
-                  options: ['观察', '动手', '思考', '分享'],
-                  correctIndex: 0,
-                  explanation: '每个人都可以有自己的发现',
-                },
-                {
-                  question: `今天学习${topic}后，你记住了什么？`,
-                  options: ['一个关键词', '一个故事', '一个游戏', '以上都有'],
-                  correctIndex: 3,
-                  explanation: '学习可以有很多收获',
-                },
-              ],
-      };
-    }
-
-    if (type === 'matching') {
-      const pairs = curriculumSeed?.matchingPairs?.length
-        ? curriculumSeed.matchingPairs.slice(0, 4).map((pair, index) => ({
-            id: `p${index + 1}`,
-            left: pair.left,
-            right: pair.right,
-          }))
-        : [];
-
-      return {
-        type: 'matching',
-        title: `${topic} 配对游戏`,
-        topic,
-        ageGroup,
-        leftTitle: '概念',
-        rightTitle: '对应',
-        pairs:
-          pairs.length > 0
-            ? pairs
-            : [
-                { id: 'p1', left: `${topic} 概念1`, right: '对应内容1' },
-                { id: 'p2', left: `${topic} 概念2`, right: '对应内容2' },
-                { id: 'p3', left: `${topic} 概念3`, right: '对应内容3' },
-              ],
-      };
-    }
-
-    if (type === 'connection') {
-      const pairs = curriculumSeed?.matchingPairs?.length
-        ? curriculumSeed.matchingPairs.slice(0, 4)
-        : [];
-      const leftItems = pairs.map((pair, index) => ({
-        id: `l${index + 1}`,
-        label: pair.left,
-      }));
-      const rightItems = pairs.map((pair, index) => ({
-        id: `r${index + 1}`,
-        label: pair.right,
-      }));
-      const connections = pairs.map((pair, index) => ({
-        left: `l${index + 1}`,
-        right: `r${index + 1}`,
-      }));
-
-      if (pairs.length > 0) {
-        return {
-          type: 'connection',
-          title: `${topic} 连线练习`,
-          topic,
-          ageGroup,
-          leftTitle: '概念',
-          rightTitle: '对应',
-          leftItems,
-          rightItems,
-          connections,
-        };
-      }
-    }
-
-    if (type === 'fill_blank') {
-      const quizItems = curriculumSeed?.quizItems?.length
-        ? curriculumSeed.quizItems.slice(0, 3)
-        : [];
-      const sentences = quizItems
-        .map((item, index) => {
-          const answer = item.answer;
-          if (!answer || !item.question.includes(answer)) return null;
-          return {
-            id: `s${index + 1}`,
-            text: item.question.replace(answer, '___'),
-            answer,
-            options: item.options,
-            hint: curriculumSeed?.outcomes?.[index] || `${topic}小提示`,
-          };
-        })
-        .filter(Boolean);
-
-      if (sentences.length > 0) {
-        return {
-          type: 'fill_blank',
-          title: `${topic} 填空练习`,
-          topic,
-          ageGroup,
-          sentences,
-        };
-      }
-    }
-
-    // connection/fill_blank 在缺少种子数据时会落到这里；统一降级为合法 quiz。
-    return this.buildFallbackActivity('quiz', topic, ageGroup, domain);
+    return buildFallbackActivityPayload(type, topic, ageGroup, domain);
   }
 
   private parseJson(text: string): Record<string, any> | null {
@@ -1635,95 +1318,6 @@ export class LessonContentService implements OnModuleInit {
     }
 
     return null;
-  }
-
-  private resolveWatchScene(
-    coursePack: Record<string, any>,
-    topic: string,
-    domain?: string,
-  ): LessonSceneDocument {
-    return (
-      sanitizeSceneDocument(coursePack?.watch?.scene, 'watch', 'playback') ||
-      deriveWatchSceneDocument(
-        {
-          visualStory: coursePack.visualStory || {},
-          videoLesson: coursePack.videoLesson || {},
-        },
-        topic,
-        domain || coursePack.domain,
-      )
-    );
-  }
-
-  private resolveWriteScene(coursePack: Record<string, any>, topic: string): LessonSceneDocument {
-    return (
-      sanitizeSceneDocument(
-        coursePack?.write?.scene || coursePack?.modules?.writing?.scene,
-        'write',
-        'guided_trace',
-      ) || deriveWriteSceneDocument(coursePack?.modules?.writing || {}, topic)
-    );
-  }
-
-  private resolveDrawingScene(
-    coursePack: Record<string, any>,
-    drawing: ReturnType<typeof sanitizeDrawingModule>,
-    topic: string,
-  ): LessonSceneDocument {
-    return (
-      sanitizeSceneDocument(
-        coursePack?.draw?.scene || coursePack?.modules?.drawing?.scene,
-        'draw',
-        'free_draw',
-      ) || deriveDrawingSceneDocument(drawing, topic)
-    );
-  }
-
-  private resolveRoleplayScene(
-    coursePack: Record<string, any>,
-    roleplay: ReturnType<typeof sanitizeRoleplayModule>,
-    topic: string,
-  ): LessonSceneDocument {
-    return (
-      sanitizeSceneDocument(
-        coursePack?.roleplay?.scene || coursePack?.modules?.roleplay?.scene,
-        'roleplay',
-        'dialogue',
-      ) || deriveRoleplaySceneDocument(roleplay, topic)
-    );
-  }
-
-  private resolveExperimentScene(
-    coursePack: Record<string, any>,
-    experiment: ReturnType<typeof sanitizeExperimentModule>,
-    topic: string,
-  ): LessonSceneDocument {
-    return (
-      sanitizeSceneDocument(
-        coursePack?.experiment?.scene || coursePack?.modules?.experiment?.scene,
-        'experiment',
-        'simulation',
-      ) || deriveExperimentSceneDocument(experiment, topic)
-    );
-  }
-
-  private resolvePracticeScene(
-    coursePack: Record<string, any>,
-    practiceData: Record<string, any> | null,
-    activityType: ActivityType,
-    topic: string,
-  ): LessonSceneDocument {
-    return (
-      sanitizeSceneDocument(coursePack?.practice?.scene, 'practice', 'activity_shell') ||
-      derivePracticeSceneDocument(
-        activityType,
-        (practiceData || {
-          type: activityType,
-          title: `${topic} 互动练习`,
-        }) as any,
-        topic,
-      )
-    );
   }
 
   private mergeModifiedLesson(

@@ -3,9 +3,10 @@ import { DatabaseSeederService } from '../../src/database/seeds/seeder.service';
 describe('DatabaseSeederService', () => {
   const originalNodeEnv = process.env.NODE_ENV;
   let userRepository: any;
+  let contentRepository: any;
   let service: DatabaseSeederService;
   let seedUsers: jest.SpyInstance;
-  let seedContents: jest.SpyInstance;
+  let syncContents: jest.SpyInstance;
   let logSpy: jest.SpyInstance;
 
   const setNodeEnv = (value?: string) => {
@@ -18,11 +19,16 @@ describe('DatabaseSeederService', () => {
       count: jest.fn().mockResolvedValue(0),
       save: jest.fn(),
     };
-    const contentRepository = { count: jest.fn(), save: jest.fn() };
-    service = new DatabaseSeederService(userRepository, contentRepository as any);
+    contentRepository = {
+      findOne: jest.fn().mockResolvedValue(null),
+      save: jest.fn().mockResolvedValue(undefined),
+      update: jest.fn().mockResolvedValue(undefined),
+    };
+    service = new DatabaseSeederService(userRepository, contentRepository);
     seedUsers = jest.spyOn(service as any, 'seedUsers').mockResolvedValue(undefined);
-    seedContents = jest.spyOn(service as any, 'seedContents').mockResolvedValue(undefined);
+    syncContents = jest.spyOn(service as any, 'syncContents').mockResolvedValue(undefined);
     logSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
@@ -37,7 +43,7 @@ describe('DatabaseSeederService', () => {
 
     expect(seedUsers).not.toHaveBeenCalled();
     // Curriculum content is still seeded so a fresh deployment is usable.
-    expect(seedContents).toHaveBeenCalledTimes(1);
+    expect(syncContents).toHaveBeenCalledTimes(1);
   });
 
   it('seeds demo accounts outside production', async () => {
@@ -45,15 +51,35 @@ describe('DatabaseSeederService', () => {
     await service.seed();
 
     expect(seedUsers).toHaveBeenCalledTimes(1);
-    expect(seedContents).toHaveBeenCalledTimes(1);
+    expect(syncContents).toHaveBeenCalledTimes(1);
   });
 
-  it('skips everything when users already exist', async () => {
+  it('skips demo users but still syncs curriculum when users already exist', async () => {
     setNodeEnv('production');
     userRepository.count.mockResolvedValue(1);
     await service.seed();
 
     expect(seedUsers).not.toHaveBeenCalled();
-    expect(seedContents).not.toHaveBeenCalled();
+    expect(syncContents).toHaveBeenCalledTimes(1);
+  });
+
+  it('syncs default courses as structured lessons', async () => {
+    (service as any).syncContents = DatabaseSeederService.prototype['syncContents'];
+
+    await (service as any).syncContents();
+
+    expect(contentRepository.save).toHaveBeenCalled();
+    const payloads = contentRepository.save.mock.calls.map((call: any[]) => call[0]);
+    expect(payloads.length).toBeGreaterThan(0);
+    for (const payload of payloads) {
+      expect(payload.contentType).toBe('structured_lesson');
+      expect(payload.content.type).toBe('structured_lesson');
+      expect(payload.content.steps.map((step: any) => step.id)).toEqual([
+        'watch',
+        'read',
+        'write',
+        'practice',
+      ]);
+    }
   });
 });

@@ -59,6 +59,7 @@ import { PROP_LABELS, matchLegacyProps } from './video/prop-lexicon';
 import { isPropDeclarationEnabled, normalizeDeclaredProps } from './video/prop-contract';
 import { attachPropArt, resolveLessonPropArt, type ScenePropEntry } from './video/prop-resolver';
 import { STAGE_TEMPLATE_FILES } from './video/stage-template';
+import { SNAIL_SHELL_STUDY_STAGE_SOURCE } from './video/snail-shell-study-source';
 import {
   ageMotionProfile,
   beatWindows,
@@ -271,6 +272,10 @@ export class VideoGenerationAgentService {
       {
         path: 'GeneratedLesson.tsx',
         content: this.buildGeneratedLessonTsx(),
+      },
+      {
+        path: 'character/SnailShellStudyStage.tsx',
+        content: SNAIL_SHELL_STUDY_STAGE_SOURCE,
       },
       // 渲染层源码：姿态中枢 + 2D 角色 + 3D 舞台。
       // 单独成文件而不是塞进 GeneratedLesson 模板里：这几份是组件与运动学代码，
@@ -760,8 +765,18 @@ export class VideoGenerationAgentService {
             `无法串演（${composed.dropped.join('/')}），只播「${composed.primary.verb}」及之前的地面动作`,
         );
       }
+      const payloadScene = Array.isArray(payload?.watchScene?.scenes)
+        ? payload.watchScene.scenes[index]
+        : undefined;
       const template =
-        this.toText(scene?.animationTemplate?.id || scene?.animationTemplate) ||
+        this.toText(
+          scene?.animationTemplate?.id ||
+          scene?.animationTemplate ||
+          scene?.visual?.templateId ||
+          payloadScene?.animationTemplate?.id ||
+          payloadScene?.animationTemplate ||
+          payloadScene?.visual?.templateId,
+        ) ||
         (assetKey !== 'topic'
           ? `science.animal-${action === 'rest' ? 'habitat' : 'abilities'}`
           : 'dynamic.story-scene');
@@ -771,18 +786,14 @@ export class VideoGenerationAgentService {
       // 画真实的「红+黄=橙」而不是通用单色同心圆。
       // 最后一档从 payload.watchScene 按场景索引兜底——agent 重写的 storyboard
       // 常常丢掉 params，但原始课程 JSON 里一定带着混色对。
-      const payloadScene = Array.isArray(payload?.watchScene?.scenes)
-        ? payload.watchScene.scenes[index]
-        : undefined;
-      const rawTemplateParams =
-        (scene?.animationTemplate && typeof scene.animationTemplate === 'object'
-          ? scene.animationTemplate.params
-          : undefined) ||
-        scene?.animationParams ||
-        scene?.visual?.templateParams ||
-        payloadScene?.visual?.templateParams ||
-        payloadScene?.animationParams ||
-        undefined;
+      const rawTemplateParams = [
+        scene?.animationTemplate?.params,
+        scene?.animationParams,
+        scene?.visual?.templateParams,
+        payloadScene?.animationTemplate?.params,
+        payloadScene?.visual?.templateParams,
+        payloadScene?.animationParams,
+      ].find((value) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length > 0);
       const mixPairs = this.normalizeMixPairs(rawTemplateParams);
 
       // QA 参数修复轮会往分镜写显式覆盖；旧分镜无这两个字段，推导行为不变
@@ -1133,6 +1144,9 @@ export class VideoGenerationAgentService {
                   hasAnimal: !!animalConfig,
                 }),
         template,
+        ...(rawTemplateParams ? { templateParams: rawTemplateParams } : {}),
+        caption: onScreenText,
+        whiteboard: scene?.whiteboard || scene?.visual?.whiteboard || payloadScene?.whiteboard || undefined,
         // 渲染模板据此选领域专用画板（art→混色动画），并拿到归一化后的混色对
         domain: this.toText(payload?.domain, '') || undefined,
         mixPairs,
@@ -1396,6 +1410,8 @@ import {
   propSizeFor,
   type ScenePropGlyph,
 } from "./character/prop-art";
+import { AnimatedSceneRouter, isKnownAnimationTemplate } from "./scenes/animated/AnimatedSceneRouter";
+import type { AnimationTemplateId, TeachingSlide } from "./data/topic-video";
 
 const ANIMAL_EMOJI_MAP: Record<string, string> = ${JSON.stringify(ANIMAL_EMOJI_MAP)};
 const VECTOR_ANIMAL_IDS: string[] = ${JSON.stringify(VECTOR_ANIMAL_IDS)};
@@ -1585,6 +1601,10 @@ type GeneratedScene = {
   durationFrames: number;
   accentColor: string;
   domain?: string;
+  template?: string;
+  templateParams?: Record<string, any>;
+  caption?: string;
+  whiteboard?: Record<string, any>;
   /** 归一化后的混色对 [{ a, b, result, aName, bName, resultName }]，仅 art.color-mixing 场景有 */
   mixPairs?: Array<{ a: string; b: string; result: string; aName: string; bName: string; resultName: string }>;
   visualAssets?: {
@@ -5002,6 +5022,26 @@ const SceneGraphStage: React.FC<{ scene: GeneratedScene; duration: number }> = (
 /** 转场时长：12 帧 = 0.4s，短到不打断讲解，长到能看清是"推上来" */
 const SCENE_SLIDE_FRAMES = 12;
 
+const NativeTemplateStage: React.FC<{ scene: GeneratedScene; duration: number }> = ({ scene, duration }) => (
+  <AnimatedSceneRouter
+    data={{
+      title: scene.title,
+      subtitle: scene.caption || scene.onScreenText,
+      bgColor: scene.backgroundStyle === "plain" ? "#FFFFFF" : scene.backgroundStyle === "environment" ? "#F7FFF9" : "#FCFEFF",
+      accentColor: scene.accentColor,
+      layout: "hero",
+      narration: scene.narration,
+      durationFrames: duration,
+      subtitlePages: scene.subtitlePages,
+      whiteboard: scene.whiteboard as TeachingSlide['whiteboard'],
+      animationTemplate: {
+        id: scene.template as AnimationTemplateId,
+        params: scene.templateParams || {},
+      },
+    }}
+  />
+);
+
 const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boolean }> = ({ scene, index, isLast }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -5087,6 +5127,10 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
   const hasGraph =
     !hasFigure && !hasInteraction && !!(scene.sceneGraph && scene.sceneGraph.nodes && scene.sceneGraph.nodes.length >= 2);
   const backgroundStyle = scene.backgroundStyle || "environment";
+  const hasNativeTemplate =
+    !!scene.template &&
+    isKnownAnimationTemplate(scene.template) &&
+    (scene.template !== "language.whiteboard-story" || !!scene.whiteboard);
   // 头像分支的取景盒子：贴地用底、离地 92%。徽章没有脚也没有地面，
   // 不算世界坐标，但它同样不能侵入标题带——位置与缩放都从这里来。
   const portrait = portraitFraming();
@@ -5208,9 +5252,10 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
         overflow: "hidden",
       }}
     >
-      <SceneBackground scene={scene} />
+      {!hasNativeTemplate ? <SceneBackground scene={scene} /> : null}
       {/* 地面阴影只在有地面的环境背景里成立；中性背景没有地面，投影会变成"悬空的黑影" */}
-      {backgroundStyle === "environment" ? <GroundShadow scene={scene} duration={duration} /> : null}
+      {!hasNativeTemplate && backgroundStyle === "environment" ? <GroundShadow scene={scene} duration={duration} /> : null}
+      {!hasNativeTemplate ? (
       <div
         style={{
           position: "absolute",
@@ -5235,6 +5280,7 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
           {sceneTitle}
         </div>
       </div>
+      ) : null}
       {scene.snailShellStudy ? (
         <SnailShellStudyStage
           mode={scene.snailShellStudy}
@@ -5249,6 +5295,8 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
           houseAnalogy={/房子|房间|house|room/i.test(scene.narration || "")}
           badgeVisible={!!(shellBeat && shellBeat.current && (shellBeat.current.reveal || []).indexOf("observer-badge") >= 0)}
         />
+      ) : hasNativeTemplate ? (
+        <NativeTemplateStage scene={scene} duration={duration} />
       ) : hasFigure ? (
         <FigureStage scene={scene} duration={duration} />
       ) : use3d && action3d ? (
@@ -5428,9 +5476,10 @@ export const GeneratedLesson: React.FC<GeneratedLessonProps> = ({ scenes }) => {
     }
 
     const joined = manifest.files.map((file) => file.content).join('\n');
+    const scannable = joined.replace(/https?:\/\/www\.w3\.org\/2000\/svg/g, '');
     const forbidden =
       /\bfrom\s+["'](?:fs|child_process|http|https|net|tls)["']|require\s*\(|fetch\s*\(|XMLHttpRequest|eval\s*\(|new\s+Function|https?:\/\//;
-    if (forbidden.test(joined)) {
+    if (forbidden.test(scannable)) {
       throw new Error('DYNAMIC_REMOTION_FORBIDDEN_CODE');
     }
 

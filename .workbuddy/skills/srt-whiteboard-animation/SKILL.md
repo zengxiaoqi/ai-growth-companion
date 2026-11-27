@@ -1,6 +1,16 @@
 ---
+id: srt-whiteboard-animation
 name: srt-whiteboard-animation
 description: 将 SRT 字幕做成暖米黄纸张底的白板手绘动画：读字幕→输出配图策略→确认后生成统一风格线稿→按叙事语义标注分区→预览台调整→渲染 MP4。编排沿用分区遮罩揭示（annotation.json / sequence / startMs / protectedRegions），但每个区域内的落墨换成 stream 的连续笔迹（骨架/网格 ink→color）。当用户提供 SRT 字幕并要求"字幕做成白板手绘/流式笔迹视频""SRT 生成白板动画""按字幕分镜画手绘"时触发。
+triggers: [白板动画, 手绘讲解, whiteboard, SRT 白板]
+variables:
+  - { name: imagePath, type: string, required: true, description: 工作目录内已确认的无文字源图 }
+  - { name: annotationPath, type: string, required: true, description: 工作目录内已确认的标注 JSON }
+  - { name: outputName, type: string, required: true, description: 成片文件名 }
+  - { name: ageGroup, type: string, required: false, defaultValue: "3-4", description: 目标年龄段 }
+  - { name: confirmed, type: boolean, required: true, description: 用户已明确确认最终标注与时序 }
+requiredTools: [renderWhiteboardVideo]
+ageGroups: ["3-4", "5-6"]
 ---
 
 # SRT 白板动画（mask 编排 + stream 画法）
@@ -17,6 +27,7 @@ description: 将 SRT 字幕做成暖米黄纸张底的白板手绘动画：读�
 | 画法 | 每区域 stream 连续笔迹：起笔 `ink`（铺线稿）→ 添彩 `color`（还原原色）；权重 `ink:color = 2:1`。 |
 | 笔迹路径 | `--ink-path grid`（网格，默认，稳）或 `skeleton`（骨架追踪，线稿清晰的插画更贴合）。 |
 | 上色风格 | `--color-fill contour-wipe`（轮廓扫描，默认）或 `brush`（沿轨迹刷）。 |
+| 背景匹配 | `--match-bg-threshold 28`（默认）；取值为 BGR 三通道差异之和，允许 `0-765`，`0` 可关闭背景替换。 |
 | 未绘制区域 | 区域的允许掩码 = 矩形 `region` 扣除「后续区域 + protectedRegions」；未开始区域完全隐藏。 |
 | 时长来源 | 每张图的 `sceneDurationMs` 来自该幕字幕的时间跨度（建议 25–35 秒/幕）。 |
 | 编辑框 | 预览台默认显示全部编号编辑框；编辑框不属于动画画面内容。 |
@@ -112,7 +123,7 @@ assets/whiteboard/<项目名>/
 
 ## 使用脚本
 
-所有渲染脚本用 skill 内 `.venv` 的解释器运行（依赖隔离）。
+所有渲染脚本用 skill 内 `.venv` 的解释器运行（依赖隔离）。Agent 创作入口需显式配置 `SRT_WHITEBOARD_AGENT_ENABLED=true`、`SRT_WHITEBOARD_WORK_DIR` 和可选的 `SRT_WHITEBOARD_PYTHON`；只有用户明确确认最终标注与时序后，才可调用 `renderWhiteboardVideo`。该工具不用于自动出课主链路。
 
 1. **准备环境**（首次或缺依赖时）：
    ```bash
@@ -131,9 +142,10 @@ assets/whiteboard/<项目名>/
 5. **渲染单幕成片**：
    ```bash
    <ENV_PY> scripts/render_stream_whiteboard.py <图片> <标注> <输出mp4> assets/drawing-hand.png \
-       [--ink-path grid|skeleton] [--color-fill contour-wipe|brush] [--total-ms <毫秒>]
+       [--ink-path grid|skeleton] [--color-fill contour-wipe|brush] [--total-ms <毫秒>] \
+       [--match-bg-threshold 28]
    ```
-   `--total-ms` 缺省时用标注里的 `sceneDurationMs`。末行输出 `OUTPUT=<路径>`。
+   `--total-ms` 缺省时用标注里的 `sceneDurationMs`。`--match-bg-threshold` 允许 `0-765`，默认 `28`；纹理背景斑驳时逐步提高，设为 `0` 可保留原图背景。末行输出 `OUTPUT=<路径>`。
 6. **多幕合并**：
    ```bash
    <ENV_PY> scripts/merge_scenes.py --inputs 幕1.mp4 幕2.mp4 幕3.mp4 --output final.mp4

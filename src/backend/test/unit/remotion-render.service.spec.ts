@@ -540,7 +540,9 @@ describe('RemotionRenderService', () => {
         },
         assets: [],
         durationFrames: 180,
-        sceneAssetSummary: [{ title: '老虎条纹', generatedVisual: 'tiger-showFeatures-forest-stripe' }],
+        sceneAssetSummary: [
+          { title: '老虎条纹', generatedVisual: 'tiger-showFeatures-forest-stripe' },
+        ],
       },
       path.join(os.tmpdir(), 'dynamic-remotion-cues.mp4'),
     );
@@ -619,7 +621,9 @@ describe('RemotionRenderService', () => {
         },
         assets: [],
         durationFrames: 180,
-        sceneAssetSummary: [{ title: '老虎条纹', generatedVisual: 'tiger-showFeatures-forest-stripe' }],
+        sceneAssetSummary: [
+          { title: '老虎条纹', generatedVisual: 'tiger-showFeatures-forest-stripe' },
+        ],
       },
       path.join(os.tmpdir(), 'dynamic-remotion-anchors.mp4'),
     );
@@ -758,6 +762,307 @@ describe('RemotionRenderService', () => {
       expect(slide.whiteboard.regions).toHaveLength(3);
       const last = slide.whiteboard.regions[2];
       expect(last.startFrame + last.durationFrames).toBeLessThanOrEqual(slide.durationFrames - 15);
+    } finally {
+      await service.cleanupNarrationFiles(result.inputProps);
+    }
+  });
+
+  it('focuses art steps by their headline without turning observation or coloring into one part', async () => {
+    const result = await service.resolveComposition(
+      {
+        topic: '画一朵花',
+        title: '跟我画一朵花',
+        domain: 'art',
+        ageGroup: '5-6',
+        visualStory: {
+          scenes: [
+            {
+              scene: '看看真正的花',
+              narration: '先看看真正的花：它有花瓣、花心、花茎和叶子。',
+              durationSec: 8,
+              animationTemplate: 'dynamic.story-scene',
+            },
+            {
+              scene: '第三步：画花瓣',
+              narration: '现在绕着花心画花瓣，一片挨着一片。',
+              durationSec: 8,
+              animationTemplate: 'dynamic.story-scene',
+            },
+            {
+              scene: '第五步：涂颜色',
+              narration: '花瓣涂成粉色，叶子涂成绿色，花心涂成黄色。',
+              durationSec: 8,
+              animationTemplate: 'dynamic.story-scene',
+            },
+          ],
+        },
+        videoLesson: {},
+      },
+      '5-6',
+    );
+
+    try {
+      const slides = result.inputProps.slides;
+      expect(slides[0].animationTemplate).toMatchObject({
+        id: 'language.story-scene',
+        params: { items: ['花'] },
+      });
+      expect(slides[1].animationTemplate).toMatchObject({
+        id: 'art.whiteboard-demo',
+        params: { drawingKind: 'flower', focus: 'petals' },
+      });
+      expect(slides[2].animationTemplate).toMatchObject({
+        id: 'language.story-scene',
+        params: { items: ['花'] },
+      });
+    } finally {
+      await service.cleanupNarrationFiles(result.inputProps);
+    }
+  });
+
+  it('adds focused growth and seed teaching cues without changing whole-flower scenes', () => {
+    const leaves = (service as any).resolveSceneAnimationTemplate(
+      {
+        title: '第四步：画新叶子',
+        narration: '花茎长大后，添上两片新叶子。',
+        animationTemplate: 'dynamic.story-scene',
+      },
+      'art',
+    );
+    const center = (service as any).resolveSceneAnimationTemplate(
+      {
+        title: '第四步：点出花心种子',
+        narration: '在花心点上种子。',
+        animationTemplate: 'dynamic.story-scene',
+      },
+      'art',
+    );
+    const wholeFlower = (service as any).resolveSceneAnimationTemplate(
+      {
+        title: '看看真正的花',
+        narration: '观察花瓣、叶子和花心。',
+        animationTemplate: 'dynamic.story-scene',
+      },
+      'art',
+    );
+
+    expect(leaves.params).toMatchObject({ focus: 'leaves', showGrowth: true });
+    expect(center.params).toMatchObject({ focus: 'center', showSeed: true });
+    expect(wholeFlower.id).toBe('language.story-scene');
+  });
+
+  it('keeps quick-course art explanations and object-form whiteboards on native templates', async () => {
+    const whiteboardParams = {
+      subject: '画一朵花',
+      drawingKind: 'flower',
+      steps: ['画一条长长的花茎', '添上两片叶子', '画一圈花瓣', '点出圆圆的花心'],
+      colors: ['#FF6B6B', '#4DABF7', '#FFD43B', '#6BCB77'],
+      lineColor: '#3B3228',
+      paper: '#F7F1E3',
+    };
+    const result = await service.resolveComposition(
+      {
+        topic: '画一朵花',
+        title: '跟小兔学画花',
+        summary: '小兔一步步教小朋友画花。',
+        domain: 'art',
+        ageGroup: '5-6',
+        visualStory: {
+          scenes: [
+            {
+              title: '小兔的画纸',
+              narration: '今天，小兔想自己画一朵花。',
+              durationSec: 8,
+              sceneRole: 'art-explanation',
+              performance: { actors: [{ id: 'rabbit', label: '小兔' }] },
+              visual: {
+                background: { type: 'indoor', themeColor: '#FFF8F0' },
+                items: whiteboardParams.steps.map((label) => ({ label })),
+              },
+            },
+            {
+              title: '白板示范：画一朵花',
+              narration: '今天我们来画一朵花。先画花茎，再画花瓣。',
+              durationSec: 18,
+              animationTemplate: { id: 'art.whiteboard-demo', params: whiteboardParams },
+              animationParams: whiteboardParams,
+              visual: {
+                templateId: 'art.whiteboard-demo',
+                templateParams: whiteboardParams,
+                background: { type: 'indoor', themeColor: '#F7F1E3' },
+              },
+            },
+            {
+              title: '先画圆圆的花心',
+              narration: '先在纸的中间画一个小圆圈，就是花心。',
+              durationSec: 8,
+              animationTemplate: { id: 'dynamic.story-scene', params: {} },
+              performance: { actors: [{ id: 'rabbit', label: '小兔' }] },
+            },
+            {
+              title: '花儿画好啦',
+              narration: '小兔把画送给妈妈，妈妈笑得好开心。',
+              durationSec: 8,
+              animationTemplate: 'dynamic.story-scene',
+              performance: {
+                actors: [
+                  { id: 'rabbit', label: '小兔' },
+                  { id: 'bear', label: '妈妈' },
+                ],
+              },
+            },
+          ],
+        },
+        videoLesson: {},
+      },
+      '5-6',
+    );
+
+    try {
+      const slides = result.inputProps.slides;
+      expect(slides).toHaveLength(4);
+      expect(slides[0].title).toBe('小兔的画纸');
+      expect(slides[0].animationTemplate?.id).toBe('art.explanation-card');
+      expect(slides[1].animationTemplate).toEqual({
+        id: 'art.whiteboard-demo',
+        params: whiteboardParams,
+      });
+      expect(slides[2].animationTemplate).toMatchObject({
+        id: 'art.whiteboard-demo',
+        params: { drawingKind: 'flower', focus: 'center' },
+      });
+      expect(slides[3].animationTemplate).toMatchObject({
+        id: 'language.story-scene',
+        params: { characters: ['rabbit', 'bear'], items: ['花'] },
+      });
+    } finally {
+      await service.cleanupNarrationFiles(result.inputProps);
+    }
+  });
+
+  it('uses timed narration for the procedural art whiteboard without requiring a raster asset', async () => {
+    const narration = '今天我们来画一朵花。先画花茎，再画花瓣，最后涂上颜色。';
+    const words = Array.from(narration).filter((ch) => ch !== '，' && ch !== '。');
+    voiceService.textToSpeechWithTiming.mockResolvedValue({
+      buffer: Buffer.alloc(30000),
+      wordBoundaries: words.map((text, index) => ({
+        text,
+        offset: Math.round(index * 0.25 * 1e7),
+        duration: Math.round(0.18 * 1e7),
+      })),
+      durationMs: 6200,
+    });
+
+    const result = await service.resolveComposition(
+      {
+        topic: '画一朵花',
+        title: '画一朵花',
+        summary: '',
+        ageGroup: '5-6',
+        watchScene: {
+          scenes: [
+            {
+              title: '白板示范',
+              narration,
+              durationSec: 18,
+              animationTemplate: 'art.whiteboard-demo',
+              animationParams: {
+                subject: '画一朵花',
+                drawingKind: 'flower',
+                steps: ['画花茎', '画叶子', '画花瓣', '点花心'],
+                colors: ['#FF6B6B', '#6BCB77', '#FFD43B'],
+              },
+            },
+          ],
+        },
+        visualStory: {},
+        videoLesson: {},
+      },
+      '5-6',
+    );
+
+    const slide = result.inputProps.slides[0];
+    try {
+      expect(voiceService.textToSpeech).not.toHaveBeenCalled();
+      expect(voiceService.textToSpeechWithTiming).toHaveBeenCalledWith(narration);
+      expect(slide.animationTemplate?.id).toBe('art.whiteboard-demo');
+      expect(slide.subtitlePages?.length).toBeGreaterThan(0);
+      expect(slide.whiteboard).toBeUndefined();
+      expect(slide.whiteboardAsset).toBeUndefined();
+    } finally {
+      await service.cleanupNarrationFiles(result.inputProps);
+    }
+  });
+
+  it.each([
+    {
+      templateId: 'math.whiteboard-explain',
+      topic: '5减3等于几',
+      kind: 'arithmetic',
+      operation: 'subtraction',
+      narration: '左边摆5个学具，再拿走3个学具，还剩2个。',
+    },
+    {
+      templateId: 'science.whiteboard-process',
+      topic: '磁铁为什么能吸住铁钉',
+      kind: 'magnet',
+      operation: undefined,
+      narration: '把铁钉靠近磁铁，铁钉会被吸住，木块不会被吸住。',
+    },
+  ])('uses timed narration for $templateId without a raster asset', async (fixture) => {
+    const words = Array.from(fixture.narration).filter((ch) => ch !== '，' && ch !== '。');
+    voiceService.textToSpeechWithTiming.mockResolvedValue({
+      buffer: Buffer.alloc(30000),
+      wordBoundaries: words.map((text, index) => ({
+        text,
+        offset: Math.round(index * 0.25 * 1e7),
+        duration: Math.round(0.18 * 1e7),
+      })),
+      durationMs: 6200,
+    });
+    const params = {
+      subject: fixture.topic,
+      kind: fixture.kind,
+      operation: fixture.operation,
+      steps: ['观察', '摆一摆', '说一说', '找结果'],
+    };
+
+    const result = await service.resolveComposition(
+      {
+        topic: fixture.topic,
+        title: fixture.topic,
+        summary: '',
+        ageGroup: '5-6',
+        watchScene: {
+          scenes: [
+            {
+              title: '白板讲解',
+              narration: fixture.narration,
+              durationSec: 18,
+              animationTemplate: fixture.templateId,
+              animationParams: params,
+            },
+          ],
+        },
+        visualStory: {},
+        videoLesson: {},
+      },
+      '5-6',
+    );
+
+    const slide = result.inputProps.slides[0];
+    try {
+      expect(voiceService.textToSpeech).not.toHaveBeenCalled();
+      expect(voiceService.textToSpeechWithTiming).toHaveBeenCalledWith(fixture.narration);
+      expect(slide.animationTemplate).toEqual({ id: fixture.templateId, params });
+      expect(slide.subtitlePages?.length).toBeGreaterThan(0);
+      expect(slide.subtitlePages?.flatMap((page: any) => page.tokens).join('')).toBe(
+        fixture.narration,
+      );
+      expect(slide.whiteboard).toBeUndefined();
+      expect(slide.whiteboardAsset).toBeUndefined();
+      expect(slide.bgColor).toBe('#F7F1E3');
+      expect(slide.items?.map((item: any) => item.label)).toEqual(params.steps);
     } finally {
       await service.cleanupNarrationFiles(result.inputProps);
     }

@@ -90,11 +90,65 @@ export function getGridPosition(
  * Convert a progress value (0-1) to a parabolic arc Y offset.
  * Useful for hopping/bouncing animations.
  */
-export function hopArc(
-  progress: number,
-  maxHeight: number,
-): number {
+export function hopArc(progress: number, maxHeight: number): number {
   return -4 * maxHeight * progress * (progress - 1);
+}
+
+export type DiscreteHopState = {
+  completedHops: number;
+  activeHopIndex: number;
+  progress: number;
+  isLanded: boolean;
+  arrivalFrame: number;
+};
+
+export function getDiscreteHopState(
+  frame: number,
+  startFrame: number,
+  fps: number,
+  hopCount: number,
+): DiscreteHopState {
+  const dwellFrames = Math.max(6, Math.round(fps * 0.28));
+  const flightFrames = Math.max(10, Math.round(fps * 0.48));
+  const segmentFrames = dwellFrames + flightFrames;
+  const safeHopCount = Math.max(0, Math.trunc(hopCount));
+  const arrivalFrame = startFrame + safeHopCount * segmentFrames;
+
+  if (frame < startFrame || safeHopCount === 0) {
+    return {
+      completedHops: 0,
+      activeHopIndex: 0,
+      progress: 0,
+      isLanded: frame >= startFrame,
+      arrivalFrame,
+    };
+  }
+
+  const elapsed = frame - startFrame;
+  const completedHops = Math.min(safeHopCount, Math.floor(elapsed / segmentFrames));
+  const activeHopIndex = Math.min(completedHops, Math.max(0, safeHopCount - 1));
+  const segmentElapsed = elapsed - completedHops * segmentFrames;
+  const progress = completedHops >= safeHopCount
+    ? 1
+    : Math.max(0, Math.min(1, (segmentElapsed - dwellFrames) / flightFrames));
+
+  return {
+    completedHops,
+    activeHopIndex,
+    progress,
+    isLanded: completedHops >= safeHopCount || segmentElapsed <= dwellFrames || progress >= 1,
+    arrivalFrame,
+  };
+}
+
+export function getDeliveryCount(
+  frame: number,
+  startFrame: number,
+  framesPerGift: number,
+  total: number,
+): number {
+  if (frame < startFrame || total <= 0) return 0;
+  return Math.min(total, Math.floor((frame - startFrame) / framesPerGift) + 1);
 }
 
 /**
@@ -159,9 +213,12 @@ export type SvgItemShape =
   | "house"
   | "flower"
   | "book"
+  | "basket"
+  | "apple"
   | "sun"
   | "moon"
   | "cloud"
+  | "rainbow"
   | "star"
   | "bird"
   | "fish"
@@ -200,77 +257,488 @@ export type SvgItemDescriptor = {
 };
 
 const SVG_ITEM_MAP: Record<string, SvgItemDescriptor> = {
-  tree: { shape: "tree", primaryColor: "#388E3C", secondaryColor: "#5D4037", label: "树" },
-  flower: { shape: "flower", primaryColor: "#E91E63", secondaryColor: "#4CAF50", label: "花" },
-  house: { shape: "house", primaryColor: "#FF8A65", secondaryColor: "#5D4037", label: "房子" },
-  book: { shape: "book", primaryColor: "#42A5F5", secondaryColor: "#1A237E", label: "书" },
-  sun: { shape: "sun", primaryColor: "#FFD54F", secondaryColor: "#FF8F00", label: "太阳" },
-  moon: { shape: "moon", primaryColor: "#FFF9C4", secondaryColor: "#F9A825", label: "月亮" },
-  cloud: { shape: "cloud", primaryColor: "#ECEFF1", secondaryColor: "#B0BEC5", label: "云" },
-  star: { shape: "star", primaryColor: "#FFD54F", secondaryColor: "#FFC107", label: "星星" },
-  bird: { shape: "bird", primaryColor: "#78909C", secondaryColor: "#546E7A", label: "鸟" },
-  fish: { shape: "fish", primaryColor: "#26C6DA", secondaryColor: "#00838F", label: "鱼" },
-  cat: { shape: "cat", primaryColor: "#FF8A65", secondaryColor: "#BF360C", label: "猫" },
-  dog: { shape: "dog", primaryColor: "#A1887F", secondaryColor: "#4E342E", label: "狗" },
-  mountain: { shape: "mountain", primaryColor: "#78909C", secondaryColor: "#546E7A", label: "山" },
-  river: { shape: "river", primaryColor: "#42A5F5", secondaryColor: "#1565C0", label: "河" },
-  apple: { shape: "circle", primaryColor: "#E53935", secondaryColor: "#C62828", label: "苹果" },
-  ball: { shape: "circle", primaryColor: "#FDD835", secondaryColor: "#F9A825", label: "球" },
-  heart: { shape: "circle", primaryColor: "#E91E63", secondaryColor: "#AD1457", label: "爱心" },
-  seed: { shape: "circle", primaryColor: "#8D6E63", secondaryColor: "#4E342E", label: "种子" },
-  sprout: { shape: "flower", primaryColor: "#66BB6A", secondaryColor: "#2E7D32", label: "嫩芽" },
-  leaf: { shape: "flower", primaryColor: "#4CAF50", secondaryColor: "#1B5E20", label: "树叶" },
-  snow: { shape: "circle", primaryColor: "#E3F2FD", secondaryColor: "#90CAF9", label: "雪花" },
-  rain: { shape: "circle", primaryColor: "#42A5F5", secondaryColor: "#1565C0", label: "雨" },
-  boy: { shape: "circle", primaryColor: "#42A5F5", secondaryColor: "#1565C0", label: "男孩" },
-  girl: { shape: "circle", primaryColor: "#EC407A", secondaryColor: "#AD1457", label: "女孩" },
-  teacher: { shape: "circle", primaryColor: "#AB47BC", secondaryColor: "#6A1B9A", label: "老师" },
-  happy: { shape: "circle", primaryColor: "#FFEE58", secondaryColor: "#F9A825", label: "开心" },
-  sad: { shape: "circle", primaryColor: "#42A5F5", secondaryColor: "#1565C0", label: "伤心" },
-  angry: { shape: "circle", primaryColor: "#E53935", secondaryColor: "#B71C1C", label: "生气" },
-  surprised: { shape: "circle", primaryColor: "#FFB74D", secondaryColor: "#E65100", label: "惊讶" },
+  tree: {
+    shape: "tree",
+    primaryColor: "#388E3C",
+    secondaryColor: "#5D4037",
+    label: "树",
+  },
+  flower: {
+    shape: "flower",
+    primaryColor: "#E91E63",
+    secondaryColor: "#4CAF50",
+    label: "花",
+  },
+  house: {
+    shape: "house",
+    primaryColor: "#FF8A65",
+    secondaryColor: "#5D4037",
+    label: "房子",
+  },
+  book: {
+    shape: "book",
+    primaryColor: "#42A5F5",
+    secondaryColor: "#1A237E",
+    label: "书",
+  },
+  basket: {
+    shape: "basket",
+    primaryColor: "#D7A86E",
+    secondaryColor: "#8D6E63",
+    label: "篮子",
+  },
+  apple: {
+    shape: "apple",
+    primaryColor: "#E53935",
+    secondaryColor: "#C62828",
+    label: "苹果",
+  },
+  sun: {
+    shape: "sun",
+    primaryColor: "#FFD54F",
+    secondaryColor: "#FF8F00",
+    label: "太阳",
+  },
+  moon: {
+    shape: "moon",
+    primaryColor: "#FFF9C4",
+    secondaryColor: "#F9A825",
+    label: "月亮",
+  },
+  cloud: {
+    shape: "cloud",
+    primaryColor: "#ECEFF1",
+    secondaryColor: "#B0BEC5",
+    label: "云",
+  },
+  rainbow: {
+    shape: "rainbow",
+    primaryColor: "#E91E63",
+    secondaryColor: "#42A5F5",
+    label: "彩虹",
+  },
+  star: {
+    shape: "star",
+    primaryColor: "#FFD54F",
+    secondaryColor: "#FFC107",
+    label: "星星",
+  },
+  bird: {
+    shape: "bird",
+    primaryColor: "#78909C",
+    secondaryColor: "#546E7A",
+    label: "鸟",
+  },
+  fish: {
+    shape: "fish",
+    primaryColor: "#26C6DA",
+    secondaryColor: "#00838F",
+    label: "鱼",
+  },
+  cat: {
+    shape: "cat",
+    primaryColor: "#FF8A65",
+    secondaryColor: "#BF360C",
+    label: "猫",
+  },
+  dog: {
+    shape: "dog",
+    primaryColor: "#A1887F",
+    secondaryColor: "#4E342E",
+    label: "狗",
+  },
+  mountain: {
+    shape: "mountain",
+    primaryColor: "#78909C",
+    secondaryColor: "#546E7A",
+    label: "山",
+  },
+  river: {
+    shape: "river",
+    primaryColor: "#42A5F5",
+    secondaryColor: "#1565C0",
+    label: "河",
+  },
+  ball: {
+    shape: "circle",
+    primaryColor: "#FDD835",
+    secondaryColor: "#F9A825",
+    label: "球",
+  },
+  heart: {
+    shape: "circle",
+    primaryColor: "#E91E63",
+    secondaryColor: "#AD1457",
+    label: "爱心",
+  },
+  seed: {
+    shape: "circle",
+    primaryColor: "#8D6E63",
+    secondaryColor: "#4E342E",
+    label: "种子",
+  },
+  sprout: {
+    shape: "flower",
+    primaryColor: "#66BB6A",
+    secondaryColor: "#2E7D32",
+    label: "嫩芽",
+  },
+  leaf: {
+    shape: "flower",
+    primaryColor: "#4CAF50",
+    secondaryColor: "#1B5E20",
+    label: "树叶",
+  },
+  snow: {
+    shape: "circle",
+    primaryColor: "#E3F2FD",
+    secondaryColor: "#90CAF9",
+    label: "雪花",
+  },
+  rain: {
+    shape: "circle",
+    primaryColor: "#42A5F5",
+    secondaryColor: "#1565C0",
+    label: "雨",
+  },
+  boy: {
+    shape: "circle",
+    primaryColor: "#42A5F5",
+    secondaryColor: "#1565C0",
+    label: "男孩",
+  },
+  girl: {
+    shape: "circle",
+    primaryColor: "#EC407A",
+    secondaryColor: "#AD1457",
+    label: "女孩",
+  },
+  teacher: {
+    shape: "circle",
+    primaryColor: "#AB47BC",
+    secondaryColor: "#6A1B9A",
+    label: "老师",
+  },
+  happy: {
+    shape: "circle",
+    primaryColor: "#FFEE58",
+    secondaryColor: "#F9A825",
+    label: "开心",
+  },
+  sad: {
+    shape: "circle",
+    primaryColor: "#42A5F5",
+    secondaryColor: "#1565C0",
+    label: "伤心",
+  },
+  angry: {
+    shape: "circle",
+    primaryColor: "#E53935",
+    secondaryColor: "#B71C1C",
+    label: "生气",
+  },
+  surprised: {
+    shape: "circle",
+    primaryColor: "#FFB74D",
+    secondaryColor: "#E65100",
+    label: "惊讶",
+  },
   // Animals
-  monkey: { shape: "monkey", primaryColor: "#8D6E63", secondaryColor: "#5D4037", label: "猴子" },
-  rabbit: { shape: "rabbit", primaryColor: "#F5F5F5", secondaryColor: "#E0E0E0", label: "兔子" },
-  bear: { shape: "bear", primaryColor: "#795548", secondaryColor: "#4E342E", label: "熊" },
-  panda: { shape: "panda", primaryColor: "#FAFAFA", secondaryColor: "#212121", label: "熊猫" },
-  penguin: { shape: "penguin", primaryColor: "#37474F", secondaryColor: "#FFB74D", label: "企鹅" },
-  elephant: { shape: "elephant", primaryColor: "#78909C", secondaryColor: "#455A64", label: "大象" },
-  lion: { shape: "lion", primaryColor: "#FFB74D", secondaryColor: "#E65100", label: "狮子" },
-  giraffe: { shape: "giraffe", primaryColor: "#FFCC80", secondaryColor: "#6D4C41", label: "长颈鹿" },
-  frog: { shape: "frog", primaryColor: "#66BB6A", secondaryColor: "#2E7D32", label: "青蛙" },
-  butterfly: { shape: "butterfly", primaryColor: "#CE93D8", secondaryColor: "#AB47BC", label: "蝴蝶" },
-  bee: { shape: "bee", primaryColor: "#FDD835", secondaryColor: "#212121", label: "蜜蜂" },
-  snake: { shape: "snake", primaryColor: "#66BB6A", secondaryColor: "#1B5E20", label: "蛇" },
-  turtle: { shape: "turtle", primaryColor: "#4CAF50", secondaryColor: "#6D4C41", label: "乌龟" },
-  owl: { shape: "owl", primaryColor: "#8D6E63", secondaryColor: "#FFD54F", label: "猫头鹰" },
-  horse: { shape: "horse", primaryColor: "#8D6E63", secondaryColor: "#5D4037", label: "马" },
-  cow: { shape: "cow", primaryColor: "#FAFAFA", secondaryColor: "#212121", label: "牛" },
-  pig: { shape: "pig", primaryColor: "#F8BBD0", secondaryColor: "#E91E63", label: "猪" },
-  chicken: { shape: "chicken", primaryColor: "#FFF9C4", secondaryColor: "#FF8F00", label: "鸡" },
-  banana: { shape: "banana", primaryColor: "#FDD835", secondaryColor: "#F9A825", label: "香蕉" },
+  monkey: {
+    shape: "monkey",
+    primaryColor: "#8D6E63",
+    secondaryColor: "#5D4037",
+    label: "猴子",
+  },
+  rabbit: {
+    shape: "rabbit",
+    primaryColor: "#F5F5F5",
+    secondaryColor: "#E0E0E0",
+    label: "兔子",
+  },
+  bear: {
+    shape: "bear",
+    primaryColor: "#795548",
+    secondaryColor: "#4E342E",
+    label: "熊",
+  },
+  panda: {
+    shape: "panda",
+    primaryColor: "#FAFAFA",
+    secondaryColor: "#212121",
+    label: "熊猫",
+  },
+  penguin: {
+    shape: "penguin",
+    primaryColor: "#37474F",
+    secondaryColor: "#FFB74D",
+    label: "企鹅",
+  },
+  elephant: {
+    shape: "elephant",
+    primaryColor: "#78909C",
+    secondaryColor: "#455A64",
+    label: "大象",
+  },
+  lion: {
+    shape: "lion",
+    primaryColor: "#FFB74D",
+    secondaryColor: "#E65100",
+    label: "狮子",
+  },
+  giraffe: {
+    shape: "giraffe",
+    primaryColor: "#FFCC80",
+    secondaryColor: "#6D4C41",
+    label: "长颈鹿",
+  },
+  frog: {
+    shape: "frog",
+    primaryColor: "#66BB6A",
+    secondaryColor: "#2E7D32",
+    label: "青蛙",
+  },
+  butterfly: {
+    shape: "butterfly",
+    primaryColor: "#CE93D8",
+    secondaryColor: "#AB47BC",
+    label: "蝴蝶",
+  },
+  bee: {
+    shape: "bee",
+    primaryColor: "#FDD835",
+    secondaryColor: "#212121",
+    label: "蜜蜂",
+  },
+  snake: {
+    shape: "snake",
+    primaryColor: "#66BB6A",
+    secondaryColor: "#1B5E20",
+    label: "蛇",
+  },
+  turtle: {
+    shape: "turtle",
+    primaryColor: "#4CAF50",
+    secondaryColor: "#6D4C41",
+    label: "乌龟",
+  },
+  owl: {
+    shape: "owl",
+    primaryColor: "#8D6E63",
+    secondaryColor: "#FFD54F",
+    label: "猫头鹰",
+  },
+  horse: {
+    shape: "horse",
+    primaryColor: "#8D6E63",
+    secondaryColor: "#5D4037",
+    label: "马",
+  },
+  cow: {
+    shape: "cow",
+    primaryColor: "#FAFAFA",
+    secondaryColor: "#212121",
+    label: "牛",
+  },
+  pig: {
+    shape: "pig",
+    primaryColor: "#F8BBD0",
+    secondaryColor: "#E91E63",
+    label: "猪",
+  },
+  chicken: {
+    shape: "chicken",
+    primaryColor: "#FFF9C4",
+    secondaryColor: "#FF8F00",
+    label: "鸡",
+  },
+  banana: {
+    shape: "banana",
+    primaryColor: "#FDD835",
+    secondaryColor: "#F9A825",
+    label: "香蕉",
+  },
   // Chinese aliases for animals
-  猴子: { shape: "monkey", primaryColor: "#8D6E63", secondaryColor: "#5D4037", label: "猴子" },
-  猴: { shape: "monkey", primaryColor: "#8D6E63", secondaryColor: "#5D4037", label: "猴" },
-  兔子: { shape: "rabbit", primaryColor: "#F5F5F5", secondaryColor: "#E0E0E0", label: "兔子" },
-  熊: { shape: "bear", primaryColor: "#795548", secondaryColor: "#4E342E", label: "熊" },
-  熊猫: { shape: "panda", primaryColor: "#FAFAFA", secondaryColor: "#212121", label: "熊猫" },
-  大象: { shape: "elephant", primaryColor: "#78909C", secondaryColor: "#455A64", label: "大象" },
-  狮子: { shape: "lion", primaryColor: "#FFB74D", secondaryColor: "#E65100", label: "狮子" },
-  长颈鹿: { shape: "giraffe", primaryColor: "#FFCC80", secondaryColor: "#6D4C41", label: "长颈鹿" },
-  青蛙: { shape: "frog", primaryColor: "#66BB6A", secondaryColor: "#2E7D32", label: "青蛙" },
-  蝴蝶: { shape: "butterfly", primaryColor: "#CE93D8", secondaryColor: "#AB47BC", label: "蝴蝶" },
-  乌龟: { shape: "turtle", primaryColor: "#4CAF50", secondaryColor: "#6D4C41", label: "乌龟" },
-  马: { shape: "horse", primaryColor: "#8D6E63", secondaryColor: "#5D4037", label: "马" },
-  牛: { shape: "cow", primaryColor: "#FAFAFA", secondaryColor: "#212121", label: "牛" },
-  猪: { shape: "pig", primaryColor: "#F8BBD0", secondaryColor: "#E91E63", label: "猪" },
-  鸡: { shape: "chicken", primaryColor: "#FFF9C4", secondaryColor: "#FF8F00", label: "鸡" },
-  香蕉: { shape: "banana", primaryColor: "#FDD835", secondaryColor: "#F9A825", label: "香蕉" },
-  苹果: { shape: "circle", primaryColor: "#E53935", secondaryColor: "#C62828", label: "苹果" },
-  爪子: { shape: "circle", primaryColor: "#8D6E63", secondaryColor: "#5D4037", label: "爪子" },
-  尾巴: { shape: "circle", primaryColor: "#8D6E63", secondaryColor: "#5D4037", label: "尾巴" },
-  树枝: { shape: "tree", primaryColor: "#388E3C", secondaryColor: "#5D4037", label: "树枝" },
-  森林: { shape: "tree", primaryColor: "#388E3C", secondaryColor: "#2E7D32", label: "森林" },
+  猴子: {
+    shape: "monkey",
+    primaryColor: "#8D6E63",
+    secondaryColor: "#5D4037",
+    label: "猴子",
+  },
+  猴: {
+    shape: "monkey",
+    primaryColor: "#8D6E63",
+    secondaryColor: "#5D4037",
+    label: "猴",
+  },
+  兔子: {
+    shape: "rabbit",
+    primaryColor: "#F5F5F5",
+    secondaryColor: "#E0E0E0",
+    label: "兔子",
+  },
+  熊: {
+    shape: "bear",
+    primaryColor: "#795548",
+    secondaryColor: "#4E342E",
+    label: "熊",
+  },
+  熊猫: {
+    shape: "panda",
+    primaryColor: "#FAFAFA",
+    secondaryColor: "#212121",
+    label: "熊猫",
+  },
+  大象: {
+    shape: "elephant",
+    primaryColor: "#78909C",
+    secondaryColor: "#455A64",
+    label: "大象",
+  },
+  狮子: {
+    shape: "lion",
+    primaryColor: "#FFB74D",
+    secondaryColor: "#E65100",
+    label: "狮子",
+  },
+  长颈鹿: {
+    shape: "giraffe",
+    primaryColor: "#FFCC80",
+    secondaryColor: "#6D4C41",
+    label: "长颈鹿",
+  },
+  青蛙: {
+    shape: "frog",
+    primaryColor: "#66BB6A",
+    secondaryColor: "#2E7D32",
+    label: "青蛙",
+  },
+  蝴蝶: {
+    shape: "butterfly",
+    primaryColor: "#CE93D8",
+    secondaryColor: "#AB47BC",
+    label: "蝴蝶",
+  },
+  乌龟: {
+    shape: "turtle",
+    primaryColor: "#4CAF50",
+    secondaryColor: "#6D4C41",
+    label: "乌龟",
+  },
+  马: {
+    shape: "horse",
+    primaryColor: "#8D6E63",
+    secondaryColor: "#5D4037",
+    label: "马",
+  },
+  牛: {
+    shape: "cow",
+    primaryColor: "#FAFAFA",
+    secondaryColor: "#212121",
+    label: "牛",
+  },
+  猪: {
+    shape: "pig",
+    primaryColor: "#F8BBD0",
+    secondaryColor: "#E91E63",
+    label: "猪",
+  },
+  鸡: {
+    shape: "chicken",
+    primaryColor: "#FFF9C4",
+    secondaryColor: "#FF8F00",
+    label: "鸡",
+  },
+  香蕉: {
+    shape: "banana",
+    primaryColor: "#FDD835",
+    secondaryColor: "#F9A825",
+    label: "香蕉",
+  },
+  苹果: {
+    shape: "apple",
+    primaryColor: "#E53935",
+    secondaryColor: "#C62828",
+    label: "苹果",
+  },
+  篮子: {
+    shape: "basket",
+    primaryColor: "#D7A86E",
+    secondaryColor: "#8D6E63",
+    label: "篮子",
+  },
+  花: {
+    shape: "flower",
+    primaryColor: "#E91E63",
+    secondaryColor: "#4CAF50",
+    label: "花",
+  },
+  花朵: {
+    shape: "flower",
+    primaryColor: "#E91E63",
+    secondaryColor: "#4CAF50",
+    label: "花朵",
+  },
+  房子: {
+    shape: "house",
+    primaryColor: "#FF8A65",
+    secondaryColor: "#5D4037",
+    label: "房子",
+  },
+  大树: {
+    shape: "tree",
+    primaryColor: "#388E3C",
+    secondaryColor: "#5D4037",
+    label: "大树",
+  },
+  小鱼: {
+    shape: "fish",
+    primaryColor: "#26C6DA",
+    secondaryColor: "#00838F",
+    label: "小鱼",
+  },
+  小猫: {
+    shape: "cat",
+    primaryColor: "#FF8A65",
+    secondaryColor: "#BF360C",
+    label: "小猫",
+  },
+  太阳: {
+    shape: "sun",
+    primaryColor: "#FFD54F",
+    secondaryColor: "#FF8F00",
+    label: "太阳",
+  },
+  彩虹: {
+    shape: "rainbow",
+    primaryColor: "#E91E63",
+    secondaryColor: "#42A5F5",
+    label: "彩虹",
+  },
+  爪子: {
+    shape: "circle",
+    primaryColor: "#8D6E63",
+    secondaryColor: "#5D4037",
+    label: "爪子",
+  },
+  尾巴: {
+    shape: "circle",
+    primaryColor: "#8D6E63",
+    secondaryColor: "#5D4037",
+    label: "尾巴",
+  },
+  树枝: {
+    shape: "tree",
+    primaryColor: "#388E3C",
+    secondaryColor: "#5D4037",
+    label: "树枝",
+  },
+  森林: {
+    shape: "tree",
+    primaryColor: "#388E3C",
+    secondaryColor: "#2E7D32",
+    label: "森林",
+  },
 };
 
 /**
@@ -282,7 +750,17 @@ export function resolveSvgItem(name: string): SvgItemDescriptor {
   if (SVG_ITEM_MAP[normalized]) return SVG_ITEM_MAP[normalized];
   // If the name is an emoji, return generic
   if (/[^\x00-\x7F]/.test(name)) {
-    return { shape: "generic", primaryColor: "#B0BEC5", secondaryColor: "#78909C", label: "" };
+    return {
+      shape: "generic",
+      primaryColor: "#B0BEC5",
+      secondaryColor: "#78909C",
+      label: "",
+    };
   }
-  return { shape: "generic", primaryColor: "#B0BEC5", secondaryColor: "#78909C", label: name };
+  return {
+    shape: "generic",
+    primaryColor: "#B0BEC5",
+    secondaryColor: "#78909C",
+    label: name,
+  };
 }

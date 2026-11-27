@@ -378,7 +378,10 @@ export const SlideScene: React.FC<SlideSceneProps> = ({ data }) => {
   // Delegate to animated scene router when animationTemplate is present
   if (data.animationTemplate) {
     const hasOwnSubtitles =
-      data.animationTemplate.id === "language.whiteboard-story" && !!data.whiteboard;
+      (data.animationTemplate.id === "language.whiteboard-story" && !!data.whiteboard) ||
+      data.animationTemplate.id === "art.whiteboard-demo" ||
+      data.animationTemplate.id === "math.whiteboard-explain" ||
+      data.animationTemplate.id === "science.whiteboard-process";
     return (
       <>
         <AnimatedSceneRouter data={data} />

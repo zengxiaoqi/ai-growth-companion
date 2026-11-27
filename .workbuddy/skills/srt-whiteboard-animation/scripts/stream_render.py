@@ -107,6 +107,13 @@ def _hex_to_bgr(hex_color: str) -> np.ndarray:
     return np.array([b, g, r], dtype=np.uint8)
 
 
+def parse_match_bg_threshold(value: str) -> int:
+    threshold = int(value)
+    if not 0 <= threshold <= 765:
+        raise argparse.ArgumentTypeError("背景匹配阈值必须在 0 到 765 之间")
+    return threshold
+
+
 def _bounding_box(mask: np.ndarray) -> tuple[tuple[int, int], tuple[int, int]]:
     ys, xs = np.where(mask > 0)
     if len(xs) == 0:
@@ -1702,6 +1709,10 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p.add_argument("--grid-edge", type=int, default=None, help="覆盖默认网格边长")
     p.add_argument("--brush-radius", type=int, default=None, help="覆盖默认墨刷半径")
     p.add_argument(
+        "--match-bg-threshold", type=parse_match_bg_threshold, default=None,
+        help="原图背景色差异阈值（BGR 三通道和，0-765；默认 28，0 可关闭背景替换）",
+    )
+    p.add_argument(
         "--color-fill", default="contour-wipe", choices=["brush", "contour-wipe"],
         help="添彩阶段上色风格: contour-wipe 轮廓感知自上而下扫描 (默认); brush 沿笔画轨迹刷",
     )
@@ -1736,6 +1747,8 @@ def _build_cfg(args: argparse.Namespace) -> Config:
         kw["grid_edge"] = args.grid_edge
     if args.brush_radius is not None:
         kw["brush_radius"] = args.brush_radius
+    if args.match_bg_threshold is not None:
+        kw["match_bg_threshold"] = args.match_bg_threshold
     if args.color_fill is not None:
         kw["color_fill"] = args.color_fill
     if args.wipe_decay is not None:

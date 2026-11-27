@@ -234,6 +234,37 @@ export const ANIMATION_TEMPLATES: AnimationTemplateSummary[] = [
     ],
   },
   {
+    id: 'math.whiteboard-explain',
+    domain: 'math',
+    description: '数学白板讲解，用摆一摆、画一画和说一说展示数量、图形与算式',
+    engine: 'remotion',
+    ageGroups: ['3-4', '5-6'],
+    params: [
+      { name: 'subject', type: 'string', required: false, label: '讲解主题' },
+      {
+        name: 'kind',
+        type: 'string',
+        required: false,
+        label: '类型(counting/shapes/number-line/arithmetic/comparison)',
+      },
+      { name: 'steps', type: 'string[]', required: false, label: '四步讲解提示' },
+      { name: 'count', type: 'number', required: false, label: '计数数量' },
+      { name: 'left', type: 'number', required: false, label: '左边数量' },
+      { name: 'right', type: 'number', required: false, label: '右边数量' },
+      {
+        name: 'operation',
+        type: 'string',
+        required: false,
+        label: '算式类型(addition/subtraction)',
+      },
+      { name: 'start', type: 'number', required: false, label: '数轴起点' },
+      { name: 'end', type: 'number', required: false, label: '数轴终点' },
+      { name: 'colors', type: 'string[]', required: false, label: '画笔颜色' },
+      { name: 'lineColor', type: 'color', required: false, label: '线条颜色' },
+      { name: 'paper', type: 'color', required: false, label: '白板底色' },
+    ],
+  },
+  {
     id: 'science.water-cycle',
     domain: 'science',
     description: '水循环动画，展示蒸发、凝结、降雨过程',
@@ -351,6 +382,40 @@ export const ANIMATION_TEMPLATES: AnimationTemplateSummary[] = [
     ],
   },
   {
+    id: 'science.concept-card',
+    domain: 'science',
+    description: '科学概念卡，以学科矢量图示和观察、实验、回顾提示衔接白板示范',
+    engine: 'remotion',
+    ageGroups: ['3-4', '5-6'],
+    params: [
+      { name: 'subject', type: 'string', required: false, label: '探索主题' },
+      { name: 'kind', type: 'string', required: false, label: '科学现象类型' },
+      { name: 'mode', type: 'string', required: false, label: '观察/实验/回顾模式' },
+      { name: 'steps', type: 'string[]', required: false, label: '探索提示' },
+      { name: 'paper', type: 'color', required: false, label: '卡片底色' },
+    ],
+  },
+  {
+    id: 'science.whiteboard-process',
+    domain: 'science',
+    description: '科学过程白板，按观察、实验、发现和解释分步展示科学现象',
+    engine: 'remotion',
+    ageGroups: ['3-4', '5-6'],
+    params: [
+      { name: 'subject', type: 'string', required: false, label: '探索主题' },
+      {
+        name: 'kind',
+        type: 'string',
+        required: false,
+        label: '类型(water-cycle/plant-growth/day-night/seasons/rainbow/magnet/states/process)',
+      },
+      { name: 'steps', type: 'string[]', required: false, label: '四步探索提示' },
+      { name: 'colors', type: 'string[]', required: false, label: '画笔颜色' },
+      { name: 'lineColor', type: 'color', required: false, label: '线条颜色' },
+      { name: 'paper', type: 'color', required: false, label: '白板底色' },
+    ],
+  },
+  {
     id: 'art.color-mixing',
     domain: 'art',
     description: '颜色混合动画，两种颜色混合展示结果',
@@ -381,6 +446,37 @@ export const ANIMATION_TEMPLATES: AnimationTemplateSummary[] = [
         label: '绘画步骤(形状列表)',
       },
       { name: 'lineColor', type: 'color', required: false, label: '线条颜色' },
+    ],
+  },
+  {
+    id: 'art.explanation-card',
+    domain: 'art',
+    description: '美术静态讲解卡，展示角色、绘画步骤和完整示例，不进行逐笔演示',
+    engine: 'remotion',
+    ageGroups: ['3-4', '5-6'],
+    params: [
+      { name: 'steps', type: 'string[]', required: false, label: '静态绘画步骤' },
+      { name: 'characters', type: 'string[]', required: false, label: '讲解角色' },
+    ],
+  },
+  {
+    id: 'art.whiteboard-demo',
+    domain: 'art',
+    description: '美术白板示范，按主题逐笔绘制并展示静态讲解后的完整作品',
+    engine: 'remotion',
+    ageGroups: ['3-4', '5-6'],
+    params: [
+      { name: 'subject', type: 'string', required: false, label: '示范主题' },
+      {
+        name: 'drawingKind',
+        type: 'string',
+        required: false,
+        label: '绘画类型(rainbow/flower/house/tree/fish/cat/sun/butterfly/generic)',
+      },
+      { name: 'steps', type: 'string[]', required: false, label: '四步绘画提示' },
+      { name: 'colors', type: 'string[]', required: false, label: '画笔颜色' },
+      { name: 'lineColor', type: 'color', required: false, label: '线条颜色' },
+      { name: 'paper', type: 'color', required: false, label: '白板底色' },
     ],
   },
   {
@@ -466,22 +562,24 @@ export function suggestTemplateByDomain(domain: string, topic: string): string |
   }
 
   if (domain === 'math') {
-    if (/(计数|数数|加法|减法|数量|一共|还剩|分成)/.test(normalizedTopic))
-      return 'math.counting-objects';
-    if (/(形状|三角|圆形|方形|图形|长方|正方|梯形|菱形|五角星)/.test(normalizedTopic))
-      return 'math.shape-builder';
     if (/算盘/.test(normalizedTopic)) return 'math.abacus';
-    if (/(数字|数轴|排序|顺序|\d+|比大小|相邻|倒数|单数|双数)/.test(normalizedTopic))
-      return 'math.number-line';
-    if (/(规律|排列|模式|重复)/.test(normalizedTopic)) return 'math.counting-objects';
-    return 'math.counting-objects';
+    if (
+      /(计数|数数|加法|减法|数量|一共|还剩|分成|形状|三角|圆形|方形|图形|长方|正方|梯形|菱形|数字|数轴|排序|顺序|比大小|比较|相邻|倒数|单数|双数|规律|排列|模式|重复|\d+)/.test(
+        normalizedTopic,
+      )
+    ) {
+      return 'math.whiteboard-explain';
+    }
+    return 'math.whiteboard-explain';
   }
 
   if (domain === 'science') {
     if (/(四季|季节|春夏秋冬)/.test(normalizedTopic)) return 'science.seasons-cycle';
     if (/(彩虹|七色|七彩)/.test(normalizedTopic)) return 'science.rainbow';
     if (/(折射|弯折|分光|阳光|光)/.test(normalizedTopic)) return 'science.light-refraction';
-    if (/(水循环|下雨|蒸发|降水|云|雨|雪|冰)/.test(normalizedTopic))
+    if (/(三态|融化|凝固|水蒸气)/.test(normalizedTopic))
+      return 'science.whiteboard-process';
+    if (/(水循环|下雨|蒸发|降水|云|雨|雪)/.test(normalizedTopic))
       return 'science.water-cycle';
     if (/(白天|黑夜|昼夜|地球|太阳|月亮|星空|影子)/.test(normalizedTopic))
       return 'science.day-night-cycle';
@@ -494,8 +592,8 @@ export function suggestTemplateByDomain(domain: string, topic: string): string |
       return 'social.daily-routine';
     if (/(食物|水果|蔬菜|营养|吃饭|喝水|牛奶|面包|苹果|香蕉|西瓜)/.test(normalizedTopic))
       return 'science.plant-growth';
-    if (/(声音|光|磁铁|电|力|运动|浮|沉|热|冷|溶解)/.test(normalizedTopic))
-      return 'science.water-cycle';
+    if (/(声音|磁铁|电|力|运动|浮|沉|热|冷|溶解)/.test(normalizedTopic))
+      return 'science.whiteboard-process';
     return 'science.plant-growth';
   }
 

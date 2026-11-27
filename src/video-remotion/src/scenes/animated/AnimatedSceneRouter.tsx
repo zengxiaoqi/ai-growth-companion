@@ -5,6 +5,7 @@ import { CountingObjectsScene } from "../animated/math/CountingObjectsScene";
 import { ShapeBuilderScene } from "../animated/math/ShapeBuilderScene";
 import { NumberLineScene } from "../animated/math/NumberLineScene";
 import { AbacusScene } from "../animated/math/AbacusScene";
+import { TeachingWhiteboardScene } from "../animated/TeachingWhiteboardScene";
 import { CharacterStrokeScene } from "../animated/language/CharacterStrokeScene";
 import { WordRevealScene } from "../animated/language/WordRevealScene";
 import { StorySceneScene } from "../animated/language/StorySceneScene";
@@ -14,9 +15,12 @@ import { WaterCycleScene } from "../animated/science/WaterCycleScene";
 import { RainbowScene } from "../animated/science/RainbowScene";
 import { LightRefractionScene } from "../animated/science/LightRefractionScene";
 import { PlantGrowthScene } from "../animated/science/PlantGrowthScene";
+import { ScienceConceptCardScene } from "../animated/science/ScienceConceptCardScene";
 import { DayNightCycleScene } from "../animated/science/DayNightCycleScene";
 import { ColorMixingScene } from "../animated/art/ColorMixingScene";
 import { DrawingStepsScene } from "../animated/art/DrawingStepsScene";
+import { ArtWhiteboardDemoScene } from "../animated/art/ArtWhiteboardDemoScene";
+import { ArtExplanationCardScene } from "../animated/art/ArtExplanationCardScene";
 import { EmotionFacesScene } from "../animated/social/EmotionFacesScene";
 import { DailyRoutineScene } from "../animated/social/DailyRoutineScene";
 import { HeroLayout } from "../SlideScene";
@@ -30,6 +34,7 @@ const SCENE_MAP: Record<AnimationTemplateId, React.FC<{ data: TeachingSlide; wid
   "math.shape-builder": ShapeBuilderScene,
   "math.number-line": NumberLineScene,
   "math.abacus": AbacusScene,
+  "math.whiteboard-explain": TeachingWhiteboardScene,
   "language.character-stroke": CharacterStrokeScene,
   "language.word-reveal": WordRevealScene,
   "language.story-scene": StorySceneScene,
@@ -40,11 +45,18 @@ const SCENE_MAP: Record<AnimationTemplateId, React.FC<{ data: TeachingSlide; wid
   "science.seasons-cycle": SeasonsCycleScene,
   "science.rainbow": RainbowScene,
   "science.light-refraction": LightRefractionScene,
+  "science.concept-card": ScienceConceptCardScene,
+  "science.whiteboard-process": TeachingWhiteboardScene,
   "art.color-mixing": ColorMixingScene,
   "art.drawing-steps": DrawingStepsScene,
+  "art.explanation-card": ArtExplanationCardScene,
+  "art.whiteboard-demo": ArtWhiteboardDemoScene,
   "social.emotion-faces": EmotionFacesScene,
   "social.daily-routine": DailyRoutineScene,
 };
+
+export const isKnownAnimationTemplate = (templateId: string): templateId is AnimationTemplateId =>
+  Object.prototype.hasOwnProperty.call(SCENE_MAP, templateId);
 
 export const AnimatedSceneRouter: React.FC<RouterProps> = ({ data }) => {
   const { width, height } = useVideoConfig();

@@ -21,7 +21,9 @@ type WhiteboardStorySceneProps = {
 };
 
 type Point = { x: number; y: number };
-type RevealDirection = NonNullable<ResolvedWhiteboardRegion["reveal"]>["direction"];
+type RevealDirection = NonNullable<
+  ResolvedWhiteboardRegion["reveal"]
+>["direction"];
 
 const clamp = (value: number, min = 0, max = 1) =>
   Math.min(max, Math.max(min, value));
@@ -40,7 +42,8 @@ const padRect = (
     x,
     y,
     width: Math.min(canvas.width, Math.ceil(rect.x + rect.width + padding)) - x,
-    height: Math.min(canvas.height, Math.ceil(rect.y + rect.height + padding)) - y,
+    height:
+      Math.min(canvas.height, Math.ceil(rect.y + rect.height + padding)) - y,
   };
 };
 
@@ -66,15 +69,17 @@ const buildFallbackSubtitlePages = (
   durationFrames: number,
 ): NonNullable<TeachingSlide["subtitlePages"]> => {
   const regions = data.whiteboard?.regions || [];
-  const authoredRegions = regions.filter((region) =>
-    cleanSubtitleText(region.subtitle || "").length > 0,
+  const authoredRegions = regions.filter(
+    (region) => cleanSubtitleText(region.subtitle || "").length > 0,
   );
   const toPage = (text: string, startFrame: number, endFrame: number) => {
     const tokens = Array.from(cleanSubtitleText(text));
     return {
       tokens,
       starts: tokens.map((_, index) =>
-        Math.round(startFrame + ((endFrame - startFrame) * index) / tokens.length),
+        Math.round(
+          startFrame + ((endFrame - startFrame) * index) / tokens.length,
+        ),
       ),
     };
   };
@@ -82,8 +87,11 @@ const buildFallbackSubtitlePages = (
   if (authoredRegions.length > 0) {
     return authoredRegions.flatMap((region) =>
       chunkSubtitle(region.subtitle || "").map((chunk, index, chunks) => {
-        const chunkStart = region.startFrame + (region.durationFrames * index) / chunks.length;
-        const chunkEnd = region.startFrame + (region.durationFrames * (index + 1)) / chunks.length;
+        const chunkStart =
+          region.startFrame + (region.durationFrames * index) / chunks.length;
+        const chunkEnd =
+          region.startFrame +
+          (region.durationFrames * (index + 1)) / chunks.length;
         return toPage(chunk, Math.round(chunkStart), Math.round(chunkEnd));
       }),
     );
@@ -91,10 +99,16 @@ const buildFallbackSubtitlePages = (
 
   const chunks = chunkSubtitle(data.narration || "");
   if (chunks.length === 0) return [];
-  const drawingEnd = regions.length > 0
-    ? Math.max(...regions.map((region) => region.startFrame + region.durationFrames))
-    : durationFrames;
-  const totalTokens = chunks.reduce((sum, chunk) => sum + Array.from(chunk).length, 0);
+  const drawingEnd =
+    regions.length > 0
+      ? Math.max(
+          ...regions.map((region) => region.startFrame + region.durationFrames),
+        )
+      : durationFrames;
+  const totalTokens = chunks.reduce(
+    (sum, chunk) => sum + Array.from(chunk).length,
+    0,
+  );
   let consumedTokens = 0;
   return chunks.map((chunk) => {
     const tokenCount = Array.from(chunk).length;
@@ -141,7 +155,10 @@ const pointAlongSnake = (
   geometry: ReturnType<typeof snakeGeometry>,
   progress: number,
 ): Point => {
-  const total = geometry.segmentLengths.reduce((sum, length) => sum + length, 0);
+  const total = geometry.segmentLengths.reduce(
+    (sum, length) => sum + length,
+    0,
+  );
   let remaining = clamp(progress) * total;
   for (let index = 0; index < geometry.segmentLengths.length; index += 1) {
     const length = geometry.segmentLengths[index];
@@ -168,11 +185,11 @@ const penAngleAlongSnake = (
   return (Math.atan2(to.y - from.y, to.x - from.x) * 180) / Math.PI;
 };
 
-const MarkerTip: React.FC<{ point: Point; angle: number; coloring: boolean }> = ({
-  point,
-  angle,
-  coloring,
-}) => (
+const MarkerTip: React.FC<{
+  point: Point;
+  angle: number;
+  coloring: boolean;
+}> = ({ point, angle, coloring }) => (
   <g transform={`translate(${point.x} ${point.y}) rotate(${angle})`}>
     <ellipse cx="0" cy="2" rx="13" ry="6" fill="#2F2A24" opacity="0.14" />
     <path
@@ -186,7 +203,7 @@ const MarkerTip: React.FC<{ point: Point; angle: number; coloring: boolean }> = 
   </g>
 );
 
-const WhiteboardSubtitles: React.FC<{
+export const WhiteboardSubtitles: React.FC<{
   data: TeachingSlide;
   durationFrames: number;
   bottom: number;
@@ -219,7 +236,8 @@ const WhiteboardSubtitles: React.FC<{
         alignItems: "center",
         justifyContent: "center",
         padding: "0 48px",
-        background: "linear-gradient(to top, rgba(246,241,227,1) 30%, rgba(246,241,227,0.92) 75%, rgba(246,241,227,0))",
+        background:
+          "linear-gradient(to top, rgba(246,241,227,1) 30%, rgba(246,241,227,0.92) 75%, rgba(246,241,227,0))",
       }}
     >
       <div
@@ -242,8 +260,8 @@ const WhiteboardSubtitles: React.FC<{
             <span
               key={`${index}-${token}`}
               style={{
-                opacity: active ? 1 : 0.36,
-                color: active ? "#2F2A24" : "#81796D",
+                opacity: 1,
+                color: active ? "#211C17" : "#5F574D",
                 transform: active ? "translateY(-1px)" : "none",
               }}
             >
@@ -273,7 +291,10 @@ export const WhiteboardStoryScene: React.FC<WhiteboardStorySceneProps> = ({
   const side = Math.max(32, width * 0.055);
   const availableWidth = width - side * 2;
   const availableHeight = height - top - bottom - 18;
-  const scale = Math.min(availableWidth / config.canvas.width, availableHeight / config.canvas.height);
+  const scale = Math.min(
+    availableWidth / config.canvas.width,
+    availableHeight / config.canvas.height,
+  );
   const boardWidth = config.canvas.width * scale;
   const boardHeight = config.canvas.height * scale;
   const boardLeft = (width - boardWidth) / 2;
@@ -284,7 +305,9 @@ export const WhiteboardStoryScene: React.FC<WhiteboardStorySceneProps> = ({
     (region) => frame >= region.startFrame + region.durationFrames,
   );
   const activeRegion = config.regions.find(
-    (region) => frame >= region.startFrame && frame < region.startFrame + region.durationFrames,
+    (region) =>
+      frame >= region.startFrame &&
+      frame < region.startFrame + region.durationFrames,
   );
 
   return (
@@ -319,7 +342,14 @@ export const WhiteboardStoryScene: React.FC<WhiteboardStorySceneProps> = ({
         }}
       >
         <defs>
-          <filter id={`${idPrefix}-ink`} x="-5%" y="-5%" width="110%" height="110%" colorInterpolationFilters="sRGB">
+          <filter
+            id={`${idPrefix}-ink`}
+            x="-5%"
+            y="-5%"
+            width="110%"
+            height="110%"
+            colorInterpolationFilters="sRGB"
+          >
             <feColorMatrix type="saturate" values="0" />
             <feComponentTransfer>
               <feFuncR type="linear" slope="1.05" intercept="-0.025" />
@@ -335,130 +365,240 @@ export const WhiteboardStoryScene: React.FC<WhiteboardStorySceneProps> = ({
             const futureRegions = config.regions
               .filter((candidate) => candidate.sequence > region.sequence)
               .map((candidate) => candidate.region);
-            const protectedRegions = region.protectedRegions || region.reveal?.protectedRegions || [];
+            const protectedRegions =
+              region.protectedRegions || region.reveal?.protectedRegions || [];
             const padding = region.reveal?.maskPaddingPx || 0;
             return (
               <React.Fragment key={region.id}>
-                <mask id={`${idPrefix}-region-${index}`} maskUnits="userSpaceOnUse" x="0" y="0" width={config.canvas.width} height={config.canvas.height}>
-                  <rect x="0" y="0" width={config.canvas.width} height={config.canvas.height} fill="black" />
-                  <rect {...padRect(region.region, padding, config.canvas)} fill="white" />
-                  {[...futureRegions, ...protectedRegions].map((rect, rectIndex) => (
-                    <rect key={rectIndex} {...padRect(rect, padding, config.canvas)} fill="black" />
-                  ))}
+                <mask
+                  id={`${idPrefix}-region-${index}`}
+                  maskUnits="userSpaceOnUse"
+                  x="0"
+                  y="0"
+                  width={config.canvas.width}
+                  height={config.canvas.height}
+                >
+                  <rect
+                    x="0"
+                    y="0"
+                    width={config.canvas.width}
+                    height={config.canvas.height}
+                    fill="black"
+                  />
+                  <rect
+                    {...padRect(region.region, padding, config.canvas)}
+                    fill="white"
+                  />
+                  {[...futureRegions, ...protectedRegions].map(
+                    (rect, rectIndex) => (
+                      <rect
+                        key={rectIndex}
+                        {...padRect(rect, padding, config.canvas)}
+                        fill="black"
+                      />
+                    ),
+                  )}
                 </mask>
               </React.Fragment>
             );
           })}
         </defs>
 
-        <rect x="0" y="0" width={config.canvas.width} height={config.canvas.height} fill="#FFFCF4" />
+        <rect
+          x="0"
+          y="0"
+          width={config.canvas.width}
+          height={config.canvas.height}
+          fill="#FFFCF4"
+        />
 
-        {!allComplete && config.regions.map((region, index) => {
-          const local = frame - region.startFrame;
-          if (local < 0) return null;
-          const inkProgress = clamp(interpolate(local, [0, region.inkFrames], [0, 1]));
-          const colorProgress = clamp(interpolate(local, [region.inkFrames, region.durationFrames], [0, 1]));
-          const direction = region.reveal?.direction || "left_to_right";
-          const geometry = snakeGeometry(region.region, direction);
-          const colorRect =
-            direction === "right_to_left"
-              ? { x: region.region.x + region.region.width * (1 - colorProgress), width: region.region.width * colorProgress }
-              : direction === "bottom_to_top"
-                ? { y: region.region.y + region.region.height * (1 - colorProgress), height: region.region.height * colorProgress }
-                : direction === "top_to_bottom"
-                  ? { height: region.region.height * colorProgress }
-                  : { width: region.region.width * colorProgress };
-          const brushCenter = {
-            x: direction === "right_to_left"
-              ? region.region.x + region.region.width * (1 - colorProgress)
-              : region.region.x + region.region.width * colorProgress,
-            y: direction === "bottom_to_top"
-              ? region.region.y + region.region.height * (1 - colorProgress)
-              : direction === "top_to_bottom"
-                ? region.region.y + region.region.height * colorProgress
-                : region.region.y + region.region.height * 0.5,
-          };
-          const brushRadius = Math.max(region.region.width, region.region.height) * 1.5 * colorProgress;
-          const inkPoint = pointAlongSnake(geometry, inkProgress);
-          const inkAngle = penAngleAlongSnake(geometry, inkProgress);
-          const colorAngle =
-            direction === "right_to_left"
-              ? 180
-              : direction === "bottom_to_top"
-                ? -90
-                : direction === "top_to_bottom"
-                  ? 90
-                  : 0;
+        {!allComplete &&
+          config.regions.map((region, index) => {
+            const local = frame - region.startFrame;
+            if (local < 0) return null;
+            const inkProgress = clamp(
+              interpolate(local, [0, region.inkFrames], [0, 1]),
+            );
+            const colorProgress = clamp(
+              interpolate(
+                local,
+                [region.inkFrames, region.durationFrames],
+                [0, 1],
+              ),
+            );
+            const direction = region.reveal?.direction || "left_to_right";
+            const geometry = snakeGeometry(region.region, direction);
+            const colorRect =
+              direction === "right_to_left"
+                ? {
+                    x:
+                      region.region.x +
+                      region.region.width * (1 - colorProgress),
+                    width: region.region.width * colorProgress,
+                  }
+                : direction === "bottom_to_top"
+                  ? {
+                      y:
+                        region.region.y +
+                        region.region.height * (1 - colorProgress),
+                      height: region.region.height * colorProgress,
+                    }
+                  : direction === "top_to_bottom"
+                    ? { height: region.region.height * colorProgress }
+                    : { width: region.region.width * colorProgress };
+            const brushCenter = {
+              x:
+                direction === "right_to_left"
+                  ? region.region.x + region.region.width * (1 - colorProgress)
+                  : region.region.x + region.region.width * colorProgress,
+              y:
+                direction === "bottom_to_top"
+                  ? region.region.y + region.region.height * (1 - colorProgress)
+                  : direction === "top_to_bottom"
+                    ? region.region.y + region.region.height * colorProgress
+                    : region.region.y + region.region.height * 0.5,
+            };
+            const brushRadius =
+              Math.max(region.region.width, region.region.height) *
+              1.5 *
+              colorProgress;
+            const inkPoint = pointAlongSnake(geometry, inkProgress);
+            const inkAngle = penAngleAlongSnake(geometry, inkProgress);
+            const colorAngle =
+              direction === "right_to_left"
+                ? 180
+                : direction === "bottom_to_top"
+                  ? -90
+                  : direction === "top_to_bottom"
+                    ? 90
+                    : 0;
 
-          return (
-            <g key={region.id}>
-              <defs>
-                <mask id={`${idPrefix}-reveal-live-${index}`} maskUnits="userSpaceOnUse" x="0" y="0" width={config.canvas.width} height={config.canvas.height}>
-                  <rect x="0" y="0" width={config.canvas.width} height={config.canvas.height} fill="black" />
-                  <path
-                    d={geometry.d}
-                    fill="none"
-                    stroke="white"
-                    strokeWidth={geometry.spacing + 2}
-                    strokeLinecap="butt"
-                    strokeLinejoin="round"
-                    pathLength="1"
-                    strokeDasharray="1"
-                    strokeDashoffset={1 - inkProgress}
-                  />
-                </mask>
-                <clipPath id={`${idPrefix}-color-live-${index}`} clipPathUnits="userSpaceOnUse">
-                  <rect {...region.region} {...colorRect} />
-                </clipPath>
-                <radialGradient
-                  id={`${idPrefix}-brush-live-${index}`}
-                  gradientUnits="userSpaceOnUse"
-                  cx={brushCenter.x}
-                  cy={brushCenter.y}
-                  r={Math.max(0.01, brushRadius)}
-                >
-                  <stop offset="0%" stopColor="white" />
-                  <stop offset="72%" stopColor="white" />
-                  <stop offset="100%" stopColor="black" />
-                </radialGradient>
-                <mask id={`${idPrefix}-brush-mask-${index}`} maskUnits="userSpaceOnUse" x="0" y="0" width={config.canvas.width} height={config.canvas.height}>
-                  <rect x="0" y="0" width={config.canvas.width} height={config.canvas.height} fill="black" />
-                  <circle
+            return (
+              <g key={region.id}>
+                <defs>
+                  <mask
+                    id={`${idPrefix}-reveal-live-${index}`}
+                    maskUnits="userSpaceOnUse"
+                    x="0"
+                    y="0"
+                    width={config.canvas.width}
+                    height={config.canvas.height}
+                  >
+                    <rect
+                      x="0"
+                      y="0"
+                      width={config.canvas.width}
+                      height={config.canvas.height}
+                      fill="black"
+                    />
+                    <path
+                      d={geometry.d}
+                      fill="none"
+                      stroke="white"
+                      strokeWidth={geometry.spacing + 2}
+                      strokeLinecap="butt"
+                      strokeLinejoin="round"
+                      pathLength="1"
+                      strokeDasharray="1"
+                      strokeDashoffset={1 - inkProgress}
+                    />
+                  </mask>
+                  <clipPath
+                    id={`${idPrefix}-color-live-${index}`}
+                    clipPathUnits="userSpaceOnUse"
+                  >
+                    <rect {...region.region} {...colorRect} />
+                  </clipPath>
+                  <radialGradient
+                    id={`${idPrefix}-brush-live-${index}`}
+                    gradientUnits="userSpaceOnUse"
                     cx={brushCenter.x}
                     cy={brushCenter.y}
                     r={Math.max(0.01, brushRadius)}
-                    fill={`url(#${idPrefix}-brush-live-${index})`}
-                  />
-                </mask>
-              </defs>
-              <g mask={`url(#${idPrefix}-region-${index})`}>
-                <g mask={`url(#${idPrefix}-reveal-live-${index})`}>
-                  <image href={image} width={config.canvas.width} height={config.canvas.height} filter={`url(#${idPrefix}-ink)`} />
+                  >
+                    <stop offset="0%" stopColor="white" />
+                    <stop offset="72%" stopColor="white" />
+                    <stop offset="100%" stopColor="black" />
+                  </radialGradient>
+                  <mask
+                    id={`${idPrefix}-brush-mask-${index}`}
+                    maskUnits="userSpaceOnUse"
+                    x="0"
+                    y="0"
+                    width={config.canvas.width}
+                    height={config.canvas.height}
+                  >
+                    <rect
+                      x="0"
+                      y="0"
+                      width={config.canvas.width}
+                      height={config.canvas.height}
+                      fill="black"
+                    />
+                    <circle
+                      cx={brushCenter.x}
+                      cy={brushCenter.y}
+                      r={Math.max(0.01, brushRadius)}
+                      fill={`url(#${idPrefix}-brush-live-${index})`}
+                    />
+                  </mask>
+                </defs>
+                <g mask={`url(#${idPrefix}-region-${index})`}>
+                  <g mask={`url(#${idPrefix}-reveal-live-${index})`}>
+                    <image
+                      href={image}
+                      width={config.canvas.width}
+                      height={config.canvas.height}
+                      filter={`url(#${idPrefix}-ink)`}
+                    />
+                  </g>
+                  {colorProgress > 0 &&
+                    (config.colorFill === "brush" ? (
+                      <g mask={`url(#${idPrefix}-brush-mask-${index})`}>
+                        <image
+                          href={image}
+                          width={config.canvas.width}
+                          height={config.canvas.height}
+                        />
+                      </g>
+                    ) : (
+                      <g clipPath={`url(#${idPrefix}-color-live-${index})`}>
+                        <image
+                          href={image}
+                          width={config.canvas.width}
+                          height={config.canvas.height}
+                        />
+                      </g>
+                    ))}
                 </g>
-                {colorProgress > 0 && (
-                  config.colorFill === "brush" ? (
-                    <g mask={`url(#${idPrefix}-brush-mask-${index})`}>
-                      <image href={image} width={config.canvas.width} height={config.canvas.height} />
-                    </g>
-                  ) : (
-                    <g clipPath={`url(#${idPrefix}-color-live-${index})`}>
-                      <image href={image} width={config.canvas.width} height={config.canvas.height} />
-                    </g>
-                  )
-                )}
+                {local < region.inkFrames &&
+                  inkProgress > 0 &&
+                  inkProgress < 1 && (
+                    <MarkerTip
+                      point={inkPoint}
+                      angle={inkAngle}
+                      coloring={false}
+                    />
+                  )}
+                {local >= region.inkFrames &&
+                  colorProgress > 0 &&
+                  colorProgress < 1 && (
+                    <MarkerTip
+                      point={brushCenter}
+                      angle={colorAngle}
+                      coloring
+                    />
+                  )}
               </g>
-              {local < region.inkFrames && inkProgress > 0 && inkProgress < 1 && (
-                <MarkerTip point={inkPoint} angle={inkAngle} coloring={false} />
-              )}
-              {local >= region.inkFrames && colorProgress > 0 && colorProgress < 1 && (
-                <MarkerTip point={brushCenter} angle={colorAngle} coloring />
-              )}
-            </g>
-          );
-        })}
+            );
+          })}
 
         {allComplete && (
-          <image href={image} width={config.canvas.width} height={config.canvas.height} />
+          <image
+            href={image}
+            width={config.canvas.width}
+            height={config.canvas.height}
+          />
         )}
       </svg>
 
@@ -474,11 +614,17 @@ export const WhiteboardStoryScene: React.FC<WhiteboardStorySceneProps> = ({
             color: "#7A6D5B",
           }}
         >
-          {activeRegion.label || activeRegion.narrativeRole || `画一画 · ${activeRegion.sequence}/${config.regions.length}`}
+          {activeRegion.label ||
+            activeRegion.narrativeRole ||
+            `画一画 · ${activeRegion.sequence}/${config.regions.length}`}
         </div>
       )}
 
-      <WhiteboardSubtitles data={data} durationFrames={totalDuration} bottom={0} />
+      <WhiteboardSubtitles
+        data={data}
+        durationFrames={totalDuration}
+        bottom={0}
+      />
     </AbsoluteFill>
   );
 };

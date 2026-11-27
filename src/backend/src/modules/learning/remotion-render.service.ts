@@ -17,6 +17,12 @@ import {
   type ResolvedWhiteboardConfig,
 } from './whiteboard';
 import { auditFlowOrder, buildActionAnchors, summarizeActionAnchors } from './action-anchors';
+import { ART_WHITEBOARD_TEMPLATE_ID, buildArtWhiteboardParams } from './art-whiteboard-demo';
+import {
+  MATH_WHITEBOARD_TEMPLATE_ID,
+  SCIENCE_WHITEBOARD_TEMPLATE_ID,
+} from './teaching-whiteboard';
+import { ART_EXPLANATION_TEMPLATE_ID } from './lesson-scene';
 import { beatFramesFromSpeech } from './video/choreography';
 import type { VideoGenerationTask } from '../../database/entities/video-generation-task.entity';
 import type { DynamicRemotionManifest } from './video-generation-agent.service';
@@ -63,6 +69,7 @@ type LessonVideoPayload = {
   title: string;
   summary: string;
   ageGroup?: string;
+  domain?: string;
   watchScene?: Record<string, any> | null;
   visualStory?: Record<string, any>;
   videoLesson?: Record<string, any>;
@@ -558,6 +565,7 @@ export class RemotionRenderService implements OnModuleInit {
       title: this.toText(input?.title),
       summary: this.toText(input?.summary),
       ageGroup: this.toText(input?.ageGroup || ageGroup) || undefined,
+      domain: this.toText(input?.domain) || undefined,
       watchScene:
         input?.watchScene && typeof input.watchScene === 'object' ? input.watchScene : null,
       visualStory:
@@ -661,6 +669,8 @@ export class RemotionRenderService implements OnModuleInit {
       scenes.length > 1 &&
       !!firstVisual?.templateId &&
       firstVisual.templateId !== WHITEBOARD_TEMPLATE_ID &&
+      firstVisual.templateId !== MATH_WHITEBOARD_TEMPLATE_ID &&
+      firstVisual.templateId !== SCIENCE_WHITEBOARD_TEMPLATE_ID &&
       scenes.every(
         (s) =>
           s?.visual?.templateId === firstVisual.templateId &&
@@ -962,8 +972,7 @@ export class RemotionRenderService implements OnModuleInit {
   ): TeachingSlide | null {
     if (!game || Object.keys(game).length === 0) return null;
     const activityData = this.asRecord(game.activityData);
-    const activityLabel =
-      ACTIVITY_TYPE_LABELS[this.toText(game.activityType)] || '互动练习';
+    const activityLabel = ACTIVITY_TYPE_LABELS[this.toText(game.activityType)] || '互动练习';
     const questionCount = Array.isArray(activityData.questions) ? activityData.questions.length : 0;
     const pairCount = Array.isArray(activityData.pairs) ? activityData.pairs.length : 0;
     const items = this.createItems(
@@ -1024,6 +1033,93 @@ export class RemotionRenderService implements OnModuleInit {
     };
   }
 
+  private extractSceneAnimationTemplate(
+    scene: Record<string, any>,
+  ): { id: string; params: Record<string, any> } | undefined {
+    const authored = scene?.animationTemplate;
+    const id = this.toText(
+      scene?.visual?.templateId,
+      this.toText(
+        scene?.templateId,
+        typeof authored === 'string' ? authored : this.toText(authored?.id),
+      ),
+    );
+    if (!id) return undefined;
+    const params = [
+      scene?.visual?.templateParams,
+      authored?.params,
+      scene?.animationParams,
+      scene?.templateParams,
+    ].find((value) => value && typeof value === 'object' && !Array.isArray(value));
+    return { id, params: this.asRecord(params) };
+  }
+
+  private resolveSceneAnimationTemplate(
+    scene: Record<string, any>,
+    domain: string,
+  ): { id: string; params: Record<string, any> } | undefined {
+    const template = this.extractSceneAnimationTemplate(scene);
+    if (!template) return undefined;
+    const normalized =
+      template.id === 'dynamic.story-scene'
+        ? { ...template, id: 'language.story-scene' }
+        : template;
+    if (
+      domain !== 'art' ||
+      !['language.story-scene', 'art.drawing-steps'].includes(normalized.id)
+    ) {
+      return normalized;
+    }
+
+    const headline = [
+      this.toText(scene?.title || scene?.scene || scene?.shot),
+      this.toText(scene?.onScreenText || scene?.caption),
+    ].join(' ');
+    const source = [headline, this.toText(scene?.narration)].join(' ');
+    const resolveFocus = (text: string) =>
+      /花心|圆心/.test(text)
+        ? 'center'
+        : /花瓣/.test(text)
+          ? 'petals'
+          : /花茎|花杆|画茎/.test(text)
+            ? 'stem'
+            : /叶子|叶片|画叶/.test(text)
+              ? 'leaves'
+              : undefined;
+    const narration = this.toText(scene?.narration);
+    const focus =
+      resolveFocus(headline) ||
+      (/(画|涂|描|点|添)/.test(headline) && !/(涂颜色|上色|颜色)/.test(headline)
+        ? resolveFocus(narration)
+        : undefined);
+    if (!focus || !/花|花朵/.test(source) || !/(画|涂|描|点|添)/.test(headline)) {
+      return normalized;
+    }
+
+    const drawingParams = buildArtWhiteboardParams(source);
+    const subjectByKind: Record<string, string> = {
+      flower: '一朵花',
+      rainbow: '一道彩虹',
+      house: '一座房子',
+      tree: '一棵大树',
+      fish: '一条小鱼',
+      cat: '一只小猫',
+      sun: '一个太阳',
+      butterfly: '一只蝴蝶',
+      generic: '一个小作品',
+    };
+    return {
+      id: ART_WHITEBOARD_TEMPLATE_ID,
+      params: {
+        ...drawingParams,
+        subject: subjectByKind[drawingParams.drawingKind] || drawingParams.subject,
+        focus,
+        showGrowth: focus === 'leaves' && /长大|新叶|生长|长高/.test(narration),
+        showSeed: focus === 'center' && /种子/.test(narration),
+      },
+    };
+  }
+
   private buildSlideFromScene(
     scene: Record<string, any>,
     index: number,
@@ -1058,14 +1154,7 @@ export class RemotionRenderService implements OnModuleInit {
         ? this.toText(scene?.visual?.caption)
         : this.toText(scene?.title, this.toText(scene?.visual?.caption)));
 
-    // Extract animation template from scene visual data. Accept the explicit
-    // top-level authoring fields as well as normalized Watch visual fields.
-    const templateId = this.toText(
-      scene?.visual?.templateId,
-      this.toText(scene?.animationTemplate),
-    );
-    const templateParams = this.asRecord(scene?.visual?.templateParams || scene?.animationParams);
-    const animationTemplate = templateId ? { id: templateId, params: templateParams } : undefined;
+    const animationTemplate = this.resolveSceneAnimationTemplate(scene, domain);
 
     // Build visual scene descriptor from scene data
     const bgType = this.toText(scene?.visual?.background?.type);
@@ -1125,11 +1214,9 @@ export class RemotionRenderService implements OnModuleInit {
   }
 
   private resolveSceneTheme(scene: Record<string, any>, index: number): SlideTheme {
-    const templateId = this.toText(
-      scene?.visual?.templateId,
-      this.toText(scene?.animationTemplate),
-    );
-    const templateParams = this.asRecord(scene?.visual?.templateParams || scene?.animationParams);
+    const template = this.extractSceneAnimationTemplate(scene);
+    const templateId = template?.id;
+    const templateParams = template?.params || {};
 
     if (templateId === 'science.seasons-cycle') {
       const focusSeason = this.toSeasonIndex(templateParams.focusSeason);
@@ -1289,6 +1376,26 @@ export class RemotionRenderService implements OnModuleInit {
     }
 
     // Art templates
+    if (templateId === ART_EXPLANATION_TEMPLATE_ID) {
+      const steps = Array.isArray(templateParams.steps)
+        ? templateParams.steps
+            .map((step: unknown) => this.toText(step))
+            .filter(Boolean)
+            .slice(0, 4)
+        : [];
+      return {
+        emoji: '🎨',
+        layout: 'list',
+        bgColor: this.toText(scene?.visual?.background?.themeColor, '#FFF8F0'),
+        accentColor: this.toText(scene?.visual?.background?.accentColor, '#E67E22'),
+        subtitle: '先看一看，再动手画',
+        items: this.createItems(
+          steps.length > 0 ? steps : ['观察形状', '准备画纸', '选择颜色', '开始创作'],
+          ['👀', '📄', '🖍️', '✨'],
+        ),
+      };
+    }
+
     if (templateId === 'art.color-mixing') {
       return {
         emoji: '🎨',
@@ -1308,6 +1415,51 @@ export class RemotionRenderService implements OnModuleInit {
         accentColor: '#E67E22',
         subtitle: '跟着画一画',
         items: this.createItems(['第一步', '第二步', '完成'], ['✏️', '🖊️', '🌟']),
+      };
+    }
+
+    if (
+      templateId === MATH_WHITEBOARD_TEMPLATE_ID ||
+      templateId === SCIENCE_WHITEBOARD_TEMPLATE_ID
+    ) {
+      const steps = Array.isArray(templateParams.steps)
+        ? templateParams.steps
+            .map((step: unknown) => this.toText(step))
+            .filter(Boolean)
+            .slice(0, 4)
+        : [];
+      return {
+        emoji: templateId === MATH_WHITEBOARD_TEMPLATE_ID ? '🔢' : '🔬',
+        layout: 'list',
+        bgColor: this.toText(templateParams.paper, '#F7F1E3'),
+        accentColor: templateId === MATH_WHITEBOARD_TEMPLATE_ID ? '#4D96FF' : '#6BCB77',
+        subtitle: templateId === MATH_WHITEBOARD_TEMPLATE_ID ? '白板讲数学' : '白板做实验',
+        items: this.createItems(
+          steps.length > 0 ? steps : ['观察', '试一试', '说一说', '找发现'],
+          ['👀', '✏️', '💬', '🌟'],
+        ),
+      };
+    }
+
+    if (templateId === ART_WHITEBOARD_TEMPLATE_ID) {
+      const steps = Array.isArray(templateParams.steps)
+        ? templateParams.steps
+            .map((step: unknown) => this.toText(step))
+            .filter(Boolean)
+            .slice(0, 4)
+        : [];
+      return {
+        emoji: '🖍️',
+        layout: 'list',
+        bgColor: this.toText(templateParams.paper, '#F7F1E3'),
+        accentColor: '#E67E22',
+        subtitle: '白板示范',
+        items: this.createItems(steps.length > 0 ? steps : ['画轮廓', '添细节', '涂颜色', '完成'], [
+          '✏️',
+          '🖊️',
+          '🖍️',
+          '🌟',
+        ]),
       };
     }
 
@@ -1537,7 +1689,11 @@ export class RemotionRenderService implements OnModuleInit {
 
       let buffer: Buffer | null = null;
       let wordBoundaries: WordBoundary[] = [];
-      const isWhiteboard = slide.animationTemplate?.id === WHITEBOARD_TEMPLATE_ID;
+      const isWhiteboard =
+        slide.animationTemplate?.id === WHITEBOARD_TEMPLATE_ID ||
+        slide.animationTemplate?.id === ART_WHITEBOARD_TEMPLATE_ID ||
+        slide.animationTemplate?.id === MATH_WHITEBOARD_TEMPLATE_ID ||
+        slide.animationTemplate?.id === SCIENCE_WHITEBOARD_TEMPLATE_ID;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           if (isWhiteboard) {
@@ -1577,7 +1733,10 @@ export class RemotionRenderService implements OnModuleInit {
         const chars = slide.narration.replace(/\s+/g, '').length;
         const estimatedSeconds = Math.max(3, chars / 4);
         const durationFrames = isWhiteboard
-          ? Math.max(90, Math.ceil((slide as any).durationSec * 30) || Math.ceil(estimatedSeconds * 30) + 30)
+          ? Math.max(
+              90,
+              Math.ceil((slide as any).durationSec * 30) || Math.ceil(estimatedSeconds * 30) + 30,
+            )
           : Math.ceil(estimatedSeconds * 30) + 30;
         slideResults.push({ ...slide, durationFrames });
         continue;
@@ -1590,7 +1749,10 @@ export class RemotionRenderService implements OnModuleInit {
       const durationFrames = this.parseMp3DurationFrames(buffer);
       const subtitlePages =
         isWhiteboard && wordBoundaries.length > 0
-          ? buildSubtitleCues(slide.narration, wordBoundaries, { fps: 30, sceneFrames: durationFrames })?.pages
+          ? buildSubtitleCues(slide.narration, wordBoundaries, {
+              fps: 30,
+              sceneFrames: durationFrames,
+            })?.pages
           : undefined;
       slideResults.push({
         ...slide,
@@ -1613,8 +1775,14 @@ export class RemotionRenderService implements OnModuleInit {
       try {
         const parsed = parseWhiteboardConfig(slide.animationTemplate.params);
         if (parsed.error || !parsed.config) throw new Error(parsed.error);
-        const asset = await this.prepareWhiteboardAsset(parsed.config.sourceImage, parsed.config.canvas);
-        const durationFrames = Math.max(90, Math.round((slide.durationFrames || slide.durationSec * 30 || 180) as number));
+        const asset = await this.prepareWhiteboardAsset(
+          parsed.config.sourceImage,
+          parsed.config.canvas,
+        );
+        const durationFrames = Math.max(
+          90,
+          Math.round((slide.durationFrames || slide.durationSec * 30 || 180) as number),
+        );
         const whiteboard = resolveWhiteboardTiming(parsed.config, {
           subtitlePages: slide.subtitlePages,
           durationFrames,
@@ -1654,7 +1822,9 @@ export class RemotionRenderService implements OnModuleInit {
     const dimensions = readRasterDimensions(buffer);
     if (!dimensions) throw new Error('无法读取 sourceImage 尺寸');
     if (dimensions.width !== canvas.width || dimensions.height !== canvas.height) {
-      throw new Error(`sourceImage 尺寸 ${dimensions.width}×${dimensions.height} 与 canvas ${canvas.width}×${canvas.height} 不一致`);
+      throw new Error(
+        `sourceImage 尺寸 ${dimensions.width}×${dimensions.height} 与 canvas ${canvas.width}×${canvas.height} 不一致`,
+      );
     }
     const digest = createHash('sha1').update(buffer).digest('hex').slice(0, 16);
     const filename = `whiteboard-${digest}-${process.pid}-${Math.random().toString(16).slice(2, 8)}${path.extname(sourcePath).toLowerCase()}`;
@@ -1992,7 +2162,11 @@ export class RemotionRenderService implements OnModuleInit {
         // 只在有词边界时才有锚点，命中不了（旁白没念到该节点）就整条不下发，
         // 模板回退 storyProgress —— 不做部分下发，否则同一屏会出现两套时间轴。
         const graphNodes = Array.isArray((scene as any)?.sceneGraph?.nodes)
-          ? ((scene as any).sceneGraph.nodes as Array<{ id: string; label?: string; subject?: string }>)
+          ? ((scene as any).sceneGraph.nodes as Array<{
+              id: string;
+              label?: string;
+              subject?: string;
+            }>)
           : [];
         if (graphNodes.length > 0) {
           const anchors = buildActionAnchors(graphNodes, cues.pages, {
@@ -2008,7 +2182,9 @@ export class RemotionRenderService implements OnModuleInit {
             anchorCovered += anchorStats.anchored;
             anchorTotal += anchorStats.total;
             this.logger.log(
-              `[renderGeneratedComposition] taskId=${taskId} actionAnchors scene="${scene?.title || index + 1}" anchored=${anchorStats.anchored}/${anchorStats.total} missed=${anchorStats.missed.join('/') || '-'} window=${Object.values(anchors)
+              `[renderGeneratedComposition] taskId=${taskId} actionAnchors scene="${scene?.title || index + 1}" anchored=${anchorStats.anchored}/${anchorStats.total} missed=${anchorStats.missed.join('/') || '-'} window=${Object.values(
+                anchors,
+              )
                 .map((a) => `${a.matched}:${a.start}-${a.end}`)
                 .join(',')}`,
             );
@@ -2036,12 +2212,18 @@ export class RemotionRenderService implements OnModuleInit {
         // 对不上就整体保留原分配，不做部分重排。
         const beats = (scene as any)?.choreography?.beats;
         if (Array.isArray(beats) && beats.length > 0) {
-          const retimed = beatFramesFromSpeech(beats, String(scene.narration || ''), audio.wordBoundaries, {
-            sceneFrames: scene.durationFrames,
-          });
+          const retimed = beatFramesFromSpeech(
+            beats,
+            String(scene.narration || ''),
+            audio.wordBoundaries,
+            {
+              sceneFrames: scene.durationFrames,
+            },
+          );
           if (retimed) {
             const shift = beats.reduce(
-              (max, beat, i) => Math.max(max, Math.abs(Number(beat.startFrame) - retimed[i].startFrame)),
+              (max, beat, i) =>
+                Math.max(max, Math.abs(Number(beat.startFrame) - retimed[i].startFrame)),
               0,
             );
             beats.forEach((beat, i) => {

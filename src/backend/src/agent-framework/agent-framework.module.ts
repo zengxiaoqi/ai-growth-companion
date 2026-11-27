@@ -36,6 +36,7 @@ import { ExecuteCommandTool } from './tools/impl/execute-command';
 import { ReadFileTool, WriteFileTool } from './tools/impl/file-operations';
 import { RenderHyperframesTool } from './tools/impl/render-hyperframes';
 import { RenderRemotionTool } from './tools/impl/render-remotion';
+import { RenderWhiteboardVideoTool } from './tools/impl/render-whiteboard-video';
 import { RenderStillsTool } from './tools/impl/render-stills';
 import { VisualQaTool } from './tools/impl/visual-qa';
 import { LoadSkillTool } from './tools/impl/load-skill';
@@ -105,6 +106,7 @@ import { englishPracticeDefinition } from './agents/definitions/english-practice
     WriteFileTool,
     RenderHyperframesTool,
     RenderRemotionTool,
+    RenderWhiteboardVideoTool,
     RenderStillsTool,
     VisualQaTool,
     LoadSkillTool,

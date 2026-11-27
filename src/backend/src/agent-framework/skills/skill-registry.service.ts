@@ -17,12 +17,10 @@ export class SkillRegistryService implements ISkillRegistry, OnModuleInit {
     const externalDir =
       configuredSkillsDir || (existsSync(localSkillsDir) ? localSkillsDir : repoSkillsDir);
 
-    const dirs = [builtInDir];
-    if (externalDir !== builtInDir) {
-      dirs.push(externalDir);
-    }
+    const workbuddyDir = path.resolve(process.cwd(), '..', '..', '.workbuddy', 'skills');
+    const dirs = Array.from(new Set([builtInDir, externalDir, workbuddyDir]));
 
-    await this.loadSkillDirectories(dirs);
+    await this.loadSkillDirectories(dirs.filter((dir) => existsSync(dir)));
   }
 
   register(skill: ISkill): void {

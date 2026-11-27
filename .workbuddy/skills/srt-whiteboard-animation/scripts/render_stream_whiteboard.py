@@ -471,6 +471,10 @@ def _parse_args(argv=None):
     p.add_argument("--fps", type=int, default=None)
     p.add_argument("--grid-edge", type=int, default=None)
     p.add_argument("--brush-radius", type=int, default=None)
+    p.add_argument(
+        "--match-bg-threshold", type=sr.parse_match_bg_threshold, default=None,
+        help="原图背景色差异阈值（BGR 三通道和，0-765；默认 28，0 可关闭背景替换）",
+    )
     p.add_argument("--cap-long-edge", type=int, default=None,
                    help="输出长边像素上限（预览可调小加速，默认 1080）")
     return p.parse_args(argv)
@@ -484,6 +488,8 @@ def _build_cfg(args) -> sr.Config:
         kw["grid_edge"] = args.grid_edge
     if args.brush_radius is not None:
         kw["brush_radius"] = args.brush_radius
+    if args.match_bg_threshold is not None:
+        kw["match_bg_threshold"] = args.match_bg_threshold
     if args.cap_long_edge is not None:
         kw["cap_long_edge"] = args.cap_long_edge
     kw["ink_path_mode"] = args.ink_path
@@ -511,6 +517,11 @@ def main(argv=None) -> int:
         return 1
     if not annotation.get("elements"):
         print("[err] 标注中没有 elements")
+        return 1
+    canvas = annotation.get("canvas") or {}
+    actual_h, actual_w = image_bgr.shape[:2]
+    if canvas.get("width") != actual_w or canvas.get("height") != actual_h:
+        print(f"[err] 标注画布 {canvas.get('width')}x{canvas.get('height')} 与源图 {actual_w}x{actual_h} 不一致")
         return 1
 
     total_ms = args.total_ms if args.total_ms is not None else annotation.get("sceneDurationMs")

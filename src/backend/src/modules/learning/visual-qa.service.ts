@@ -39,12 +39,17 @@ export type SceneTimelineEntry = {
 
 /** 从渲染 props 的场景数组提取真实时间轴（durationFrames 已是 TTS 调整后的值）。 */
 export function buildSceneTimeline(
-  scenes: Array<{ title?: unknown; narration?: unknown; onScreenText?: unknown; durationFrames?: unknown }>,
+  scenes: Array<{
+    title?: unknown;
+    narration?: unknown;
+    onScreenText?: unknown;
+    durationFrames?: unknown;
+  }>,
 ): SceneTimelineEntry[] {
   return (Array.isArray(scenes) ? scenes : []).map((s) => ({
     title: s?.title ? String(s.title) : undefined,
     narration: String(s?.narration || s?.title || ''),
-    onScreenText: s?.onScreenText ? String(s.onScreenText) : undefined,
+    onScreenText: s?.onScreenText ? String(s.onScreenText) : s?.title ? String(s.title) : undefined,
     durationSec: Math.max(1, (Number(s?.durationFrames) || 180) / 30),
   }));
 }

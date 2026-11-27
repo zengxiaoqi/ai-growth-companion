@@ -2,7 +2,7 @@ import { VideoGenerationAgentService } from '../../src/modules/learning/video-ge
 import { VisualAssetService } from '../../src/modules/learning/visual-asset.service';
 import { MOTION_DEFAULTS } from '../../src/modules/learning/video/action3d-registry';
 import { readFileSync } from 'fs';
-import { join } from 'path';
+import { join, posix } from 'path';
 import { transpileModule, ModuleKind, ScriptTarget } from 'typescript';
 
 describe('VideoGenerationAgentService', () => {
@@ -253,6 +253,100 @@ describe('VideoGenerationAgentService', () => {
       action: 'swim',
       habitat: 'river',
     });
+  });
+
+  it('routes authored teaching templates through the native animated scene renderer', async () => {
+    const service = createService(new VisualAssetService());
+    const manifest = await service.generateRemotionComposition(
+      {
+        title: '5减3等于几',
+        topic: '5减3等于几',
+        domain: 'math',
+        totalDurationSec: 16,
+        sceneCount: 2,
+        scenes: [
+          {
+            id: 'math-board',
+            sequence: 1,
+            title: '5减3等于2',
+            concept: '减法',
+            narration: '从5个学具里拿走3个，还剩2个。',
+            onScreenText: '5 − 3 = 2',
+            visualDescription: '白板上演示5减3的过程',
+            durationSec: 8,
+            animationTemplate: {
+              id: 'math.whiteboard-explain',
+              params: { kind: 'arithmetic', operation: 'subtraction', left: 5, right: 3 },
+            },
+          },
+          {
+            id: 'science-card',
+            sequence: 2,
+            title: '磁铁实验',
+            concept: '磁力',
+            narration: '距离越远，吸力越小。',
+            onScreenText: '距离越远，吸力越小',
+            visualDescription: '磁铁吸引铁钉的科学概念卡',
+            durationSec: 8,
+            animationTemplate: { id: 'science.concept-card', params: {} },
+          },
+        ],
+      } as any,
+      {
+        domain: 'science',
+        watchScene: {
+          scenes: [
+            {},
+            {
+              animationTemplate: {
+                id: 'science.concept-card',
+                params: { kind: 'magnet', mode: 'experiment', focus: 'distance' },
+              },
+            },
+          ],
+        },
+      },
+    );
+
+    expect(manifest.props.scenes[0]).toMatchObject({
+      template: 'math.whiteboard-explain',
+      templateParams: { operation: 'subtraction', left: 5, right: 3 },
+    });
+    expect(manifest.props.scenes[1]).toMatchObject({
+      template: 'science.concept-card',
+      templateParams: { kind: 'magnet', mode: 'experiment', focus: 'distance' },
+    });
+    const generatedCode = manifest.files.find((file) => file.path === 'GeneratedLesson.tsx')!.content;
+    expect(generatedCode).toContain('AnimatedSceneRouter');
+    expect(generatedCode).toContain('isKnownAnimationTemplate');
+    expect(generatedCode).toContain('const NativeTemplateStage');
+    expect(generatedCode).toContain('hasNativeTemplate ? (');
+    const paths = manifest.files.map((file) => file.path);
+    expect(paths).toEqual(expect.arrayContaining([
+      'scenes/animated/AnimatedSceneRouter.tsx',
+      'scenes/animated/math/CountingObjectsScene.tsx',
+      'scenes/animated/science/ScienceConceptCardScene.tsx',
+      'scenes/SlideScene.tsx',
+    ]));
+    const filePaths = new Set(paths);
+    const missingImports = manifest.files.flatMap((file) =>
+      Array.from(file.content.matchAll(/\b(?:from\s*|import\s*)["'](\.[^"']+)["']/g))
+        .map((match) => match[1])
+        .filter((specifier) => {
+          const base = posix.normalize(posix.join(posix.dirname(file.path), specifier));
+          return ![
+            base,
+            `${base}.ts`,
+            `${base}.tsx`,
+            `${base}.js`,
+            `${base}.jsx`,
+            `${base}/index.ts`,
+            `${base}/index.tsx`,
+          ].some((candidate) => filePaths.has(candidate));
+        })
+        .map((specifier) => `${file.path} -> ${specifier}`),
+    );
+    expect(missingImports).toEqual([]);
   });
 
   it('renders interaction actors as vector SVG figures with code-driven motion, not emoji', async () => {

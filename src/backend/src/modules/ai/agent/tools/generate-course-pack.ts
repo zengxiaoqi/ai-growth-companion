@@ -20,6 +20,11 @@ import {
 } from '../../../learning/lesson-scene';
 import { getCoursePackCurriculumSeed } from '../../../learning/course-curriculum-fallback';
 import { getDomainStepPlan } from '../../../learning/domain-step-plan';
+import {
+  ART_WHITEBOARD_TEMPLATE_ID,
+  ensureArtWhiteboardDemo,
+} from '../../../learning/art-whiteboard-demo';
+import { ensureTeachingWhiteboards } from '../../../learning/teaching-whiteboard';
 import { difficultyPromptLines } from '../../../../common/learning/difficulty-profiles';
 import {
   ensureKnowledgeCard,
@@ -148,7 +153,7 @@ export class GenerateCoursePackTool {
         }
 
         const coursePack = this.sanitizeCoursePack(normalized, parsed.value, gameBundle, research);
-        return JSON.stringify(coursePack);
+        return JSON.stringify(this.ensureTeachingMediaPack(coursePack));
       } catch (error: any) {
         const reason = error?.message || 'unknown';
         failures.push(`attempt ${attempt}: ${reason}`);
@@ -157,7 +162,9 @@ export class GenerateCoursePackTool {
     }
 
     this.logger.warn(`generateCoursePack fell back to template. ${failures.join(' | ')}`);
-    return JSON.stringify(this.fallbackCoursePack(normalized, gameBundle, research));
+    return JSON.stringify(
+      this.ensureTeachingMediaPack(this.fallbackCoursePack(normalized, gameBundle, research)),
+    );
   }
 
   /**
@@ -232,6 +239,7 @@ export class GenerateCoursePackTool {
     const next = JSON.parse(JSON.stringify(source || {}));
     next.topic = this.toText(next.topic, normalized.topic);
     next.ageGroup = this.toText(next.ageGroup, normalized.ageGroup);
+    next.domain = normalized.domain;
     next.durationMinutes = this.toSafeInt(next.durationMinutes, normalized.durationMinutes);
     next.visualStory =
       next.visualStory && typeof next.visualStory === 'object' ? next.visualStory : {};
@@ -259,7 +267,11 @@ export class GenerateCoursePackTool {
     // Inject animation templates into scenes that don't have them yet
     if (Array.isArray(next.visualStory.scenes)) {
       next.visualStory.scenes = next.visualStory.scenes.map((scene: any) => {
-        if (scene.animationTemplate) return scene;
+        const authoredTemplate =
+          typeof scene.animationTemplate === 'string'
+            ? scene.animationTemplate
+            : scene.animationTemplate?.id;
+        if (authoredTemplate && authoredTemplate !== ART_WHITEBOARD_TEMPLATE_ID) return scene;
         return {
           ...scene,
           ...this.validateAnimationTemplate(scene, normalized),
@@ -272,6 +284,12 @@ export class GenerateCoursePackTool {
     if (this.shouldUseFallbackAudioScript(existingAudio, normalized)) {
       next.modules.listening.audioScript = this.buildTopicAudioFallback(normalized);
     }
+
+    const mediaPack = ensureTeachingWhiteboards(ensureArtWhiteboardDemo(next));
+    next.visualStory = mediaPack.visualStory;
+    next.videoLesson = mediaPack.videoLesson;
+    if (mediaPack.watch) next.watch = mediaPack.watch;
+    if (mediaPack.watchScene) next.watchScene = mediaPack.watchScene;
 
     next.videoLesson.title = this.toText(next.videoLesson.title, `${normalized.topic} 视频讲解`);
     next.videoLesson.durationSec = this.toSafeInt(
@@ -1092,7 +1110,11 @@ ${this.outputModuleSchemaBlock(args.domain)}
 
   private validateAnimationTemplate(scene: any, args: NormalizedArgs): Record<string, any> {
     const templateId = scene?.animationTemplate;
-    if (templateId && KNOWN_TEMPLATE_IDS.has(templateId)) {
+    if (
+      templateId &&
+      templateId !== ART_WHITEBOARD_TEMPLATE_ID &&
+      KNOWN_TEMPLATE_IDS.has(templateId)
+    ) {
       return {
         animationTemplate: templateId,
         animationParams:
@@ -1101,9 +1123,13 @@ ${this.outputModuleSchemaBlock(args.domain)}
             : {},
       };
     }
-    // Rule-based fallback: derive from this scene's own content, not the course topic
+    // Teaching whiteboards are injected once with complete params by ensureTeachingWhiteboards.
     const hint = inferWatchTemplateHint(scene, args.domain);
-    if (hint.templateId) {
+    if (
+      hint.templateId &&
+      hint.templateId !== 'math.whiteboard-explain' &&
+      hint.templateId !== 'science.whiteboard-process'
+    ) {
       return {
         animationTemplate: hint.templateId,
         animationParams: hint.templateParams || {},

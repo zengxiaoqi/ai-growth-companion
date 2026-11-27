@@ -244,4 +244,154 @@ describe('GenerateCoursePackTool scene output', () => {
       expect(riverScene?.visual?.templateParams?.words).toContain('山河湖海');
     }
   });
+
+  it.each([
+    {
+      topic: '5减3等于几',
+      domain: 'math',
+      templateId: 'math.whiteboard-explain',
+      kind: 'arithmetic',
+      operation: 'subtraction',
+      sceneCount: 4,
+    },
+    {
+      topic: '磁铁为什么能吸住铁钉',
+      domain: 'science',
+      templateId: 'science.whiteboard-process',
+      kind: 'magnet',
+      operation: undefined,
+      sceneCount: 5,
+    },
+  ])('aligns $domain course pack scenes, shots and watch scenes', async (fixture) => {
+    generateActivityTool.execute.mockResolvedValueOnce(
+      JSON.stringify({
+        type: 'quiz',
+        title: '白板测验',
+        questions: [{ question: '你发现了什么？', options: ['一起观察'], correctIndex: 0 }],
+      }),
+    );
+    const scenes = Array.from({ length: fixture.sceneCount }, (_, index) => ({
+      scene: `${fixture.topic}第${index + 1}步`,
+      imagePrompt: '卡通课堂白板讲解',
+      narration: `我们一起学习${fixture.topic}。`,
+      onScreenText: fixture.topic,
+      durationSec: 10,
+    }));
+    const shots = scenes.map((scene) => ({
+      shot: scene.scene,
+      visualPrompt: scene.imagePrompt,
+      narration: scene.narration,
+      caption: scene.onScreenText,
+      durationSec: scene.durationSec,
+    }));
+    llmClient.generate.mockResolvedValueOnce(
+      JSON.stringify({
+        title: fixture.topic,
+        visualStory: { scenes },
+        videoLesson: { shots, durationSec: 40 },
+      }),
+    );
+
+    const result = JSON.parse(
+      await tool.execute({
+        topic: fixture.topic,
+        ageGroup: '5-6',
+        domain: fixture.domain as 'math' | 'science',
+        durationMinutes: 10,
+        parentPrompt: '生成白板讲解课',
+      }),
+    );
+
+    expect(result.visualStory.scenes).toHaveLength(fixture.sceneCount);
+    expect(result.videoLesson.shots).toHaveLength(fixture.sceneCount);
+    expect(result.watch.scene.scenes).toHaveLength(fixture.sceneCount);
+    expect(
+      result.visualStory.scenes.filter(
+        (entry: any) =>
+          entry.animationTemplate?.id === fixture.templateId ||
+          entry.animationTemplate === fixture.templateId,
+      ),
+    ).toHaveLength(1);
+    const scene = result.visualStory.scenes[1];
+    const shot = result.videoLesson.shots[1];
+    const watch = result.watch.scene.scenes[1];
+    expect(scene.animationTemplate).toMatchObject({
+      id: fixture.templateId,
+      params: { kind: fixture.kind },
+    });
+    if (fixture.operation) {
+      expect(scene.animationTemplate.params.operation).toBe(fixture.operation);
+    }
+    expect(shot.animationTemplate).toEqual(scene.animationTemplate);
+    expect(shot.narration).toBe(scene.narration);
+    expect(watch.visual.templateId).toBe(fixture.templateId);
+    expect(watch.visual.templateParams).toEqual(scene.animationTemplate.params);
+    expect(watch.narration).toBe(scene.narration);
+    expect(scene.visual.templateParams.sourceImage).toBeUndefined();
+    expect(scene.visual.templateParams.canvas).toBeUndefined();
+    expect(scene.visual.templateParams.regions).toBeUndefined();
+  });
+
+  it('keeps art course pack watch scenes and shots aligned with the whiteboard demo', async () => {
+    generateActivityTool.execute.mockResolvedValueOnce(
+      JSON.stringify({
+        type: 'quiz',
+        title: 'Drawing Quiz',
+        questions: [{ question: '先画什么？', options: ['花茎', '花瓣'], correctIndex: 0 }],
+      }),
+    );
+    const scenes = Array.from({ length: 4 }, (_, index) => ({
+      scene: `花朵步骤${index + 1}`,
+      imagePrompt: '一朵可爱的花朵',
+      narration: `画一朵花的第${index + 1}步。`,
+      onScreenText: `画花朵${index + 1}`,
+      durationSec: 10,
+    }));
+    const shots = scenes.map((scene) => ({
+      shot: scene.scene,
+      visualPrompt: scene.imagePrompt,
+      narration: scene.narration,
+      caption: scene.onScreenText,
+      durationSec: scene.durationSec,
+    }));
+    llmClient.generate.mockResolvedValueOnce(
+      JSON.stringify({
+        title: '画一朵花',
+        modules: {
+          drawing: {
+            title: '画一朵花',
+            prompt: '用简单的线条画一朵花',
+            reference: '五片花瓣和一个花心',
+            suggestedColors: ['#FF6B6B', '#FFD43B'],
+            minStrokes: 6,
+            checklist: ['画出花瓣', '涂上颜色'],
+          },
+        },
+        visualStory: { scenes },
+        videoLesson: { shots, durationSec: 40 },
+      }),
+    );
+
+    const result = JSON.parse(
+      await tool.execute({
+        topic: '画一朵花',
+        ageGroup: '5-6',
+        domain: 'art',
+        durationMinutes: 10,
+        parentPrompt: '生成美术课',
+      }),
+    );
+
+    expect(result.visualStory.scenes).toHaveLength(6);
+    expect(result.videoLesson.shots).toHaveLength(6);
+    expect(result.watch.scene.scenes).toHaveLength(6);
+    expect(result.visualStory.scenes[0].sceneRole).toBe('art-explanation');
+    expect(result.visualStory.scenes[1].animationTemplate.id).toBe('art.whiteboard-demo');
+    expect(result.watch.scene.scenes[1].visual.templateId).toBe('art.whiteboard-demo');
+    expect(
+      result.visualStory.scenes.some((scene: any) =>
+        String(scene.animationTemplate?.id || '').startsWith('science.'),
+      ),
+    ).toBe(false);
+  });
 });

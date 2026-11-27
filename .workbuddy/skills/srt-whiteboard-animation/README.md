@@ -118,8 +118,10 @@ python scripts/render_annotation_preview.py <图片路径> <标注路径> <预�
 
 ```bash
 <ENV_PY> scripts/render_stream_whiteboard.py <图片路径> <标注路径> <输出.mp4> assets/drawing-hand.png \
-  --ink-path grid --color-fill contour-wipe
+  --ink-path grid --color-fill contour-wipe --match-bg-threshold 28
 ```
+
+`--match-bg-threshold` 控制原图背景替换范围，取值为 BGR 三通道差异之和，允许 `0-765`，默认 `28`。纹理较重导致结尾背景斑驳时可逐步提高；需要保留原图背景时设为 `0`。
 
 合并多幕：
 

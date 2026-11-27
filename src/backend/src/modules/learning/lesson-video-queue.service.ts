@@ -37,12 +37,25 @@ import { AgentRemotionService } from './agent-remotion.service';
 import { hasThreeMotionCue } from './video/scene-interaction';
 import { assertTopicSpecificScienceFacts, ScienceFactGateError } from './science-fact-guards';
 import { isWorkerActive, markWorkerInactive, onWorkerActivated } from '../../common/instance-guard';
-import { deriveWatchSceneDocument } from './lesson-scene';
 import {
   resolveWhiteboardSourcePath,
   WHITEBOARD_RENDERER_VERSION,
   WHITEBOARD_TEMPLATE_ID,
 } from './whiteboard';
+import {
+  ART_WHITEBOARD_RENDERER_VERSION,
+  ART_WHITEBOARD_TEMPLATE_ID,
+  ensureArtWhiteboardDemo,
+} from './art-whiteboard-demo';
+import {
+  MATH_WHITEBOARD_TEMPLATE_ID,
+  SCIENCE_WHITEBOARD_TEMPLATE_ID,
+  TEACHING_WHITEBOARD_RENDERER_VERSION,
+  ensureTeachingWhiteboards,
+} from './teaching-whiteboard';
+
+// TopicVideo 的 90 帧片头与首个 12 帧转场重叠。
+const NATIVE_TOPIC_VIDEO_QA_TIMING = { startSec: 78 / 30, transitionSec: 12 / 30 };
 
 type ProviderStatus = 'queued' | 'processing' | 'completed' | 'failed' | 'unknown';
 
@@ -81,9 +94,13 @@ class VideoQaGateError extends Error {
  *              字幕改为完整字形分页、最多两行和高对比底板。旧缓存必须整体失效。
  *   prop-v4 —— 蜗牛壳生长/左右旋专用舞台、雨天背景和画板标签压图降级；
  *              只丢弃冲突标签，不再让一个坏标签废掉整张画板。旧缓存必须失效。
+ *   prop-v6 —— 数轴支持倒退与到达强调，故事场景接入角色/道具元数据并使用有界布局；
+ *              非白板课程也会换画面，因此旧缓存必须整体失效。
+ *   prop-v7 —— 科学非白板场景使用学科概念卡，数学计数场景接入角色和语义文案；
+ *              磁铁图示与数轴算式推断也发生变化，旧缓存必须整体失效。
  */
 const RENDERER_SCHEMA_VERSION = String(
-  process.env.VIDEO_RENDERER_SCHEMA_VERSION ?? 'prop-v4',
+  process.env.VIDEO_RENDERER_SCHEMA_VERSION ?? 'prop-v7',
 ).trim();
 
 const FALLBACK_RENDER_ENGINES: RenderAttemptEngine[] = [
@@ -372,7 +389,9 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     });
     if (!content) throw new NotFoundException('Content not found');
 
-    const payload = this.syncVideoPayloadFromWatchScene(this.buildPackPayloadFromContent(content));
+    const payload = this.ensureWhiteboardPayload(
+      this.syncVideoPayloadFromWatchScene(this.buildPackPayloadFromContent(content)),
+    );
     const cacheKey = await this.computeCacheKey(content, payload);
     const normalizedEngine = this.normalizeRenderEngine(renderEngine);
     this.logger.log(
@@ -467,6 +486,16 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     if (task.status !== 'failed') {
       throw new BadRequestException('Only failed tasks can be retried');
     }
+
+    const content = await this.contentRepo.findOne({
+      where: { id: task.contentId },
+    });
+    if (!content) throw new NotFoundException('Content not found');
+    const payload = this.ensureWhiteboardPayload(
+      this.syncVideoPayloadFromWatchScene(this.buildPackPayloadFromContent(content)),
+    );
+    task.requestPayload = payload;
+    task.cacheKey = await this.computeCacheKey(content, payload);
 
     task.status = 'pending';
     task.progress = 0;
@@ -809,7 +838,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     );
     const scenes = Array.isArray(storyboard.scenes) ? storyboard.scenes : [];
 
-    return {
+    const enriched = {
       ...payload,
       topic: storyboard.topic || payload.topic,
       __storyboard: storyboard,
@@ -847,6 +876,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         })),
       },
     };
+    return this.ensureWhiteboardPayload(enriched);
   }
 
   /** 课程包场景 → storyboard：字段映射与 enrichPayloadWithStoryboard 互逆，渲染层无感。 */
@@ -950,6 +980,20 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
 
   /** 课程包是否已经明确声明了渲染器可消费的视觉结构，而非只有一句 imagePrompt。 */
   private hasExplicitPackVisualStructure(raw: Record<string, any>): boolean {
+    const template =
+      typeof raw?.animationTemplate === 'string'
+        ? raw.animationTemplate
+        : raw?.animationTemplate?.id || raw?.visual?.templateId;
+    if (
+      template === ART_WHITEBOARD_TEMPLATE_ID ||
+      template === MATH_WHITEBOARD_TEMPLATE_ID ||
+      template === SCIENCE_WHITEBOARD_TEMPLATE_ID ||
+      raw?.sceneRole === 'art-explanation' ||
+      raw?.sceneRole === 'math-whiteboard-explain' ||
+      raw?.sceneRole === 'science-whiteboard-process'
+    ) {
+      return true;
+    }
     const figureShapes = Array.isArray(raw?.figure?.shapes) ? raw.figure.shapes : [];
     const graphNodes = Array.isArray(raw?.sceneGraph?.nodes) ? raw.sceneGraph.nodes : [];
     const actions = Array.isArray(raw?.performance?.actions) ? raw.performance.actions : [];
@@ -1052,8 +1096,8 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     providerTaskId?: string | null;
     sourceVideoUrl?: string | null;
   }> {
+    payload = this.ensureWhiteboardPayload(this.ensureTopicAlignedVideoPayload(payload));
     await this.persistStoryboardToContent(task, payload);
-    payload = this.ensureTopicAlignedVideoPayload(payload);
     const requestedEngine = this.normalizeRenderEngine(task.renderEngine);
     const engineOrder = this.resolveEngineOrder(requestedEngine, payload);
     const errors: string[] = [];
@@ -1550,6 +1594,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     videoPath: string,
     round: number,
     timeline?: SceneTimelineEntry[],
+    timing: { startSec: number; transitionSec: number } = { startSec: 0, transitionSec: 0 },
   ): Promise<VisualQaVerdict | null> {
     if (!this.visualQa) return null;
     const scenes: Array<Record<string, any>> = Array.isArray(storyboard?.scenes)
@@ -1562,7 +1607,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     // verdict/多余帧误当成当前成片的验收结果。
     await fs.rm(qaRoot, { recursive: true, force: true });
     const inputs: SceneQaInput[] = [];
-    let cursorSec = 0;
+    let cursorSec = timing.startSec;
     for (let i = 0; i < scenes.length; i += 1) {
       const scene = scenes[i] || {};
       // 真实时间轴优先：渲染时长按 TTS 语音调整过，分镜 durationSec 只是估算，
@@ -1572,7 +1617,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         ? Math.max(1, actual.durationSec)
         : Math.max(4, Math.min(18, Number(scene.durationSec) || 6));
       const times = this.visualQa.sceneSampleTimes(cursorSec, durationSec, 2);
-      cursorSec += durationSec;
+      cursorSec += Math.max(1, durationSec - timing.transitionSec);
       const frames = await this.visualQa.extractFrames(
         videoPath,
         times,
@@ -1634,6 +1679,67 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     }
 
     return 'unknown';
+  }
+
+  private ensureWhiteboardPayload(payload: Record<string, any>): Record<string, any> {
+    const normalized = ensureTeachingWhiteboards(ensureArtWhiteboardDemo(payload));
+    const storyboardScenes = Array.isArray(normalized?.__storyboard?.scenes)
+      ? normalized.__storyboard.scenes
+      : [];
+    const visualScenes = Array.isArray(normalized?.visualStory?.scenes)
+      ? normalized.visualStory.scenes
+      : [];
+    if (storyboardScenes.length === 0 || storyboardScenes.length !== visualScenes.length) {
+      return normalized;
+    }
+
+    let changed = false;
+    const scenes = storyboardScenes.map((storyboardScene: Record<string, any>, index: number) => {
+      const visualScene = visualScenes[index];
+      const visualIsTeachingWhiteboard = this.isTeachingWhiteboardScene(visualScene);
+      const storyboardIsTeachingWhiteboard = this.isTeachingWhiteboardScene(storyboardScene);
+      const templateId = (scene: Record<string, any>) => this.toText(
+        scene?.visual?.templateId,
+        this.toText(scene?.animationTemplate?.id, this.toText(scene?.animationTemplate)),
+      );
+      const isStructuredTemplate = [templateId(visualScene), templateId(storyboardScene)].some((id) =>
+        /^(?:math\.|art\.whiteboard-demo$|science\.(?:concept-card|whiteboard-process)$)/.test(id),
+      );
+      if (!visualIsTeachingWhiteboard && !storyboardIsTeachingWhiteboard && !isStructuredTemplate) return storyboardScene;
+      changed = true;
+      const next: Record<string, any> = {
+        ...storyboardScene,
+        title: this.toText(visualScene?.title, storyboardScene?.title),
+        concept: this.toText(visualScene?.onScreenText, storyboardScene?.concept),
+        narration: this.toText(visualScene?.narration, storyboardScene?.narration),
+        onScreenText: this.toText(visualScene?.onScreenText, storyboardScene?.onScreenText),
+        caption: this.toText(visualScene?.caption, storyboardScene?.caption),
+        visualDescription: this.toText(
+          visualScene?.visualDescription || visualScene?.visualPrompt || visualScene?.imagePrompt,
+          storyboardScene?.visualDescription,
+        ),
+        durationSec: this.toInt(visualScene?.durationSec, 12, 4, 30),
+        animationTemplate: visualScene?.animationTemplate,
+        animationParams: visualScene?.animationParams || {},
+      };
+      if (storyboardIsTeachingWhiteboard && !visualIsTeachingWhiteboard) {
+        delete next.sceneRole;
+      }
+      if (isStructuredTemplate && visualScene?.visual) next.visual = visualScene.visual;
+      return next;
+    });
+    if (!changed) return normalized;
+    return {
+      ...normalized,
+      __storyboard: {
+        ...normalized.__storyboard,
+        scenes,
+        totalDurationSec: scenes.reduce(
+          (sum: number, scene: Record<string, any>) => sum + this.toInt(scene?.durationSec, 12, 4, 30),
+          0,
+        ),
+      },
+    };
   }
 
   private ensureTopicAlignedVideoPayload(payload: Record<string, any>): Record<string, any> {
@@ -1880,6 +1986,9 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
             outputPath,
             0,
             buildSceneTimeline(Array.isArray(inputProps?.slides) ? inputProps.slides : []),
+            compositionId === 'TopicVideo'
+              ? NATIVE_TOPIC_VIDEO_QA_TIMING
+              : { startSec: 0, transitionSec: 0 },
           );
           if (verdict) {
             await this.taskRepo.update(task.id, {
@@ -2524,7 +2633,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       whiteboardAssetHashes,
       // 渲染器版本进 key：同一份分镜换了渲染语法（2D → 3D 舞台）必须重新出片
       rendererVersion: hasWhiteboard
-        ? `${RENDERER_SCHEMA_VERSION}+${WHITEBOARD_RENDERER_VERSION}`
+        ? `${RENDERER_SCHEMA_VERSION}+${WHITEBOARD_RENDERER_VERSION}+${ART_WHITEBOARD_RENDERER_VERSION}+${TEACHING_WHITEBOARD_RENDERER_VERSION}`
         : RENDERER_SCHEMA_VERSION,
     });
     return createHash('sha1').update(seed).digest('hex');
@@ -2535,25 +2644,34 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     if (Array.isArray(payload.watchScene?.scenes) && payload.watchScene.scenes.length > 0) {
       return payload.watchScene.scenes;
     }
-    try {
-      const document = deriveWatchSceneDocument(
-        {
-          visualStory: payload.visualStory || {},
-          videoLesson: payload.videoLesson || {},
-        },
-        this.toText(payload.topic),
-        this.toText(payload.domain, 'language'),
-      );
-      return Array.isArray(document?.scenes) ? document.scenes : [];
-    } catch {
-      return [];
+    if (Array.isArray(payload.visualStory?.scenes) && payload.visualStory.scenes.length > 0) {
+      return payload.visualStory.scenes;
     }
+    return [];
+  }
+
+  private isTeachingWhiteboardScene(scene: Record<string, any>): boolean {
+    const id = this.toText(
+      scene?.visual?.templateId,
+      this.toText(scene?.animationTemplate?.id, this.toText(scene?.animationTemplate)),
+    );
+    return (
+      id === MATH_WHITEBOARD_TEMPLATE_ID ||
+      id === SCIENCE_WHITEBOARD_TEMPLATE_ID ||
+      scene?.sceneRole === 'math-whiteboard-explain' ||
+      scene?.sceneRole === 'science-whiteboard-process'
+    );
   }
 
   private isWhiteboardScene(scene: Record<string, any>): boolean {
+    const id = this.toText(
+      scene?.visual?.templateId,
+      this.toText(scene?.animationTemplate?.id, this.toText(scene?.animationTemplate)),
+    );
     return (
-      this.toText(scene?.visual?.templateId, this.toText(scene?.animationTemplate)) ===
-      WHITEBOARD_TEMPLATE_ID
+      this.isTeachingWhiteboardScene(scene) ||
+      id === WHITEBOARD_TEMPLATE_ID ||
+      id === ART_WHITEBOARD_TEMPLATE_ID
     );
   }
 

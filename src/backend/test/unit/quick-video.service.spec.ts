@@ -67,6 +67,88 @@ describe('QuickVideoService', () => {
       expect(result.visualStory.scenes).toHaveLength(1);
     });
 
+    it('adds a static explanation and whiteboard demo to drawing lessons', async () => {
+      mockLlmClient.chatCompletion.mockResolvedValueOnce({
+        content: JSON.stringify(lessonPayload('art')),
+      });
+
+      const result = await service.generateLessonContent({
+        topic: '画一朵花',
+        ageGroup: '5-6',
+        style: 'story',
+      });
+
+      expect(result.domain).toBe('art');
+      expect(result.visualStory.scenes).toHaveLength(2);
+      expect(result.visualStory.scenes[0].sceneRole).toBe('art-explanation');
+      expect(result.visualStory.scenes[1].animationTemplate.id).toBe('art.whiteboard-demo');
+      expect(result.visualStory.scenes[1].animationTemplate.params.drawingKind).toBe('flower');
+      expect(result.videoLesson.shots).toHaveLength(2);
+    });
+
+    it('adds an aligned math whiteboard to quick-generated lessons', async () => {
+      mockLlmClient.chatCompletion.mockResolvedValueOnce({
+        content: JSON.stringify(lessonPayload('math')),
+      });
+
+      const result = await service.generateLessonContent({
+        topic: '3加2等于几',
+        ageGroup: '5-6',
+      });
+
+      expect(result.domain).toBe('math');
+      expect(result.visualStory.scenes).toHaveLength(1);
+      expect(result.videoLesson.shots).toHaveLength(1);
+      expect(result.visualStory.scenes[0].animationTemplate).toMatchObject({
+        id: 'math.whiteboard-explain',
+        params: { kind: 'arithmetic', left: 3, right: 2, operation: 'addition' },
+      });
+      expect(result.videoLesson.shots[0].animationTemplate).toEqual(
+        result.visualStory.scenes[0].animationTemplate,
+      );
+      expect(result.videoLesson.shots[0].narration).toContain('3加2等于5');
+      expect(mockLlmClient.chatCompletion).toHaveBeenCalledTimes(1);
+    });
+
+    it('reviews science facts before replacing the scene with a process whiteboard', async () => {
+      const payload = lessonPayload('science');
+      payload.visualStory.scenes[0].narration = '把铁钉靠近磁铁，铁钉会被吸住。';
+      payload.videoLesson.shots[0].narration = payload.visualStory.scenes[0].narration;
+      mockLlmClient.chatCompletion
+        .mockResolvedValueOnce({ content: JSON.stringify(payload) })
+        .mockResolvedValueOnce({
+          content: JSON.stringify({
+            revisions: [
+              {
+                sceneIndex: 1,
+                narration: '磁铁能吸引铁钉，但不能吸住木块。',
+              },
+            ],
+          }),
+        });
+
+      const result = await service.generateLessonContent({
+        topic: '磁铁为什么能吸住铁钉',
+        ageGroup: '5-6',
+        style: 'science',
+      });
+
+      expect(mockLlmClient.chatCompletion).toHaveBeenCalledTimes(2);
+      expect(mockLlmClient.chatCompletion.mock.calls[1][0][0].content).toContain(
+        '把铁钉靠近磁铁',
+      );
+      expect(result.scienceFactCheck).toEqual({ reviewed: true, revisionCount: 1 });
+      expect(result.visualStory.scenes[0].animationTemplate).toMatchObject({
+        id: 'science.whiteboard-process',
+        params: { kind: 'magnet' },
+      });
+      expect(result.videoLesson.shots[0].animationTemplate).toEqual(
+        result.visualStory.scenes[0].animationTemplate,
+      );
+      expect(result.visualStory.scenes[0].narration).toContain('铁钉会被磁铁吸住');
+      expect(result.visualStory.scenes[0].visual.templateParams.sourceImage).toBeUndefined();
+    });
+
     it('uses seven scenes for the default 60 second lesson', async () => {
       mockLlmClient.chatCompletion.mockResolvedValueOnce({
         content: JSON.stringify(lessonPayload()),

@@ -16,6 +16,7 @@ const COURSE_DESIGNER_PROMPT = `你是一位专业的课程设计师，专注于
 - 课程遵循四步骨架：看→理解→输出→练；输出步按学习领域选择：语言/数学→写，科学→做（模拟实验），艺术→画，社会→演（角色扮演）
 - 生成互动游戏数据和动画模板
 - 设计教学视频分镜脚本
+- 用户要求人工精品白板创作时，加载 srt-whiteboard-animation 技能并逐关等待确认
 - 提供家长指导手册
 
 ## 设计原则
@@ -62,6 +63,7 @@ export const courseDesignerDefinition: AgentDefinition = {
     'writeFile',
     'renderHyperframes',
     'renderRemotion',
+    'renderWhiteboardVideo',
     'reviewVideoQuality',
     'loadSkill',
   ],
@@ -72,6 +74,7 @@ export const courseDesignerDefinition: AgentDefinition = {
     'course-pack-flow',
     'activity-validation',
     'remotion-video-creation',
+    'srt-whiteboard-animation',
     'video-generation-orchestrator',
     'hyperframes',
     'hyperframes-cli',

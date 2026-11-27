@@ -19,7 +19,7 @@ export type TsValidationResult = {
   rawOutput: string;
 };
 
-const TSC_TIMEOUT_MS = 10_000;
+const TSC_TIMEOUT_MS = 60_000;
 
 const TSC_ERROR_RE = /^(.+?)\((\d+),(\d+)\):\s+error\s+(TS\d+):\s+(.+)$/gm;
 
@@ -100,7 +100,16 @@ export async function checkStaticFiles(remotionDir: string): Promise<TsValidatio
   }
 
   const errors = parseErrors(rawOutput);
-  return { passed: errors.length === 0, errors, rawOutput };
+  if (exitCode !== 0 && errors.length === 0) {
+    errors.push({
+      file: '',
+      line: 0,
+      col: 0,
+      code: 'TSC',
+      message: rawOutput || `tsc exited with code ${exitCode}`,
+    });
+  }
+  return { passed: exitCode === 0, errors, rawOutput };
 }
 
 export async function checkGeneratedFiles(
@@ -128,7 +137,16 @@ export async function checkGeneratedFiles(
   }
 
   const errors = parseErrors(rawOutput);
-  return { passed: errors.length === 0, errors, rawOutput };
+  if (exitCode !== 0 && errors.length === 0) {
+    errors.push({
+      file: '',
+      line: 0,
+      col: 0,
+      code: 'TSC',
+      message: rawOutput || `tsc exited with code ${exitCode}`,
+    });
+  }
+  return { passed: exitCode === 0, errors, rawOutput };
 }
 
 type FixResult = { fixed: number; unfixed: TsError[] };

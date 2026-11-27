@@ -10,13 +10,9 @@ import { BackgroundBubbles } from "../../../components/BackgroundBubbles";
 import { SPRING_CONFIGS } from "../../../theme/animations";
 import { PALETTE } from "../../../theme/colors";
 import { FONT_FAMILY, FONT_SIZES } from "../../../theme/fonts";
-import { staggerDelay, getGridPosition } from "../../../utils/animation-helpers";
+import { getDeliveryCount, getGridPosition } from "../../../utils/animation-helpers";
+import { renderCharacter } from "../language/StorySceneScene";
 import type { TeachingSlide } from "../../../data/topic-video";
-
-const CHINESE_NUMERALS: Record<number, string> = {
-  1: "\u4e00", 2: "\u4e8c", 3: "\u4e09", 4: "\u56db", 5: "\u4e94",
-  6: "\u516d", 7: "\u4e03", 8: "\u516b", 9: "\u4e5d", 10: "\u5341",
-};
 
 type Props = {
   data: TeachingSlide;
@@ -227,6 +223,51 @@ const SvgSun: React.FC<{ size: number }> = ({ size }) => (
   </svg>
 );
 
+const SvgSquirrel: React.FC<{ size: number }> = ({ size }) => (
+  <svg width={size} height={size} viewBox="0 0 100 100">
+    <path d="M62 72 C98 64 92 18 68 20 C48 22 50 48 65 45 C76 43 77 30 69 31" fill="none" stroke="#A6642A" strokeWidth="15" strokeLinecap="round" />
+    <ellipse cx="46" cy="68" rx="25" ry="22" fill="#D68B45" />
+    <circle cx="38" cy="40" r="22" fill="#E0A15B" />
+    <polygon points="22,25 24,8 38,22" fill="#D68B45" />
+    <polygon points="48,20 60,9 58,30" fill="#D68B45" />
+    <circle cx="31" cy="38" r="4" fill="#3E2723" />
+    <circle cx="46" cy="38" r="4" fill="#3E2723" />
+    <ellipse cx="39" cy="49" rx="4" ry="3" fill="#5D4037" />
+    <path d="M28 64 Q40 74 51 63" fill="none" stroke="#FFF3E0" strokeWidth="8" strokeLinecap="round" />
+  </svg>
+);
+
+const SvgHedgehog: React.FC<{ size: number }> = ({ size }) => (
+  <svg width={size} height={size} viewBox="0 0 100 100">
+    <path d="M12 70 L20 42 L32 48 L40 24 L52 42 L66 28 L70 50 L86 44 L82 72 Z" fill="#6D4C41" stroke="#4E342E" strokeWidth="3" strokeLinejoin="round" />
+    <path d="M28 72 Q28 42 57 42 Q82 43 86 72 Z" fill="#D7CCC8" stroke="#8D7D6D" strokeWidth="3" />
+    <circle cx="70" cy="57" r="4" fill="#3E2723" />
+    <circle cx="88" cy="67" r="6" fill="#3E2723" />
+    <path d="M60 68 Q68 73 76 67" fill="none" stroke="#6D4C41" strokeWidth="3" strokeLinecap="round" />
+    <path d="M42 84 V94 M62 84 V94" stroke="#5D4037" strokeWidth="6" strokeLinecap="round" />
+  </svg>
+);
+
+const CountingCharacter: React.FC<{ name: string; size: number }> = ({ name, size }) => {
+  if (name === "squirrel") return <SvgSquirrel size={size} />;
+  if (name === "hedgehog") return <SvgHedgehog size={size} />;
+  if (name === "friend") return <SvgDog size={size} />;
+  return <>{renderCharacter(name, size)}</>;
+};
+
+const CHARACTER_LABELS: Record<string, string> = {
+  rabbit: "小兔子",
+  squirrel: "小松鼠",
+  hedgehog: "小刺猬",
+  bear: "小熊",
+  cat: "小猫",
+  dog: "小狗",
+  monkey: "小猴子",
+  panda: "熊猫",
+  frog: "小青蛙",
+  friend: "好朋友",
+};
+
 const SvgGenericCircle: React.FC<{ size: number; color: string }> = ({ size, color }) => (
   <svg width={size} height={size} viewBox="0 0 100 100">
     <defs>
@@ -282,105 +323,231 @@ const SvgCountingTray: React.FC<{ width: number; height: number; y: number }> = 
   </svg>
 );
 
+const BasketBack: React.FC<{ width: number; centerX: number; top: number }> = ({ width: basketWidth, centerX, top }) => (
+  <svg style={{ position: "absolute", left: centerX - basketWidth / 2, top, width: basketWidth, height: 210, pointerEvents: "none", zIndex: 0 }}>
+    <path d={`M40 98 C40 5 ${basketWidth - 40} 5 ${basketWidth - 40} 98`} fill="none" stroke="#9A6A35" strokeWidth="14" strokeLinecap="round" />
+    <path d={`M12 72 Q${basketWidth / 2} 48 ${basketWidth - 12} 72 L${basketWidth - 42} 194 Q${basketWidth / 2} 218 42 194 Z`} fill="#D7A86E" stroke="#8D6E63" strokeWidth="5" />
+  </svg>
+);
+
+const BasketFront: React.FC<{ width: number; centerX: number; top: number }> = ({ width: basketWidth, centerX, top }) => (
+  <svg style={{ position: "absolute", left: centerX - basketWidth / 2, top, width: basketWidth, height: 210, pointerEvents: "none", zIndex: 2 }}>
+    <defs>
+      <linearGradient id="basket-front" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stopColor="#E6B873" />
+        <stop offset="1" stopColor="#B98245" />
+      </linearGradient>
+    </defs>
+    <path d={`M12 104 Q${basketWidth / 2} 88 ${basketWidth - 12} 104 L${basketWidth - 42} 194 Q${basketWidth / 2} 218 42 194 Z`} fill="url(#basket-front)" stroke="#8D6E63" strokeWidth="5" />
+    {[0, 1, 2, 3, 4].map((index) => (
+      <path key={index} d={`M${58 + index * ((basketWidth - 116) / 4)} 108 L${76 + index * ((basketWidth - 152) / 4)} 192`} stroke="#A66E35" strokeWidth="5" opacity="0.55" />
+    ))}
+    <path d={`M24 148 Q${basketWidth / 2} 166 ${basketWidth - 24} 148`} fill="none" stroke="#F3D19C" strokeWidth="7" opacity="0.7" />
+  </svg>
+);
+
 export const CountingObjectsScene: React.FC<Props> = ({ data, width, height }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
   const params = data.animationTemplate?.params ?? {};
-  const targetCount = Math.max(1, Math.min(10, Number(params.targetCount) || 5));
+  const parsedCount = Number(params.targetCount);
+  const targetCount = Number.isFinite(parsedCount)
+    ? Math.max(1, Math.min(10, Math.trunc(parsedCount)))
+    : 5;
+  const parsedInitialCount = Number(params.initialCount);
+  const initialCount = Number.isFinite(parsedInitialCount)
+    ? Math.max(targetCount, Math.min(10, Math.trunc(parsedInitialCount)))
+    : targetCount;
   const objectType = String(params.objectType || "apple").trim().toLowerCase();
+  const characters = Array.isArray(params.characters)
+    ? params.characters.map(String).filter(Boolean).slice(0, 5)
+    : [];
+  const recipients = Array.isArray(params.recipients)
+    ? params.recipients.map(String).filter(Boolean).slice(0, targetCount)
+    : [];
+  const isSharing = params.share === true && recipients.length > 0;
+  const showBasket = params.showBasket === true;
+  const objectLabel = objectType === "apple" ? "苹果" : objectType === "star" ? "星星" : "学具";
+  const countLabel = typeof params.countLabel === "string" && params.countLabel.trim()
+    ? params.countLabel.trim()
+    : `一共有${targetCount}个${objectLabel}`;
+  const equation = typeof params.equation === "string" && params.equation.trim()
+    ? params.equation.trim()
+    : "";
 
   const bgOpacity = interpolate(frame, [0, 15], [0, 1], { extrapolateRight: "clamp" });
   const numberEntrance = spring({ frame, fps, config: SPRING_CONFIGS.bouncy, delay: 5 });
   const numberScale = interpolate(numberEntrance, [0, 1], [0, 1.2], { extrapolateRight: "clamp" });
   const numberOpacity = interpolate(numberEntrance, [0, 1], [0, 1], { extrapolateRight: "clamp" });
+  const countLabelEntrance = spring({ frame, fps, config: SPRING_CONFIGS.snappy, delay: 15 });
+  const countLabelOpacity = interpolate(countLabelEntrance, [0, 1], [0, 1], { extrapolateRight: "clamp" });
+  const SvgObject = OBJECT_SVG_MAP[objectType] || (() => <SvgGenericCircle size={1} color={PALETTE.accent} />);
 
-  const perItemDelay = 15;
-  const countingStartFrame = 25;
-  const centerY = height * 0.55;
-  const centerX = width / 2;
+  if (isSharing) {
+    const shareStartFrame = 24;
+    const framesPerGift = Math.max(18, Math.round(fps * 1.25));
+    const deliveredCount = getDeliveryCount(frame, shareStartFrame, framesPerGift, recipients.length);
+    const allDeliveredFrame = shareStartFrame + Math.max(0, recipients.length - 1) * framesPerGift;
+    const basketCount = Math.max(0, initialCount - deliveredCount);
+    const basketWidth = 340;
+    const basketX = width * 0.3;
+    const basketY = 330;
+    const appleSize = 54;
+    const appleY = basketY + 28;
+    const recipientsStartX = width * 0.55;
+    const recipientsEndX = width - 70;
+    const recipientX = (index: number) => recipients.length === 1
+      ? (recipientsStartX + recipientsEndX) / 2
+      : recipientsStartX + index * ((recipientsEndX - recipientsStartX) / (recipients.length - 1));
 
-  const visibleCount = Math.min(
-    targetCount,
-    Math.max(0, Math.floor((frame - countingStartFrame) / perItemDelay) + 1),
-  );
+    return (
+      <AbsoluteFill style={{ backgroundColor: data.bgColor, opacity: bgOpacity, overflow: "hidden" }}>
+        <BackgroundBubbles width={width} height={height} />
+        <div style={{ position: "absolute", top: 22, width: "100%", textAlign: "center", zIndex: 5 }}>
+          <div style={{ fontFamily: FONT_FAMILY, fontSize: 25, fontWeight: 900, color: "#2E7D32", opacity: countLabelOpacity }}>
+            已送出
+          </div>
+          <div style={{
+            fontFamily: FONT_FAMILY,
+            fontSize: 112,
+            lineHeight: 1,
+            fontWeight: 900,
+            color: data.accentColor,
+            opacity: numberOpacity,
+            transform: `scale(${numberScale})`,
+          }}>
+            {deliveredCount}
+          </div>
+          <div style={{ fontFamily: FONT_FAMILY, fontSize: 28, fontWeight: 900, color: "#37474F", opacity: countLabelOpacity }}>
+            {countLabel}
+          </div>
+        </div>
 
+        {equation && (
+          <div style={{ position: "absolute", left: basketX - 180, top: 220, width: 360, textAlign: "center", padding: "8px 18px", borderRadius: 18, background: "#F2F8E9", border: `3px solid ${data.accentColor}`, fontFamily: FONT_FAMILY, fontSize: 32, fontWeight: 900, color: "#1B5E20", zIndex: 5, whiteSpace: "nowrap", opacity: countLabelOpacity }}>
+            {equation}
+          </div>
+        )}
+
+        <BasketBack width={basketWidth} centerX={basketX} top={basketY} />
+        <div style={{ position: "absolute", left: basketX - 125, top: basketY + 55, width: 250, textAlign: "center", zIndex: 1 }}>
+          {Array.from({ length: basketCount }).map((_, index) => {
+            const itemFrame = Math.max(0, frame - 8 - index * 3);
+            const itemSpring = spring({ frame: itemFrame, fps, config: SPRING_CONFIGS.snappy });
+            const scale = interpolate(itemSpring, [0, 1], [0, 1], { extrapolateRight: "clamp" });
+            return (
+              <div key={index} style={{
+                position: "absolute",
+                left: 18 + index * (214 / Math.max(1, initialCount - 1)) - appleSize / 2,
+                top: appleY - basketY - appleSize / 2,
+                transform: `scale(${scale})`,
+              }}>
+                <SvgObject size={appleSize} />
+              </div>
+            );
+          })}
+        </div>
+        <BasketFront width={basketWidth} centerX={basketX} top={basketY} />
+        <div style={{ position: "absolute", left: basketX - 90, top: 292, width: 180, textAlign: "center", fontFamily: FONT_FAMILY, fontSize: 25, fontWeight: 900, color: "#6D4C41" }}>
+          篮子里
+        </div>
+
+        <div style={{ position: "absolute", left: 38, top: 362, width: 140, textAlign: "center", zIndex: 3, opacity: countLabelOpacity }}>
+          <CountingCharacter name={characters[0] || "rabbit"} size={126} />
+          <div style={{ fontFamily: FONT_FAMILY, fontSize: 23, fontWeight: 900, color: "#5D5147" }}>
+            {CHARACTER_LABELS[characters[0]] || "小兔子"}
+          </div>
+        </div>
+        <div style={{ position: "absolute", left: width * 0.405, top: 385, fontSize: 66, fontWeight: 900, color: data.accentColor, zIndex: 3 }}>→</div>
+        <div style={{ position: "absolute", left: recipientsStartX, top: 218, width: recipientsEndX - recipientsStartX, textAlign: "center", fontFamily: FONT_FAMILY, fontSize: 25, fontWeight: 900, color: "#37474F", opacity: countLabelOpacity }}>
+          每人 1 个
+        </div>
+
+        {recipients.map((name, index) => {
+          const x = recipientX(index);
+          const giftStart = shareStartFrame + index * framesPerGift;
+          const received = frame >= giftStart;
+          const giftEntrance = spring({ frame: Math.max(0, frame - giftStart), fps, config: SPRING_CONFIGS.bouncy });
+          const giftScale = interpolate(giftEntrance, [0, 1], [0.55, 1], { extrapolateRight: "clamp" });
+          return (
+            <React.Fragment key={`${name}-${index}`}>
+              <div style={{ position: "absolute", left: x - 70, top: 356, width: 140, textAlign: "center", zIndex: 3, opacity: countLabelOpacity }}>
+                <CountingCharacter name={name} size={120} />
+                <div style={{ fontFamily: FONT_FAMILY, fontSize: 22, fontWeight: 900, color: "#5D5147", whiteSpace: "nowrap" }}>
+                  {name === "rabbit" && characters[0] === "rabbit" ? "小白兔" : CHARACTER_LABELS[name] || name}
+                </div>
+              </div>
+              {received && (
+                <div style={{ position: "absolute", left: x - 34, top: 258, zIndex: 4, transform: `scale(${giftScale})` }}>
+                  <SvgObject size={68} />
+                </div>
+              )}
+              {received && (
+                <div style={{ position: "absolute", left: x - 42, top: 326, width: 84, textAlign: "center", fontFamily: FONT_FAMILY, fontSize: 22, fontWeight: 900, color: "#2E7D32", zIndex: 4 }}>
+                  +1 个
+                </div>
+              )}
+            </React.Fragment>
+          );
+        })}
+
+        <div style={{ position: "absolute", left: 0, right: 0, top: 552, textAlign: "center", fontFamily: FONT_FAMILY, fontSize: 27, fontWeight: 900, color: "#37474F", zIndex: 5 }}>
+          {deliveredCount === targetCount
+            ? `已送出 ${targetCount} 个，篮子里还剩 ${basketCount} 个`
+            : deliveredCount === 0
+              ? `准备把苹果分给 ${targetCount} 位好朋友`
+              : deliveredCount > 0
+                ? `已经送到 ${deliveredCount} 个，继续送给好朋友…`
+                : "正在把苹果送给好朋友…"}
+        </div>
+      </AbsoluteFill>
+    );
+  }
+
+  const perItemDelay = 10;
+  const countingStartFrame = 20;
+  const centerY = showBasket ? 392 : height * 0.55;
+  const centerX = showBasket ? width * 0.59 : width / 2;
+  const visibleCount = Math.min(targetCount, Math.max(0, Math.floor((frame - countingStartFrame) / perItemDelay) + 1));
   const doneFrame = countingStartFrame + targetCount * perItemDelay;
   const pulseActive = frame > doneFrame;
   const pulseScaleVal = pulseActive
-    ? interpolate(
-        Math.sin((frame - doneFrame) / fps * 3 * Math.PI * 2),
-        [-1, 1],
-        [1, 1.15],
-      )
+    ? interpolate(Math.sin((frame - doneFrame) / fps * 3 * Math.PI * 2), [-1, 1], [1, 1.15])
     : 1;
-
-  const chineseNumeral = CHINESE_NUMERALS[targetCount] || String(targetCount);
-  const chineseEntrance = spring({
-    frame, fps, config: SPRING_CONFIGS.smooth, delay: doneFrame + 5,
-  });
-  const chineseOpacity = interpolate(chineseEntrance, [0, 1], [0, 1], { extrapolateRight: "clamp" });
-  const chineseY = interpolate(chineseEntrance, [0, 1], [20, 0], { extrapolateRight: "clamp" });
-
-  const countLabelEntrance = spring({
-    frame, fps, config: SPRING_CONFIGS.snappy, delay: countingStartFrame - 5,
-  });
-  const countLabelOpacity = interpolate(countLabelEntrance, [0, 1], [0, 1], { extrapolateRight: "clamp" });
-
-  // Confetti sparkles when counting done
   const sparkleColors = PALETTE.rainbow;
   const sparkles = pulseActive
     ? Array.from({ length: 12 }).map((_, i) => {
         const angle = (i / 12) * Math.PI * 2;
-        const dist = 80 + interpolate(
-          Math.sin((frame - doneFrame) / fps * 2 * Math.PI * 2 + i),
-          [-1, 1],
-          [0, 40],
-        );
-        const sparkOpacity = interpolate(
-          frame,
-          [doneFrame, doneFrame + 30],
-          [1, 0],
-          { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
-        );
+        const dist = 80 + interpolate(Math.sin((frame - doneFrame) / fps * 2 * Math.PI * 2 + i), [-1, 1], [0, 40]);
         return {
           x: centerX + Math.cos(angle) * dist,
           y: centerY + Math.sin(angle) * dist,
           size: 16 + (i % 3) * 6,
           color: sparkleColors[i % sparkleColors.length],
-          opacity: sparkOpacity,
+          opacity: interpolate(frame, [doneFrame, doneFrame + 30], [1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
           rotation: interpolate(frame, [doneFrame, doneFrame + 30], [0, 180 + i * 30]),
         };
       })
     : [];
-
-  // Resolve SVG object component
-  const SvgObject = OBJECT_SVG_MAP[objectType] || (() => <SvgGenericCircle size={1} color={PALETTE.accent} />);
-
-  // Tray position
-  const trayY = centerY - 55;
+  const trayY = showBasket ? 330 : centerY - 55;
   const trayH = 130;
+  const basketWidth = Math.min(width * 0.62, Math.max(320, targetCount * 96));
+  const basketLeft = centerX - basketWidth / 2;
+  const objectSize = showBasket ? Math.min(84, ((basketWidth - 90) / targetCount) * 0.86) : 96;
+  const objectX = (index: number) => showBasket
+    ? centerX - basketWidth / 2 + 45 + index * ((basketWidth - 90) / Math.max(1, targetCount - 1))
+    : centerX;
 
   return (
     <AbsoluteFill style={{ backgroundColor: data.bgColor, opacity: bgOpacity, overflow: "hidden" }}>
       <BackgroundBubbles width={width} height={height} />
+      {showBasket ? <BasketBack width={basketWidth} centerX={centerX} top={trayY} /> : <SvgCountingTray width={width} height={trayH} y={trayY} />}
 
-      {/* SVG decorative tray */}
-      <SvgCountingTray width={width} height={trayH} y={trayY} />
-
-      {/* Big number */}
-      <div style={{
-        position: "absolute",
-        top: height * 0.08,
-        width: "100%",
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        zIndex: 1,
-      }}>
+      <div style={{ position: "absolute", top: 32, width: "100%", display: "flex", flexDirection: "column", alignItems: "center", zIndex: 4 }}>
         <div style={{
           fontFamily: FONT_FAMILY,
-          fontSize: 180,
+          fontSize: 154,
           fontWeight: 900,
           color: data.accentColor,
           transform: `scale(${numberScale * pulseScaleVal})`,
@@ -390,69 +557,92 @@ export const CountingObjectsScene: React.FC<Props> = ({ data, width, height }) =
         }}>
           {visibleCount}
         </div>
-
-        {/* Running count label (text only, no emoji) */}
-        <div style={{
-          fontFamily: FONT_FAMILY,
-          fontSize: FONT_SIZES.label,
-          fontWeight: 700,
-          color: PALETTE.dark,
-          opacity: countLabelOpacity * 0.7,
-          marginTop: 8,
-        }}>
-          x {visibleCount}
+        <div style={{ fontFamily: FONT_FAMILY, fontSize: FONT_SIZES.label, fontWeight: 900, color: "#37474F", opacity: countLabelOpacity, marginTop: 8 }}>
+          {frame < doneFrame ? `数到第 ${visibleCount} 个` : countLabel}
         </div>
       </div>
 
-      {/* Counting objects grid (SVG) */}
-      <div style={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%", zIndex: 1 }}>
+      {equation && (
+        <div style={{ position: "absolute", top: 238, left: "50%", transform: "translateX(-50%)", padding: "10px 28px", borderRadius: 22, background: "#F2F8E9", border: `4px solid ${data.accentColor}`, fontFamily: FONT_FAMILY, fontSize: 38, fontWeight: 900, color: "#1B5E20", zIndex: 4, whiteSpace: "nowrap" }}>
+          {equation}
+        </div>
+      )}
+
+      <div style={{ position: "absolute", inset: 0, zIndex: 1 }}>
         {Array.from({ length: visibleCount }).map((_, i) => {
-          const pos = getGridPosition(i, targetCount, centerX, centerY);
           const itemFrame = Math.max(0, frame - countingStartFrame - i * perItemDelay);
-          const itemSpring = spring({ frame: itemFrame, fps, config: SPRING_CONFIGS.bouncy });
+          const itemSpring = spring({ frame: itemFrame, fps, config: SPRING_CONFIGS.snappy });
           const itemScale = interpolate(itemSpring, [0, 1], [0, 1], { extrapolateRight: "clamp" });
           const itemRotate = interpolate(itemSpring, [0, 1], [-30, 0], { extrapolateRight: "clamp" });
-
+          const gridPos = showBasket ? null : getGridPosition(i, targetCount, centerX, centerY);
+          const pos = showBasket ? { x: objectX(i), y: centerY } : gridPos!;
+          const size = showBasket ? objectSize : gridPos!.size * 0.88;
+          const highlighted = i === visibleCount - 1;
           return (
             <div key={i} style={{
               position: "absolute",
-              left: pos.x - pos.size / 2,
-              top: pos.y - pos.size / 2,
-              transform: `scale(${itemScale}) rotate(${itemRotate}deg)`,
+              left: pos.x - size / 2,
+              top: pos.y - size / 2 - (highlighted ? 5 : 0),
+              transform: `scale(${itemScale * (highlighted ? 1.1 : 1)}) rotate(${itemRotate}deg)`,
               userSelect: "none",
+              filter: highlighted ? `drop-shadow(0 0 7px ${data.accentColor})` : undefined,
             }}>
-              <SvgObject size={pos.size * 0.8} />
+              <SvgObject size={size} />
+              {showBasket && (
+                <div style={{ position: "absolute", left: size / 2 - 15, top: -38, width: 30, height: 30, borderRadius: 15, background: "#FFFFFF", border: "2px solid #4D96FF", color: data.accentColor, fontFamily: FONT_FAMILY, fontSize: 19, fontWeight: 900, textAlign: "center", lineHeight: "26px" }}>
+                  {i + 1}
+                </div>
+              )}
             </div>
           );
         })}
       </div>
 
-      {/* Sparkle confetti on completion */}
-      {sparkles.map((sp, i) => (
-        <SvgSparkle key={i} {...sp} />
-      ))}
+      {showBasket ? <BasketFront width={basketWidth} centerX={centerX} top={trayY} /> : null}
+      {sparkles.map((sp, i) => <SvgSparkle key={i} {...sp} />)}
 
-      {/* Chinese numeral at bottom */}
-      <div style={{
-        position: "absolute",
-        bottom: 60,
-        width: "100%",
-        display: "flex",
-        justifyContent: "center",
-        zIndex: 1,
-      }}>
-        <div style={{
-          fontFamily: FONT_FAMILY,
-          fontSize: 56,
-          fontWeight: 900,
-          color: data.accentColor,
-          opacity: chineseOpacity,
-          transform: `translateY(${chineseY}px) scale(${pulseScaleVal})`,
-          textShadow: `0 3px 12px ${data.accentColor}33`,
-        }}>
-          {chineseNumeral}
+      {(characters.length > 0 || showBasket) && (
+        <div style={{ position: "absolute", inset: 0, zIndex: 3, opacity: countLabelOpacity, pointerEvents: "none" }}>
+          {characters.map((name, index) => {
+            const singleBasketCharacter = showBasket && characters.length === 1;
+            const left = singleBasketCharacter
+              ? Math.max(24, basketLeft - 132)
+              : 36 + index * Math.min(150, width / Math.max(1, characters.length));
+            const top = singleBasketCharacter ? 342 : 508;
+            const size = singleBasketCharacter ? 156 : 86;
+            const entrance = singleBasketCharacter
+              ? interpolate(frame, [0, 26], [-100, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
+              : 0;
+            const bob = singleBasketCharacter ? Math.sin(frame / fps * Math.PI * 2) * 2 : 0;
+            const armOpacity = singleBasketCharacter
+              ? interpolate(frame, [18, 28], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
+              : 0;
+            return (
+              <React.Fragment key={`${name}-${index}`}>
+                {singleBasketCharacter && (
+                  <svg style={{ position: "absolute", inset: 0, width: "100%", height: "100%", overflow: "visible", pointerEvents: "none" }}>
+                    <path
+                      d={`M${left + 120} ${top + 96} Q${left + 142} ${top + 82} ${basketLeft + 40} ${trayY + 98}`}
+                      fill="none"
+                      stroke="#5D5147"
+                      strokeWidth="10"
+                      strokeLinecap="round"
+                      opacity={armOpacity}
+                    />
+                    <circle cx={basketLeft + 40} cy={trayY + 98} r="8" fill="#5D5147" opacity={armOpacity} />
+                  </svg>
+                )}
+                <div style={{ position: "absolute", left, top, width: 140, textAlign: "center", transform: `translate(${entrance}px, ${bob}px)` }}>
+                  <CountingCharacter name={name} size={size} />
+                  <div style={{ marginTop: 2, fontFamily: FONT_FAMILY, fontSize: singleBasketCharacter ? 23 : 18, fontWeight: 900, color: "#5D5147" }}>
+                    {CHARACTER_LABELS[name] || name}
+                  </div>
+                </div>
+              </React.Fragment>
+            );
+          })}
         </div>
-      </div>
+      )}
     </AbsoluteFill>
   );
 };

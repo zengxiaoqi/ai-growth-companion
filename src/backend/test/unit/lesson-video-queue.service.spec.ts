@@ -1,5 +1,6 @@
 import { promises as fs } from 'fs';
 import { LessonVideoQueueService } from '../../src/modules/learning/lesson-video-queue.service';
+import { buildSceneTimeline } from '../../src/modules/learning/visual-qa.service';
 import { ScienceFactGateError } from '../../src/modules/learning/science-fact-guards';
 import {
   announcePortOwner,
@@ -70,6 +71,39 @@ describe('LessonVideoQueueService', () => {
     jest.restoreAllMocks();
   });
 
+  it('refreshes the payload and cache key when retrying a failed task', async () => {
+    const task = {
+      id: 36,
+      contentId: 77,
+      childId: 2,
+      status: 'failed',
+      cacheKey: 'stale-cache',
+      requestPayload: { topic: '旧分镜' },
+    };
+    const content = { id: 77, topic: '画一朵花', domain: 'science' };
+    const payload = { topic: '最新分镜', domain: 'science', watchScene: { scenes: [] } };
+    taskRepo.findOne.mockResolvedValueOnce(task);
+    contentRepo.findOne.mockResolvedValueOnce(content);
+    jest.spyOn(service as any, 'buildPackPayloadFromContent').mockReturnValue(payload);
+    jest
+      .spyOn(service as any, 'syncVideoPayloadFromWatchScene')
+      .mockImplementation((value) => value);
+    const cacheKey = jest.spyOn(service as any, 'computeCacheKey').mockResolvedValue('fresh-cache');
+
+    const retried = await service.retryTask(36, 2);
+
+    expect(contentRepo.findOne).toHaveBeenCalledWith({ where: { id: 77 } });
+    expect(cacheKey).toHaveBeenCalledWith(content, payload);
+    expect(retried).toMatchObject({
+      status: 'pending',
+      cacheKey: 'fresh-cache',
+      requestPayload: payload,
+      progress: 0,
+      attemptCount: 0,
+      errorMessage: null,
+    });
+  });
+
   it('prefers native Remotion for whiteboard scenes in auto and remotion modes only', () => {
     const payload = {
       watchScene: {
@@ -99,6 +133,319 @@ describe('LessonVideoQueueService', () => {
     ]);
   });
 
+  it('prefers native Remotion for procedural art whiteboard demos', () => {
+    const payload = {
+      visualStory: {
+        scenes: [
+          {
+            sceneRole: 'art-whiteboard-demo',
+            animationTemplate: {
+              id: 'art.whiteboard-demo',
+              params: { subject: '画一朵花', drawingKind: 'flower' },
+            },
+          },
+        ],
+      },
+    };
+
+    expect((service as any).payloadHasWhiteboard(payload)).toBe(true);
+    expect((service as any).resolveEngineOrder('auto', payload)[0]).toBe('remotion');
+  });
+
+  it.each([
+    {
+      domain: 'math',
+      topic: '5减3等于几',
+      templateId: 'math.whiteboard-explain',
+      kind: 'arithmetic',
+    },
+    {
+      domain: 'science',
+      topic: '磁铁为什么能吸住铁钉',
+      templateId: 'science.whiteboard-process',
+      kind: 'magnet',
+    },
+  ])('prefers native Remotion for $domain teaching whiteboards', (fixture) => {
+    const payload = {
+      topic: fixture.topic,
+      domain: fixture.domain,
+      visualStory: {
+        scenes: [
+          {
+            sceneRole: `${fixture.domain}-whiteboard`,
+            animationTemplate: {
+              id: fixture.templateId,
+              params: { kind: fixture.kind },
+            },
+          },
+        ],
+      },
+    };
+
+    expect((service as any).payloadHasWhiteboard(payload)).toBe(true);
+    expect((service as any).resolveEngineOrder('auto', payload)[0]).toBe('remotion');
+    expect((service as any).resolveEngineOrder('remotion', payload)[0]).toBe('remotion');
+  });
+
+  it.each([
+    {
+      domain: 'math',
+      topic: '5减3等于几',
+      templateId: 'math.whiteboard-explain',
+      kind: 'arithmetic',
+    },
+    {
+      domain: 'science',
+      topic: '磁铁为什么能吸住铁钉',
+      templateId: 'science.whiteboard-process',
+      kind: 'magnet',
+    },
+  ])('restores and persists the $domain whiteboard after a storyboard rewrite', (fixture) => {
+    const enriched = (service as any).enrichPayloadWithStoryboard(
+      {
+        topic: fixture.topic,
+        domain: fixture.domain,
+        visualStory: { scenes: [] },
+        videoLesson: { shots: [] },
+      },
+      {
+        title: fixture.topic,
+        topic: fixture.topic,
+        totalDurationSec: 30,
+        scenes: Array.from({ length: 3 }, (_, index) => ({
+          sequence: index + 1,
+          title: `${fixture.topic}第${index + 1}步`,
+          narration: `我们一起学习${fixture.topic}。`,
+          onScreenText: fixture.topic,
+          visualDescription: '卡通课堂白板讲解',
+          durationSec: 10,
+        })),
+      },
+    );
+
+    expect(enriched.visualStory.scenes).toHaveLength(3);
+    expect(enriched.videoLesson.shots).toHaveLength(3);
+    const scene = enriched.visualStory.scenes[1];
+    const persisted = enriched.__storyboard.scenes[1];
+    expect(scene.animationTemplate).toMatchObject({
+      id: fixture.templateId,
+      params: { kind: fixture.kind },
+    });
+    expect(enriched.videoLesson.shots[1].animationTemplate).toEqual(scene.animationTemplate);
+    expect(persisted.animationTemplate).toEqual(scene.animationTemplate);
+    expect(persisted.animationParams).toEqual(scene.animationTemplate.params);
+    expect(persisted.narration).toBe(scene.narration);
+    expect(persisted.durationSec).toBe(18);
+    expect(enriched.__storyboard.totalDurationSec).toBe(38);
+  });
+
+  it.each([
+    {
+      domain: 'math',
+      topic: '5减3等于几',
+      templateId: 'math.whiteboard-explain',
+      supportingTemplate: 'math.number-line',
+    },
+    {
+      domain: 'science',
+      topic: '磁铁为什么能吸住铁钉',
+      templateId: 'science.whiteboard-process',
+      supportingTemplate: 'science.concept-card',
+    },
+  ])('demotes duplicate $domain agent whiteboards in the persisted storyboard', (fixture) => {
+    const structure = {
+      performance: { actors: [{ id: 'rabbit', label: '小兔子' }] },
+      props: [{ name: '苹果', place: 'hand' }],
+      figure: { character: 'rabbit' },
+      beats: [{ sentenceIndex: 0, span: 1, reveal: ['rabbit'] }],
+    };
+    const enriched = (service as any).enrichPayloadWithStoryboard(
+      { topic: fixture.topic, domain: fixture.domain },
+      {
+        title: fixture.topic,
+        topic: fixture.topic,
+        scenes: Array.from({ length: 4 }, (_, index) => ({
+          sequence: index + 1,
+          title: `${fixture.topic}第${index + 1}步`,
+          narration: `我们一起学习${fixture.topic}。`,
+          durationSec: 10,
+          ...(index === 1 || index === 2
+            ? { animationTemplate: { id: fixture.templateId, params: {} } }
+            : {}),
+          ...(index === 2 ? structure : {}),
+          ...(index === 2 ? { visual: { templateId: fixture.templateId } } : {}),
+        })),
+      },
+    );
+    const isTeachingWhiteboard = (scene: any) =>
+      scene?.animationTemplate?.id === fixture.templateId ||
+      scene?.animationTemplate === fixture.templateId ||
+      scene?.visual?.templateId === fixture.templateId;
+
+    expect(enriched.visualStory.scenes.filter(isTeachingWhiteboard)).toHaveLength(1);
+    expect(enriched.videoLesson.shots.filter(isTeachingWhiteboard)).toHaveLength(1);
+    expect(enriched.__storyboard.scenes.filter(isTeachingWhiteboard)).toHaveLength(1);
+    expect(enriched.__storyboard.scenes[1].animationTemplate.id).toBe(fixture.templateId);
+    expect(enriched.__storyboard.scenes[2].animationTemplate?.id).toBe(fixture.supportingTemplate);
+    expect(enriched.__storyboard.scenes[2].animationParams).toMatchObject(
+      fixture.domain === 'math'
+        ? {
+            startNum: 5,
+            endNum: 2,
+            highlightNum: 2,
+            hopSequence: [5, 4, 3, 2],
+            character: 'frog',
+          }
+        : { kind: 'magnet', mode: 'materials' },
+    );
+    expect(enriched.__storyboard.scenes[2].visual?.templateId).toBe(fixture.supportingTemplate);
+    expect(enriched.__storyboard.scenes[2].sceneRole).toBeUndefined();
+    expect(enriched.visualStory.scenes[2]).toMatchObject(structure);
+    expect(enriched.__storyboard.scenes[2]).toMatchObject(structure);
+  });
+
+  it('normalizes duplicate whiteboards before persistence and rendering', async () => {
+    const topic = '5减3等于几';
+    const storyboard = {
+      title: topic,
+      topic,
+      scenes: Array.from({ length: 3 }, (_, index) => ({
+        sequence: index + 1,
+        title: `${topic}第${index + 1}步`,
+        narration: `我们一起学习${topic}。`,
+        durationSec: 10,
+        ...(index > 0
+          ? { animationTemplate: { id: 'math.whiteboard-explain', params: {} } }
+          : {}),
+      })),
+    };
+    contentRepo.findOne.mockResolvedValue({
+      id: 77,
+      title: topic,
+      topic,
+      domain: 'math',
+      content: {},
+    });
+    dshBridge.renderWithDsh.mockResolvedValue(Buffer.from('normalized-video'));
+
+    await (service as any).generateVideoBufferWithEngines(
+      { id: 44, contentId: 77, renderEngine: 'dsh' },
+      {
+        topic,
+        domain: 'math',
+        __contentSource: 'quick_generate',
+        __contentType: 'video_lesson',
+        __storyboard: storyboard,
+        visualStory: { scenes: storyboard.scenes },
+        videoLesson: { shots: storyboard.scenes },
+      },
+    );
+
+    const persisted = contentRepo.update.mock.calls.at(-1)?.[1]?.content;
+    expect(
+      persisted.generatedStoryboard.scenes.filter(
+        (scene: any) => scene.animationTemplate?.id === 'math.whiteboard-explain',
+      ),
+    ).toHaveLength(1);
+    expect(persisted.generatedStoryboard.scenes[2].animationTemplate.id).toBe(
+      'math.number-line',
+    );
+    const renderedPayload = dshBridge.renderWithDsh.mock.calls.at(-1)?.[1];
+    expect(
+      renderedPayload.visualStory.scenes.filter(
+        (scene: any) => scene.animationTemplate?.id === 'math.whiteboard-explain',
+      ),
+    ).toHaveLength(1);
+  });
+
+  it.each([
+    {
+      domain: 'math',
+      topic: '3加2等于几',
+      templateId: 'math.whiteboard-explain',
+    },
+    {
+      domain: 'science',
+      topic: '磁铁为什么能吸住铁钉',
+      templateId: 'science.whiteboard-process',
+    },
+  ])('restores the $domain whiteboard when retrying a failed task', async (fixture) => {
+    const scenes = Array.from({ length: 3 }, (_, index) => ({
+      scene: `${fixture.topic}第${index + 1}步`,
+      narration: `我们一起学习${fixture.topic}。`,
+      onScreenText: fixture.topic,
+      durationSec: 10,
+    }));
+    const payload = {
+      topic: fixture.topic,
+      domain: fixture.domain,
+      visualStory: { scenes },
+      videoLesson: { shots: scenes.map((scene) => ({ ...scene, shot: scene.scene })) },
+      watchScene: { scenes: scenes.map((scene) => ({ ...scene })) },
+    };
+    const task = {
+      id: 44,
+      contentId: 77,
+      childId: 2,
+      status: 'failed',
+      cacheKey: 'stale-cache',
+      requestPayload: { topic: '旧分镜' },
+    };
+    const content = { id: 77, topic: fixture.topic, domain: fixture.domain } as any;
+    taskRepo.findOne.mockResolvedValueOnce(task);
+    contentRepo.findOne.mockResolvedValueOnce(content);
+    jest.spyOn(service as any, 'buildPackPayloadFromContent').mockReturnValue(payload);
+    jest
+      .spyOn(service as any, 'syncVideoPayloadFromWatchScene')
+      .mockImplementation((value) => value);
+    const cacheKey = jest
+      .spyOn(service as any, 'computeCacheKey')
+      .mockResolvedValue('fresh-whiteboard-cache');
+
+    const retried = await service.retryTask(44, 2);
+
+    expect(retried.requestPayload.visualStory.scenes[1].animationTemplate.id).toBe(
+      fixture.templateId,
+    );
+    expect(retried.requestPayload.videoLesson.shots[1].animationTemplate.id).toBe(
+      fixture.templateId,
+    );
+    expect(retried.requestPayload.watchScene.scenes[1].visual.templateId).toBe(
+      fixture.templateId,
+    );
+    expect(cacheKey).toHaveBeenCalledWith(content, retried.requestPayload);
+    expect(taskRepo.save).toHaveBeenCalledWith(task);
+  });
+
+  it('restores the art explanation and whiteboard pair after an agent storyboard rewrite', () => {
+    const enriched = (service as any).enrichPayloadWithStoryboard(
+      {
+        topic: '画一朵花',
+        domain: 'art',
+        visualStory: { scenes: [] },
+        videoLesson: { shots: [] },
+      },
+      {
+        title: '画一朵花',
+        topic: '画一朵花',
+        totalDurationSec: 10,
+        scenes: [
+          {
+            sequence: 1,
+            title: '观察花朵',
+            narration: '先观察花朵的形状。',
+            durationSec: 10,
+          },
+        ],
+      },
+    );
+
+    expect(enriched.visualStory.scenes).toHaveLength(2);
+    expect(enriched.visualStory.scenes[0].sceneRole).toBe('art-explanation');
+    expect(enriched.visualStory.scenes[1].animationTemplate.id).toBe('art.whiteboard-demo');
+    expect(enriched.videoLesson.shots).toHaveLength(2);
+  });
+
   it('includes whiteboard region changes and renderer version in the cache key', async () => {
     const content = { id: 12, updatedAt: new Date('2026-11-24T00:00:00Z') } as any;
     const payload = {
@@ -123,6 +470,36 @@ describe('LessonVideoQueueService', () => {
     expect(await (service as any).computeCacheKey(content, changed)).not.toBe(first);
     expect(await (service as any).computeCacheKey(content, payload)).toBe(first);
   });
+
+  it.each(['math.whiteboard-explain', 'science.whiteboard-process'])(
+    'changes the cache key when %s params change and keeps it deterministic',
+    async (templateId) => {
+      const content = { id: 14, updatedAt: new Date('2026-11-27T00:00:00Z') } as any;
+      const payload = {
+        watchScene: {
+          scenes: [
+            {
+              visual: {
+                templateId,
+                templateParams: {
+                  kind: templateId.startsWith('math.') ? 'arithmetic' : 'magnet',
+                  left: 5,
+                  right: 3,
+                  operation: 'subtraction',
+                },
+              },
+            },
+          ],
+        },
+      };
+      const changed = JSON.parse(JSON.stringify(payload));
+      changed.watchScene.scenes[0].visual.templateParams.right = 2;
+
+      const first = await (service as any).computeCacheKey(content, payload);
+      expect(await (service as any).computeCacheKey(content, changed)).not.toBe(first);
+      expect(await (service as any).computeCacheKey(content, payload)).toBe(first);
+    },
+  );
 
   it('includes whiteboard source image bytes in the cache key', async () => {
     const content = { id: 13, updatedAt: new Date('2026-11-24T00:00:00Z') } as any;
@@ -788,6 +1165,101 @@ describe('LessonVideoQueueService', () => {
       if (previousGate === undefined) delete process.env.VIDEO_QA_GATE;
       else process.env.VIDEO_QA_GATE = previousGate;
     }
+  });
+
+  it('samples native TopicVideo scenes after the intro and overlapping transitions', async () => {
+    const visualQa = {
+      isConfigured: true,
+      qaDir: jest.fn().mockReturnValue('qa-dir'),
+      sceneSampleTimes: jest.fn((start: number, duration: number) => [
+        start + duration * 0.25,
+        start + duration * 0.75,
+      ]),
+      extractFrames: jest.fn().mockResolvedValue([]),
+      reviewVideo: jest.fn().mockResolvedValue({
+        passed: true,
+        score: 90,
+        blockers: [],
+        issues: [],
+        scenes: [],
+        framesReviewed: 6,
+      }),
+    };
+    (service as any).visualQa = visualQa;
+    jest.spyOn(fs, 'rm').mockResolvedValue(undefined as any);
+    const timeline = buildSceneTimeline([
+      { title: '第一幕', durationFrames: 240 },
+      { title: '第二幕', durationFrames: 180 },
+      { title: '第三幕', durationFrames: 240 },
+    ]);
+
+    await (service as any).reviewRenderedVideo(
+      { id: 19, cacheKey: 'timing-cache' },
+      { topic: '画一朵花' },
+      { scenes: [{ title: '第一幕' }, { title: '第二幕' }, { title: '第三幕' }] },
+      'video.mp4',
+      0,
+      timeline,
+      { startSec: 78 / 30, transitionSec: 12 / 30 },
+    );
+
+    expect(
+      visualQa.sceneSampleTimes.mock.calls.map((call) =>
+        call.map((value) => Number(value.toFixed(6))),
+      ),
+    ).toEqual([
+      [2.6, 8, 2],
+      [10.2, 6, 2],
+      [15.8, 8, 2],
+    ]);
+    expect(
+      visualQa.extractFrames.mock.calls.map((call) =>
+        call[1].map((value: number) => Number(value.toFixed(6))),
+      ),
+    ).toEqual([
+      [4.6, 8.6],
+      [11.7, 14.7],
+      [17.8, 21.8],
+    ]);
+    expect(visualQa.reviewVideo).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scenes: expect.arrayContaining([
+          expect.objectContaining({ title: '第一幕', onScreenText: '第一幕' }),
+        ]),
+      }),
+    );
+  });
+
+  it('keeps dynamic Remotion QA sampling at the start of each scene', async () => {
+    const visualQa = {
+      isConfigured: true,
+      qaDir: jest.fn().mockReturnValue('qa-dir'),
+      sceneSampleTimes: jest.fn((start: number, duration: number) => [
+        start + duration * 0.25,
+        start + duration * 0.75,
+      ]),
+      extractFrames: jest.fn().mockResolvedValue([]),
+      reviewVideo: jest.fn().mockResolvedValue({ passed: true, score: 90, issues: [] }),
+    };
+    (service as any).visualQa = visualQa;
+    jest.spyOn(fs, 'rm').mockResolvedValue(undefined as any);
+
+    await (service as any).reviewRenderedVideo(
+      { id: 20, cacheKey: 'dynamic-cache' },
+      { topic: '画一朵花' },
+      { scenes: [{ title: '第一幕' }, { title: '第二幕' }] },
+      'video.mp4',
+      0,
+      buildSceneTimeline([
+        { title: '第一幕', durationFrames: 240 },
+        { title: '第二幕', durationFrames: 180 },
+      ]),
+    );
+
+    expect(visualQa.sceneSampleTimes.mock.calls).toEqual([
+      [0, 8, 2],
+      [8, 6, 2],
+    ]);
   });
 
   it('uses hyperframes only when renderEngine is hyperframes', async () => {

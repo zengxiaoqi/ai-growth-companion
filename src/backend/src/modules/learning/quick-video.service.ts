@@ -10,6 +10,8 @@ import {
   assertTopicSpecificScienceFacts,
   findTopicSpecificScienceIssues,
 } from './science-fact-guards';
+import { ensureArtWhiteboardDemo } from './art-whiteboard-demo';
+import { ensureTeachingWhiteboards } from './teaching-whiteboard';
 
 @Injectable()
 export class QuickVideoService {
@@ -48,7 +50,7 @@ export class QuickVideoService {
 
     const parsed = this.parseAiResult(result);
     const lesson = this.normalizeLessonPayload(parsed, params.topic, params.style);
-    if (lesson.domain !== 'science') return lesson;
+    if (lesson.domain !== 'science') return ensureTeachingWhiteboards(lesson);
 
     let reviewed = await this.reviewScienceFacts(lesson, params.topic, params.ageGroup);
     let revisionCount = reviewed.scienceFactCheck.revisionCount as number;
@@ -67,7 +69,7 @@ export class QuickVideoService {
       };
     }
     assertTopicSpecificScienceFacts(reviewed, params.topic);
-    return reviewed;
+    return ensureTeachingWhiteboards(reviewed);
   }
 
   private async requestLessonContent(prompt: string): Promise<any> {
@@ -362,8 +364,9 @@ ${JSON.stringify(lesson)}`;
       });
     }
 
-    return {
+    const normalizedPayload = {
       ...payload,
+      topic: this.toText(topic).slice(0, 32),
       title: this.toText(payload.title, topic).slice(0, 32),
       summary: this.toText(payload.summary).slice(0, 120),
       domain: this.resolveDomain(topic, style, payload.domain),
@@ -376,14 +379,16 @@ ${JSON.stringify(lesson)}`;
         scenes: normalizedScenes,
       },
     };
+    return ensureArtWhiteboardDemo(normalizedPayload);
   }
 
   private resolveDomain(topic: string, style?: string, aiDomain?: string): string {
+    const inferred = this.inferDomainFromTopic(topic);
+    if (inferred === 'art') return 'art';
     if (style === 'science') return 'science';
     if (style === 'song') return 'music';
     if (style === 'story') return 'language';
 
-    const inferred = this.inferDomainFromTopic(topic);
     if (inferred) return inferred;
 
     const normalized = this.toText(aiDomain).toLowerCase();
@@ -394,13 +399,13 @@ ${JSON.stringify(lesson)}`;
 
   private inferDomainFromTopic(topic: string): string | null {
     const rules: Array<[string, RegExp]> = [
+      ['art', /画画|绘画|简笔画|画|颜色|手工|舞蹈|美术/],
       [
         'science',
         /蜗牛|蚂蚁|影子|冰|蜘蛛|向日葵|树叶|月亮|声音|磁铁|种子|蝴蝶|桥|风|彩虹|太阳|星星|植物|动物|季节|天气|水|火|地球|太空|科学|自然|昆虫|鸟|鱼|身体|健康|花|树/,
       ],
       ['math', /数字|数学|形状|时钟|七巧板|数量|加减|几何|分类|比较|测量|规律/],
       ['language', /汉字|拼音|古诗|诗词|故事|词语|句子|阅读|表达|语言/],
-      ['art', /画画|绘画|颜色|手工|舞蹈|美术/],
       ['social', /礼貌|朋友|分享|合作|情绪|安全|规则|家庭|幼儿园/],
     ];
     return rules.find(([, pattern]) => pattern.test(topic))?.[0] || null;

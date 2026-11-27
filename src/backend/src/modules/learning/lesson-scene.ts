@@ -7,22 +7,12 @@ export type ActivityData = Record<string, any> & {
   title?: string;
 };
 
-export type LessonSceneStepType = 'watch' | 'write' | 'draw' | 'roleplay' | 'experiment' | 'practice';
+export type LessonSceneStepType =
+  'watch' | 'write' | 'draw' | 'roleplay' | 'experiment' | 'practice';
 export type LessonSceneMode =
-  | 'playback'
-  | 'guided_trace'
-  | 'free_draw'
-  | 'dialogue'
-  | 'simulation'
-  | 'activity_shell';
+  'playback' | 'guided_trace' | 'free_draw' | 'dialogue' | 'simulation' | 'activity_shell';
 export type SceneTimelineActionType =
-  | 'enter'
-  | 'move'
-  | 'highlight'
-  | 'state_change'
-  | 'particle'
-  | 'caption'
-  | 'pause';
+  'enter' | 'move' | 'highlight' | 'state_change' | 'particle' | 'caption' | 'pause';
 
 export interface SceneBackground {
   type: 'day' | 'night' | 'indoor' | 'seasonal' | 'abstract';
@@ -142,6 +132,7 @@ export interface LessonScene {
   narration: string;
   onScreenText?: string;
   durationSec: number;
+  sceneRole?: string;
   visual?: SceneVisual;
   timeline?: SceneTimelineAction[];
   interaction?: SceneInteraction;
@@ -166,6 +157,8 @@ export interface LessonSceneDocument {
 }
 
 type AnyRecord = Record<string, any>;
+
+export const ART_EXPLANATION_TEMPLATE_ID = 'art.explanation-card';
 
 const ALLOWED_STEP_TYPES = new Set<LessonSceneStepType>([
   'watch',
@@ -225,7 +218,9 @@ const DEFAULT_DRAW_COLORS = [
 ];
 
 function sanitizeHexColors(value: any): string[] {
-  const colors = toStringArray(value, 10).filter((color) => /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(color));
+  const colors = toStringArray(value, 10).filter((color) =>
+    /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(color),
+  );
   return colors.length > 0 ? colors : [...DEFAULT_DRAW_COLORS];
 }
 
@@ -281,15 +276,18 @@ function sanitizeItems(value: any): SceneItem[] | undefined {
 
 function sanitizeVisual(raw: any): SceneVisual | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
+  const authoredTemplate = extractExplicitTemplateHint(raw);
   const visual: SceneVisual = {
     background: sanitizeBackground(raw.background),
     characters: sanitizeCharacters(raw.characters),
     items: sanitizeItems(raw.items),
     effects: toStringArray(raw.effects),
     caption: toText(raw.caption) || undefined,
-    templateId: toText(raw.templateId) || undefined,
+    templateId: toText(raw.templateId) || authoredTemplate?.templateId,
     templateParams:
-      raw.templateParams && typeof raw.templateParams === 'object' ? raw.templateParams : undefined,
+      raw.templateParams && typeof raw.templateParams === 'object'
+        ? raw.templateParams
+        : authoredTemplate?.templateParams,
   };
   return visual.background ||
     visual.characters ||
@@ -455,7 +453,8 @@ function sanitizeCompletionPolicy(
   return {
     type: type === 'any_interaction' ? 'any_interaction' : 'all_scenes',
     passingScore: raw?.passingScore != null ? toSafeInt(raw.passingScore, 80, 0, 100) : undefined,
-    minCoverage: raw?.minCoverage != null ? Math.max(0.1, Math.min(1, Number(raw.minCoverage))) : undefined,
+    minCoverage:
+      raw?.minCoverage != null ? Math.max(0.1, Math.min(1, Number(raw.minCoverage))) : undefined,
   };
 }
 
@@ -471,6 +470,20 @@ export function sanitizeSceneDocument(
 
   const scenes = scenesRaw
     .map((entry: any, index: number) => {
+      const templateHint = extractExplicitTemplateHint(entry);
+      const rawVisual =
+        entry?.visual && typeof entry.visual === 'object'
+          ? {
+              ...entry.visual,
+              templateId: entry.visual.templateId || templateHint?.templateId,
+              templateParams: entry.visual.templateParams || templateHint?.templateParams,
+            }
+          : templateHint
+            ? {
+                templateId: templateHint.templateId,
+                templateParams: templateHint.templateParams,
+              }
+            : undefined;
       const scene: LessonScene = {
         id: toText(entry?.id, `${stepType}-scene-${index + 1}`),
         title: toText(entry?.title || entry?.scene || entry?.caption, `场景 ${index + 1}`),
@@ -482,7 +495,8 @@ export function sanitizeSceneDocument(
           3,
           180,
         ),
-        visual: sanitizeVisual(entry?.visual),
+        sceneRole: toText(entry?.sceneRole) || undefined,
+        visual: sanitizeVisual(rawVisual),
         timeline: sanitizeTimeline(entry?.timeline),
         interaction: sanitizeInteraction(entry?.interaction),
         fallbackActivity: sanitizeFallbackActivity(entry?.fallbackActivity),
@@ -556,9 +570,404 @@ function inferSeasonIndex(source: string): number {
   return -1;
 }
 
+type TemplateHint = Pick<SceneVisual, 'templateId' | 'templateParams'>;
+
+const STORY_CHARACTER_IDS = new Set([
+  'rabbit',
+  'bear',
+  'cat',
+  'dog',
+  'monkey',
+  'panda',
+  'penguin',
+  'elephant',
+  'lion',
+  'giraffe',
+  'frog',
+  'butterfly',
+  'bee',
+  'snake',
+  'turtle',
+  'owl',
+  'horse',
+  'cow',
+  'pig',
+  'chicken',
+]);
+
+const LESSON_NUMBER_PATTERN = String.raw`(?:[0-9]+|二十|十九|十八|十七|十六|十五|十四|十三|十二|十一|十|[零一二三四五六七八九两])`;
+const CHINESE_LESSON_NUMBERS: Record<string, number> = {
+  零: 0,
+  一: 1,
+  二: 2,
+  两: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+  十: 10,
+  十一: 11,
+  十二: 12,
+  十三: 13,
+  十四: 14,
+  十五: 15,
+  十六: 16,
+  十七: 17,
+  十八: 18,
+  十九: 19,
+  二十: 20,
+};
+
+function parseLessonNumber(value: unknown): number | undefined {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? Math.trunc(value) : undefined;
+  }
+  const text = toText(value);
+  if (!text) return undefined;
+  if (/^[0-9]+$/.test(text)) return Number(text);
+  return CHINESE_LESSON_NUMBERS[text];
+}
+
+function normalizeNumberLineTemplate(
+  source: string,
+  params: Record<string, any> = {},
+): TemplateHint {
+  const bound = (value: number) => Math.max(0, Math.min(20, value));
+  const startMatch = new RegExp(
+    String.raw`(?:从|由)\s*(${LESSON_NUMBER_PATTERN})\s*(?:开始|出发)?`,
+  ).exec(source);
+  const endMatch = new RegExp(
+    String.raw`(?:到|跳到|来到|前进到|后退到)\s*(${LESSON_NUMBER_PATTERN})`,
+  ).exec(source);
+  const stepMatch = new RegExp(
+    String.raw`(?:跳了?|走|移动|前进|后退)\s*(${LESSON_NUMBER_PATTERN})\s*(?:步|格)`,
+  ).exec(source);
+  const expressionMatch = new RegExp(
+    String.raw`(${LESSON_NUMBER_PATTERN})\s*(加(?:上)?|减(?:去)?|[-−+])\s*(${LESSON_NUMBER_PATTERN})(?:\s*(?:等于|＝|=)\s*(${LESSON_NUMBER_PATTERN}))?`,
+  ).exec(source);
+  const expressionOperation = expressionMatch
+    ? /减|-|−/.test(expressionMatch[2])
+      ? 'subtraction'
+      : 'addition'
+    : undefined;
+  const backward = /向后|往左|倒退|倒着|减法|减少|减去|减/.test(source);
+  const forward = /向前|往右|递增|增加|加上|加法|加/.test(source);
+  const direction = backward ? -1 : forward ? 1 : undefined;
+  const explicitStart = parseLessonNumber(params.startNum);
+  const explicitEnd = parseLessonNumber(params.endNum);
+  const explicitHighlight = parseLessonNumber(params.highlightNum);
+  let start = explicitStart ?? (startMatch ? parseLessonNumber(startMatch[1]) : undefined);
+  let end = explicitEnd ?? (endMatch ? parseLessonNumber(endMatch[1]) : undefined);
+  if (expressionMatch) {
+    const expressionLeft = parseLessonNumber(expressionMatch[1]);
+    const expressionRight = parseLessonNumber(expressionMatch[3]);
+    const expressionResult = parseLessonNumber(expressionMatch[4]);
+    if (start === undefined) start = expressionLeft;
+    if (explicitEnd === undefined) {
+      end = expressionResult ?? (
+        expressionLeft !== undefined && expressionRight !== undefined
+          ? expressionOperation === 'subtraction'
+            ? expressionLeft - expressionRight
+            : expressionLeft + expressionRight
+          : undefined
+      );
+    }
+  }
+  const steps = stepMatch ? parseLessonNumber(stepMatch[1]) : undefined;
+
+  if (start !== undefined && end === undefined && steps !== undefined && direction) {
+    end = start + direction * steps;
+  } else if (start === undefined && end !== undefined && steps !== undefined && direction) {
+    start = end - direction * steps;
+  }
+
+  const normalizedStart = start === undefined ? undefined : bound(start);
+  const normalizedEnd = end === undefined ? undefined : bound(end);
+  const character = /兔/.test(source) ? 'rabbit' : /蛙/.test(source) ? 'frog' : undefined;
+  const next: Record<string, any> = { ...params };
+  if (normalizedStart !== undefined) next.startNum = normalizedStart;
+  if (normalizedEnd !== undefined) next.endNum = normalizedEnd;
+  if (explicitHighlight === undefined && normalizedEnd !== undefined) {
+    next.highlightNum = normalizedEnd;
+  }
+  if (!toText(params.character) && character) next.character = character;
+  if (
+    !(Array.isArray(params.hopSequence) && params.hopSequence.length > 0) &&
+    normalizedStart !== undefined &&
+    normalizedEnd !== undefined
+  ) {
+    const hopDirection = normalizedEnd >= normalizedStart ? 1 : -1;
+    next.hopSequence = Array.from(
+      { length: Math.abs(normalizedEnd - normalizedStart) + 1 },
+      (_, index) => normalizedStart + index * hopDirection,
+    );
+  }
+  return { templateId: 'math.number-line', templateParams: next };
+}
+
+function normalizeStoryCharacter(name: string): string {
+  const normalized = name.trim();
+  const aliases: Array<[RegExp, string]> = [
+    [/兔/i, 'rabbit'],
+    [/熊/i, 'bear'],
+    [/猫/i, 'cat'],
+    [/狗/i, 'dog'],
+    [/猴/i, 'monkey'],
+    [/熊猫/i, 'panda'],
+    [/企鹅/i, 'penguin'],
+    [/大象/i, 'elephant'],
+    [/狮子/i, 'lion'],
+    [/长颈鹿/i, 'giraffe'],
+    [/蛙/i, 'frog'],
+    [/蝴蝶/i, 'butterfly'],
+    [/蜜蜂|蜂/i, 'bee'],
+    [/蛇/i, 'snake'],
+    [/乌龟/i, 'turtle'],
+    [/猫头鹰/i, 'owl'],
+    [/马/i, 'horse'],
+    [/牛/i, 'cow'],
+    [/猪/i, 'pig'],
+    [/鸡/i, 'chicken'],
+  ];
+  return aliases.find(([pattern]) => pattern.test(normalized))?.[1] || normalized;
+}
+
+function normalizeStoryProp(name: string): string {
+  const normalized = name.trim();
+  const aliases: Array<[RegExp, string]> = [
+    [/篮子|筐|basket/i, 'basket'],
+    [/苹果|apple/i, 'apple'],
+    [/香蕉|banana/i, 'banana'],
+    [/花朵|鲜花|花/i, 'flower'],
+    [/大树|树/i, 'tree'],
+    [/房子|小屋/i, 'house'],
+    [/书|图书/i, 'book'],
+    [/球/i, 'ball'],
+  ];
+  return aliases.find(([pattern]) => pattern.test(normalized))?.[1] || normalized;
+}
+
+function structuredStoryItems(
+  scene: AnyRecord,
+  source: string,
+): Array<{ name: string; size: number }> {
+  const props: AnyRecord[] = Array.isArray(scene?.props) ? scene.props : [];
+  return props.flatMap((prop) => {
+    const rawName = toText(prop?.name || prop?.label);
+    if (!rawName) return [];
+    const name = normalizeStoryProp(rawName);
+    const labels = name === 'apple' ? '苹果' : name === 'basket' ? '篮子' : rawName;
+    const countMatch = new RegExp(
+      String.raw`(${LESSON_NUMBER_PATTERN})\s*(?:个|只|颗|朵|本)?\s*(?:${labels})`,
+      'i',
+    ).exec(source);
+    const parsedCount = countMatch ? parseLessonNumber(countMatch[1]) : undefined;
+    const count = Math.max(1, Math.min(8, parsedCount ?? 1));
+    const parsedRatio = Number(prop?.heightRatio);
+    const ratio = Number.isFinite(parsedRatio) && parsedRatio > 0 ? parsedRatio : 0.1;
+    const size = Math.max(44, Math.min(132, Math.round(ratio * 600)));
+    return Array.from({ length: count }, () => ({ name, size }));
+  }).slice(0, 10);
+}
+
+function extractExplicitTemplateHint(scene: AnyRecord): TemplateHint | null {
+  const authored = scene?.animationTemplate;
+  const authoredId = typeof authored === 'string' ? toText(authored) : toText(authored?.id);
+  const templateId = toText(scene?.visual?.templateId, toText(scene?.templateId, authoredId));
+  if (!templateId) return null;
+  const params = [
+    scene?.visual?.templateParams,
+    authored?.params,
+    scene?.animationParams,
+    scene?.templateParams,
+  ].find((value) => value && typeof value === 'object' && !Array.isArray(value));
+  return {
+    templateId,
+    templateParams: params || undefined,
+  };
+}
+
+function performanceCharacters(scene: AnyRecord, preferId = false): string[] {
+  const actors: AnyRecord[] = Array.isArray(scene?.performance?.actors)
+    ? scene.performance.actors
+    : [];
+  return Array.from(
+    new Set(
+      actors
+        .map((actor: AnyRecord) => {
+          const name = toText(actor?.label || actor?.name || actor?.id);
+          if (!preferId) return name;
+          const id = toText(actor?.id);
+          return STORY_CHARACTER_IDS.has(id) ? id : normalizeStoryCharacter(name);
+        })
+        .filter(Boolean),
+    ),
+  ).slice(0, 8);
+}
+
+function storyItems(scene: AnyRecord, source: string): string[] {
+  const structured = structuredStoryItems(scene, source);
+  if (structured.length > 0) return structured.map((item) => item.name);
+  const keywords =
+    source.match(
+      /花心|花瓣|花茎|花杆|叶子|花朵|画纸|蜡笔|太阳|彩虹|房子|大树|小鱼|小猫|蝴蝶|花/g,
+    ) || [];
+  return Array.from(new Set(keywords)).slice(0, 6);
+}
+
+function inferArtSubject(source: string): string {
+  return (
+    source.match(/彩虹|花朵|房子|大树|小鱼|小猫|太阳|蝴蝶/)?.[0] || (/花/.test(source) ? '花' : '')
+  );
+}
+
+function normalizeDynamicStoryTemplate(
+  scene: AnyRecord,
+  source: string,
+  params?: Record<string, any>,
+  domain?: string,
+): TemplateHint {
+  const background = toText(scene?.visual?.background?.type);
+  const bgType = ['day', 'night', 'indoor'].includes(background)
+    ? background
+    : inferWatchBackground(source).type === 'seasonal'
+      ? 'day'
+      : inferWatchBackground(source).type;
+  const artSubject = inferArtSubject(source);
+  const hasAuthoredItems = Array.isArray(params?.items) && params.items.length > 0;
+  const useArtSubject = domain === 'art' && Boolean(artSubject) && !hasAuthoredItems;
+  const headline = [
+    toText(scene?.onScreenText || scene?.caption),
+    toText(scene?.title || scene?.scene || scene?.shot),
+  ].join(' ');
+  const artPresentation = !useArtSubject
+    ? undefined
+    : /看看|观察|认识/.test(headline)
+      ? 'labels'
+      : /涂颜色|上色|涂色/.test(headline)
+        ? 'coloring'
+        : /完成|画完|举起|展示/.test(headline)
+          ? 'celebrate'
+          : undefined;
+  const speech = Array.isArray(scene?.performance?.actions)
+    ? toText(
+        scene.performance.actions.find((action: AnyRecord) => toText(action?.speech))?.speech,
+      )
+    : '';
+  const structuredItems = structuredStoryItems(scene, source);
+  const propGap = 30;
+  const propsWidth =
+    structuredItems.reduce((total, item) => total + item.size, 0) +
+    Math.max(0, structuredItems.length - 1) * propGap;
+  const storyLayout =
+    structuredItems.length > 0
+      ? {
+          itemSize: Math.min(...structuredItems.map((item) => item.size)),
+          itemSizes: structuredItems.map((item) => item.size),
+          itemX: Math.max(0.32, Math.min(0.52, (1280 - propsWidth - 72) / 1280)),
+          itemGap: propGap / 1280,
+          characterX: structuredItems.some((item) => item.name === 'basket') ? 0.18 : 0.3,
+          characterSize: structuredItems.some((item) => item.name === 'basket') ? 96 : 84,
+          speechY: 0.4,
+          showItemLabels: false,
+        }
+      : undefined;
+  return {
+    templateId: 'language.story-scene',
+    templateParams: {
+      ...(params || {}),
+      bgType: toText(params?.bgType) || bgType,
+      characters:
+        Array.isArray(params?.characters) && params.characters.length > 0
+          ? params.characters
+          : performanceCharacters(scene, true),
+      items: hasAuthoredItems
+        ? params.items
+        : useArtSubject
+          ? [artSubject]
+          : storyItems(scene, source),
+      ...(useArtSubject
+        ? {
+            cleanBackground: true,
+            showPartLabels: artPresentation === 'labels',
+            coloring: artPresentation === 'coloring',
+            celebrate: artPresentation === 'celebrate',
+            itemSize: artPresentation === 'labels' ? 300 : 330,
+            itemX: artPresentation === 'labels' ? 0.56 : 0.51,
+          }
+        : storyLayout
+          ? {
+              itemSize: params?.itemSize ?? storyLayout.itemSize,
+              itemSizes: Array.isArray(params?.itemSizes) ? params.itemSizes : storyLayout.itemSizes,
+              itemX: params?.itemX ?? storyLayout.itemX,
+              itemGap: params?.itemGap ?? storyLayout.itemGap,
+              characterX: params?.characterX ?? storyLayout.characterX,
+              characterSize: params?.characterSize ?? storyLayout.characterSize,
+              speechY: params?.speechY ?? storyLayout.speechY,
+              showItemLabels: params?.showItemLabels ?? storyLayout.showItemLabels,
+            }
+          : {}),
+      speech:
+        toText(params?.speech) ||
+        speech ||
+        (artPresentation === 'labels'
+          ? /花/.test(artSubject)
+            ? '找找花的四个部分'
+            : `看看${artSubject}的样子`
+          : artPresentation === 'celebrate'
+            ? /花/.test(artSubject)
+              ? '每朵花都不一样～'
+              : '看看你的小作品'
+            : undefined),
+    },
+  };
+}
+
+function artExplanationTemplate(scene: AnyRecord, source: string): TemplateHint {
+  const steps = Array.isArray(scene?.visual?.items)
+    ? scene.visual.items
+        .map((item: AnyRecord) => toText(item?.label || item))
+        .filter(Boolean)
+        .slice(0, 4)
+    : [];
+  const inferredSubject = inferArtSubject(source);
+  const subject = inferredSubject === '花' ? '一朵花' : inferredSubject || '小作品';
+  const drawingKind =
+    subject === '花朵' || subject === '一朵花'
+      ? 'flower'
+      : subject === '房子'
+        ? 'house'
+        : subject === '大树'
+          ? 'tree'
+          : subject === '小鱼'
+            ? 'fish'
+            : subject === '小猫'
+              ? 'cat'
+              : subject === '太阳'
+                ? 'sun'
+                : subject === '蝴蝶'
+                  ? 'butterfly'
+                  : subject === '彩虹'
+                    ? 'rainbow'
+                    : 'generic';
+  return {
+    templateId: ART_EXPLANATION_TEMPLATE_ID,
+    templateParams: {
+      steps,
+      characters: performanceCharacters(scene),
+      subject,
+      drawingKind,
+    },
+  };
+}
+
 export function inferWatchTemplateHint(
   scene: AnyRecord,
   domain?: string,
+  topic?: string,
 ): Pick<SceneVisual, 'templateId' | 'templateParams'> {
   const headline = [
     toText(scene?.onScreenText || scene?.caption),
@@ -577,14 +986,34 @@ export function inferWatchTemplateHint(
   const isScience = domain === 'science';
   const isLanguage = domain === 'language';
 
-  // 1. Explicit template from LLM output
-  if (scene?.animationTemplate) {
+  if (domain === 'art' && scene?.sceneRole === 'art-explanation') {
+    return artExplanationTemplate(scene, source);
+  }
+
+  // 1. Explicit template from LLM output, including object-form { id, params }.
+  const explicitTemplate = extractExplicitTemplateHint(scene);
+  if (explicitTemplate) {
+    if (
+      explicitTemplate.templateId === 'dynamic.story-scene' ||
+      explicitTemplate.templateId === 'language.story-scene'
+    ) {
+      return normalizeDynamicStoryTemplate(scene, source, explicitTemplate.templateParams, domain);
+    }
+    return explicitTemplate.templateId === 'math.number-line'
+      ? normalizeNumberLineTemplate(`${source} ${toText(topic)}`, explicitTemplate.templateParams)
+      : explicitTemplate;
+  }
+
+  if (domain === 'art') {
+    if (/(颜色|色彩|调色|混色|红|蓝|黄|绿|紫|橙|粉)/.test(source)) {
+      return {
+        templateId: 'art.color-mixing',
+        templateParams: {},
+      };
+    }
     return {
-      templateId: toText(scene.animationTemplate) || undefined,
-      templateParams:
-        scene?.animationParams && typeof scene.animationParams === 'object'
-          ? scene.animationParams
-          : undefined,
+      templateId: 'art.drawing-steps',
+      templateParams: {},
     };
   }
 
@@ -592,11 +1021,7 @@ export function inferWatchTemplateHint(
   // Skipped for explicit language domain so literacy lessons keep word cards.
   if (!isLanguage) {
     if (/彩虹/.test(source)) {
-      const ring = /外圈/.test(headline)
-        ? 'outer'
-        : /内圈/.test(headline)
-          ? 'inner'
-          : 'none';
+      const ring = /外圈/.test(headline) ? 'outer' : /内圈/.test(headline) ? 'inner' : 'none';
       return {
         templateId: 'science.rainbow',
         templateParams: { highlightRing: ring, showLabels: true },
@@ -669,7 +1094,21 @@ export function inferWatchTemplateHint(
     };
   }
 
-  if (/(水循环|蒸发|云|下雨|冰|雪|降水|声音|磁铁|溶解)/.test(source)) {
+  if (/(三态|融化|凝固|水蒸气)/.test(source)) {
+    return {
+      templateId: 'science.whiteboard-process',
+      templateParams: { kind: 'states', subject: headline.slice(0, 18) },
+    };
+  }
+
+  if (/(声音|磁铁|电场|电|力|运动|浮|沉|热|冷|溶解)/.test(source)) {
+    return {
+      templateId: 'science.whiteboard-process',
+      templateParams: { subject: headline.slice(0, 18) },
+    };
+  }
+
+  if (/(水循环|蒸发|云|下雨|降水)/.test(source)) {
     return {
       templateId: 'science.water-cycle',
       templateParams: { speed: 1, showLabels: true },
@@ -703,9 +1142,14 @@ export function inferWatchTemplateHint(
   }
 
   if (/(数轴|排序|顺序|相邻|倒数|单数|双数|规律)/.test(source)) {
+    const normalized = normalizeNumberLineTemplate(`${source} ${toText(topic)}`);
     return {
       templateId: 'math.number-line',
-      templateParams: { startNum: 1, endNum: 10 },
+      templateParams: {
+        startNum: 1,
+        endNum: 10,
+        ...normalized.templateParams,
+      },
     };
   }
 
@@ -781,21 +1225,35 @@ export function inferWatchTemplateHint(
   };
 }
 
-export function buildWatchTemplateHint(source: string, scene: AnyRecord, domain?: string): SceneVisual {
-  const templateHint = inferWatchTemplateHint(scene, domain);
+export function buildWatchTemplateHint(
+  source: string,
+  scene: AnyRecord,
+  domain?: string,
+  topic?: string,
+): SceneVisual {
+  const templateHint = inferWatchTemplateHint(scene, domain, topic);
+  const authored = sanitizeVisual(scene?.visual);
+  const characterLabels = performanceCharacters(scene);
+  const inferredItems = storyItems(scene, source);
   const visual: SceneVisual = {
-    background: inferWatchBackground(source),
-    caption: toText(scene?.onScreenText || scene?.caption),
-    characters: [
-      { id: 'teacher', label: '老师' },
-      { id: 'child', label: '小朋友' },
-    ],
-    items: toStringArray(source.match(/春|夏|秋|冬|花|太阳|树叶|雪花/g) || []).map(
-      (label, index) => ({
-        id: `item-${index + 1}`,
-        label,
-      }),
-    ),
+    background: authored?.background || inferWatchBackground(source),
+    caption: toText(scene?.onScreenText || scene?.caption || authored?.caption) || undefined,
+    characters:
+      authored?.characters ||
+      (characterLabels.length > 0
+        ? characterLabels.map((label, index) => ({ id: `character-${index + 1}`, label }))
+        : [
+            { id: 'teacher', label: '老师' },
+            { id: 'child', label: '小朋友' },
+          ]),
+    items:
+      authored?.items ||
+      (inferredItems.length > 0
+        ? inferredItems.map((label, index) => ({ id: `item-${index + 1}`, label }))
+        : toStringArray(source.match(/春|夏|秋|冬|花|太阳|树叶|雪花/g) || []).map(
+            (label, index) => ({ id: `item-${index + 1}`, label }),
+          )),
+    effects: authored?.effects,
     templateId: templateHint.templateId,
     templateParams: templateHint.templateParams,
   };
@@ -817,7 +1275,7 @@ export function deriveWatchSceneDocument(
 
   const scenes = sourceScenes.slice(0, 12).map((entry: AnyRecord, index: number) => {
     const source = [
-      toText(entry?.scene || entry?.shot),
+      toText(entry?.title || entry?.scene || entry?.shot),
       toText(entry?.imagePrompt || entry?.visualPrompt),
       toText(entry?.narration),
       toText(entry?.onScreenText || entry?.caption),
@@ -825,11 +1283,12 @@ export function deriveWatchSceneDocument(
 
     return {
       id: `watch-scene-${index + 1}`,
-      title: toText(entry?.scene || entry?.shot, `场景 ${index + 1}`),
+      title: toText(entry?.title || entry?.scene || entry?.shot, `场景 ${index + 1}`),
       narration: toText(entry?.narration, `请跟着老师一起观察${topic}。`),
       onScreenText: toText(entry?.onScreenText || entry?.caption) || undefined,
       durationSec: toSafeInt(entry?.durationSec, 12, 3, 120),
-      visual: buildWatchTemplateHint(source, entry, domain),
+      sceneRole: toText(entry?.sceneRole) || undefined,
+      visual: buildWatchTemplateHint(source, entry, domain, topic),
       timeline: [
         {
           type: 'caption',
@@ -1038,8 +1497,7 @@ export function sanitizeDrawingModule(raw: any, topic: string): DrawingModuleDat
     reference: toText(raw?.reference || raw?.hint) || undefined,
     suggestedColors: sanitizeHexColors(raw?.suggestedColors),
     minStrokes: toSafeInt(raw?.minStrokes, 6, 1, 30),
-    checklist:
-      checklist.length > 0 ? checklist : [`画出了${topic}的样子`, '用到了自己喜欢的颜色'],
+    checklist: checklist.length > 0 ? checklist : [`画出了${topic}的样子`, '用到了自己喜欢的颜色'],
   };
 }
 
@@ -1105,10 +1563,7 @@ export function sanitizeRoleplayModule(raw: any, topic: string): RoleplayModuleD
         text: text || childLine,
         childLine: childLine || text,
         keywords: toStringArray(entry?.keywords, 6),
-        options:
-          options.length >= 2
-            ? options
-            : [childLine || text, '再听一次'],
+        options: options.length >= 2 ? options : [childLine || text, '再听一次'],
       };
     })
     .filter(Boolean)

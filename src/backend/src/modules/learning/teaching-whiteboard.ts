@@ -3,7 +3,7 @@ import { inferWatchTemplateHint, sanitizeSceneDocument } from './lesson-scene';
 export const MATH_WHITEBOARD_TEMPLATE_ID = 'math.whiteboard-explain';
 export const SCIENCE_WHITEBOARD_TEMPLATE_ID = 'science.whiteboard-process';
 export const SCIENCE_CONCEPT_TEMPLATE_ID = 'science.concept-card';
-export const TEACHING_WHITEBOARD_RENDERER_VERSION = 'teaching-whiteboard-v9';
+export const TEACHING_WHITEBOARD_RENDERER_VERSION = 'teaching-whiteboard-v10';
 
 export type MathWhiteboardKind =
   | 'counting'
@@ -509,6 +509,7 @@ function clampInt(value: number, fallback: number, min: number, max: number): nu
 }
 
 export function inferMathWhiteboardKind(text: string): MathWhiteboardKind {
+  if (parseExpression(text)) return 'arithmetic';
   if (/(形状|圆形|三角|方形|图形|长方|正方|梯形|菱形)/.test(text)) return 'shapes';
   if (/(数轴|排序|顺序|相邻|倒数|规律|从.{0,4}到)/.test(text)) return 'number-line';
   if (/(加法|减法|一共|还剩|分成|加上|减去)/.test(text) || parseExpression(text)) {
@@ -610,7 +611,12 @@ export function buildTeachingWhiteboardParams(
       if (kind === 'arithmetic') {
         params.operation =
           expression?.operation || (/减法|减去|还剩/.test(source) ? 'subtraction' : 'addition');
-        if (params.operation === 'subtraction') params.steps = MATH_SUBTRACTION_STEPS;
+        if (params.operation === 'subtraction') {
+          const requestedRight = params.right;
+          params.right = Math.min(params.right, params.left);
+          if (params.right !== requestedRight) params.subject = `${params.left}减${params.right}`;
+          params.steps = MATH_SUBTRACTION_STEPS;
+        }
       }
     }
     return params;

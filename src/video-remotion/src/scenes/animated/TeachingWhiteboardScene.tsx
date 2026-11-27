@@ -381,8 +381,9 @@ const buildMathRecipe = (
 
   if (kind === "arithmetic" || kind === "comparison") {
     const left = toInt(params.left, 2, 1, 5);
-    const right = toInt(params.right, 3, 1, 5);
+    const requestedRight = toInt(params.right, 3, 1, 5);
     const subtraction = kind === "arithmetic" && params.operation === "subtraction";
+    const right = subtraction ? Math.min(requestedRight, left) : requestedRight;
     const leftDots: Point[] = [];
     const rightDots: Point[] = [];
     paths.push(
@@ -959,10 +960,10 @@ export const TeachingWhiteboardScene: React.FC<AnimatedSceneProps> = ({ data, wi
   const domain: "math" | "science" =
     templateId === "science.whiteboard-process" ? "science" : "math";
   const params = (data.animationTemplate?.params || {}) as TeachingWhiteboardParams;
-  const subject = toText(params.subject, toText(data.title, domain === "math" ? "数学小知识" : "科学小发现"))
+  const authoredSubject = toText(params.subject, toText(data.title, domain === "math" ? "数学小知识" : "科学小发现"))
     .replace(/（[^）]*）/g, "")
     .slice(0, 18);
-  const inferredKind = inferKind(domain, `${subject} ${data.narration || ""}`);
+  const inferredKind = inferKind(domain, `${authoredSubject} ${data.narration || ""}`);
   const kind = toText(params.kind, inferredKind);
   const fallbackSteps = DEFAULT_STEPS[domain];
   const steps =
@@ -970,11 +971,11 @@ export const TeachingWhiteboardScene: React.FC<AnimatedSceneProps> = ({ data, wi
       ? params.steps.slice(0, 4).map((step) => toText(step)).filter(Boolean)
       : fallbackSteps;
   const safeSteps = steps.length === 4 ? steps : fallbackSteps;
-  const colors =
-    Array.isArray(params.colors) && params.colors.length > 0
-      ? params.colors.filter((color) => /^#[0-9a-f]{6}$/i.test(color)).slice(0, 4)
-      : DEFAULT_COLORS;
-  const safeColors = colors.length > 0 ? colors : DEFAULT_COLORS;
+  const authoredColors = Array.isArray(params.colors) ? params.colors : [];
+  const safeColors = DEFAULT_COLORS.map((fallback, index) => {
+    const color = authoredColors[index];
+    return typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) ? color : fallback;
+  });
   const lineColor = /^#[0-9a-f]{6}$/i.test(toText(params.lineColor))
     ? toText(params.lineColor)
     : "#3B3228";
@@ -985,10 +986,17 @@ export const TeachingWhiteboardScene: React.FC<AnimatedSceneProps> = ({ data, wi
     params.operation === "subtraction" ||
     (params.operation !== "addition" &&
       /(减法|减去|还剩|\d+\s*-\s*\d+|[零一二两三四五六七八九十]+\s*减\s*[零一二两三四五六七八九十]+)/.test(
-        `${subject} ${data.narration || ""}`,
+        `${authoredSubject} ${data.narration || ""}`,
       ))
       ? "subtraction"
       : "addition";
+  const arithmeticLeft = toInt(params.left, 2, 1, 5);
+  const arithmeticRight = toInt(params.right, 3, 1, 5);
+  const right = operation === "subtraction" ? Math.min(arithmeticRight, arithmeticLeft) : arithmeticRight;
+  const subject =
+    domain === "math" && kind === "arithmetic"
+      ? `${arithmeticLeft}${operation === "subtraction" ? "减" : "加"}${right}`
+      : authoredSubject;
   const recipe =
     domain === "math"
       ? buildMathRecipe(kind, { ...params, operation }, safeColors, lineColor)

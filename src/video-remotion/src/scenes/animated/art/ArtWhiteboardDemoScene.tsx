@@ -48,6 +48,16 @@ const DEFAULT_STEPS = [
 ];
 
 const DEFAULT_COLORS = ["#FF6B6B", "#4DABF7", "#FFD43B", "#6BCB77"];
+const DRAWING_STEPS: Record<string, string[]> = {
+  rainbow: ["画一条大弧线", "从外到内添上弧线", "给彩虹涂上颜色", "添上两朵白云"],
+  flower: ["画一条长长的花茎", "添上两片叶子", "画一圈花瓣", "点出圆圆的花心"],
+  house: ["画一个方方的房子", "添上三角形的屋顶", "画门和窗户", "种下门前的小树"],
+  tree: ["画粗粗的树干", "添上向两边伸展的树枝", "画一团树冠", "挂上红红的苹果"],
+  fish: ["画一个椭圆的身体", "添上三角形的尾巴", "画上鱼鳍和鳞片", "点出眼睛和气泡"],
+  cat: ["画一个圆圆的脑袋", "添上两只尖耳朵", "画眼睛、鼻子和嘴巴", "添上胡须"],
+  sun: ["画一个圆圆的太阳", "向四周添上光芒", "画出开心的表情", "给太阳涂上颜色"],
+  butterfly: ["画细细的身体", "画两对大翅膀", "给翅膀点上花纹", "添上触角"],
+};
 const BOARD_WIDTH = 1000;
 const BOARD_HEIGHT = 560;
 const FULL_DEMO_STAGE_TIMINGS = [
@@ -774,19 +784,28 @@ export const ArtWhiteboardDemoScene: React.FC<AnimatedSceneProps> = ({
     toText(data.title, "可爱的小作品"),
   ).slice(0, 14);
   const kind = toText(params.drawingKind, "generic");
-  const steps =
+  const authoredSteps =
     Array.isArray(params.steps) && params.steps.length >= 4
       ? params.steps.slice(0, 4).map((step) => toText(step))
       : DEFAULT_STEPS;
-  const colors =
-    Array.isArray(params.colors) && params.colors.length > 0
-      ? params.colors
-          .filter((color) => /^#[0-9a-f]{6}$/i.test(color))
-          .slice(0, 4)
-      : DEFAULT_COLORS;
-  const safeColors = colors.length > 0 ? colors : DEFAULT_COLORS;
-  const lineColor = toText(params.lineColor, "#3B3228");
-  const paper = toText(params.paper, "#F7F1E3");
+  const steps =
+    DRAWING_STEPS[kind] ||
+    (authoredSteps.length === 4 && authoredSteps.every(Boolean)
+      ? authoredSteps
+      : DEFAULT_STEPS);
+  const authoredColors = Array.isArray(params.colors) ? params.colors : [];
+  const safeColors = DEFAULT_COLORS.map((fallback, index) => {
+    const color = authoredColors[index];
+    return typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)
+      ? color
+      : fallback;
+  });
+  const lineColor = /^#[0-9a-f]{6}$/i.test(toText(params.lineColor))
+    ? toText(params.lineColor)
+    : "#3B3228";
+  const paper = /^#[0-9a-f]{6}$/i.test(toText(params.paper))
+    ? toText(params.paper)
+    : "#F7F1E3";
   const recipe = buildRecipe(kind, safeColors, lineColor);
   const durationFrames = data.durationFrames || 540;
   const holdFrames = Math.max(15, Math.round(fps * 0.5));

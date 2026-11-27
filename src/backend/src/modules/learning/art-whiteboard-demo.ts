@@ -1,7 +1,7 @@
 import { sanitizeSceneDocument } from './lesson-scene';
 
 export const ART_WHITEBOARD_TEMPLATE_ID = 'art.whiteboard-demo';
-export const ART_WHITEBOARD_RENDERER_VERSION = 'art-whiteboard-v6';
+export const ART_WHITEBOARD_RENDERER_VERSION = 'art-whiteboard-v7';
 
 export type ArtWhiteboardDrawingKind =
   'rainbow' | 'flower' | 'house' | 'tree' | 'fish' | 'cat' | 'sun' | 'butterfly' | 'generic';
@@ -72,10 +72,10 @@ function resolveColors(pack: Record<string, any>): string[] {
   const authored = Array.isArray(pack?.modules?.drawing?.suggestedColors)
     ? pack.modules.drawing.suggestedColors
     : [];
-  const colors = authored
-    .map((value: unknown) => toText(value))
-    .filter((value: string) => /^#[0-9a-f]{6}$/i.test(value));
-  return colors.length > 0 ? colors.slice(0, 4) : DEFAULT_COLORS;
+  return DEFAULT_COLORS.map((fallback, index) => {
+    const value = toText(authored[index]);
+    return /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
+  });
 }
 
 function sceneText(scene: Record<string, any>): string {

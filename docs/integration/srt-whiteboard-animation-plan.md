@@ -1,6 +1,6 @@
 # SRT 白板手绘动画集成方案
 
-> 版本: v0.3
+> 版本: v0.4
 > 日期: 2026-11-27
 > 状态: P1/P2 与 P3 第 1/3/4 项已落地；美术 draw-intro 替换未实施（当前采用 Watch 示范方案）
 > 实施范围: Watch + 语言/数学/科学/美术白板模板 + Remotion 原生渲染 + 可选 Agent 人工创作
@@ -198,7 +198,7 @@ flowchart LR
 
 ### P3 — 丰富度扩展（第 1/3/4 项已完成）
 
-1. **已完成：按领域拆模板。** `math.whiteboard-explain`、`science.whiteboard-process`、`art.whiteboard-demo` 已注册到 `ANIMATION_TEMPLATES`、`KNOWN_TEMPLATE_IDS` 和 Remotion `AnimationTemplateId` / Router。数学与科学通过 `ensureTeachingWhiteboards` 注入确定性过程参数并对齐 `visualStory` / `videoLesson.shots` / `watchScene`；美术通过 `ensureArtWhiteboardDemo` 在 Watch 中插入静态说明与分步绘画示范。另提供 `science.concept-card` 与 `art.explanation-card` 作为静态知识卡。
+1. **已完成：按领域拆模板。** `math.whiteboard-explain`、`science.whiteboard-process`、`art.whiteboard-demo` 已注册到 `ANIMATION_TEMPLATES`、`KNOWN_TEMPLATE_IDS` 和 Remotion `AnimationTemplateId` / Router。数学与科学通过 `ensureTeachingWhiteboards` 注入确定性过程参数并对齐 `visualStory` / `videoLesson.shots` / `watchScene`；美术通过 `ensureArtWhiteboardDemo` 在 Watch 中插入静态说明与分步绘画示范。另提供 `science.concept-card` 与 `art.explanation-card` 作为静态知识卡。美术固定配方使用规范阶段标签；三类模板按语义色槽独立回退并校验十六进制颜色；减法自动约束为非负结果，显式算式优先于形状关键词。对应渲染缓存版本已升级为 `teaching-whiteboard-v10`、`art-whiteboard-v7`。
 2. **未实施：直接替换 `draw-intro`。** 当前美术方案作用于 Watch，不修改 `deriveDrawingSceneDocument` 的静态 `draw-intro`，也不改变后续 `free_draw`。若后续要求绘画步骤内嵌示范，再单独实现，避免把 Watch 出片与互动绘画两种职责混在一起。
 3. **已完成：离线阈值可调。** 两个 Skill 脚本均暴露 `--match-bg-threshold 0-765`，默认仍为 28；`0` 关闭背景替换。渲染入口增加标注画布与源图实际尺寸一致性检查。
 4. **已完成：可选 Agent 创作接入。** 按路径 C 完成 Skill 元数据、仓库内发现、工具注册、课程设计师白名单、显式开关与人工确认门禁；实现与边界见路径 C。
@@ -240,7 +240,10 @@ flowchart LR
 - [x] 真实「形状王国」三幕使用 Edge TTS WordBoundary 出片前置校验：字幕覆盖率 100%，逐字与区域起点最大误差均为 0ms（阈值 300ms），禁用 HTTP 无词边界兜底
 - [x] 高饱和重叠双鱼样例复核：未来主体与 `protectedRegions` 提前遮挡，墨线阶段保持灰度；`contour-wipe` / `brush` 均能恢复原图高饱和颜色，末帧恢复完整原图
 - [x] P3 三个领域真实 Remotion 抽帧：数学 `5 + 3 = 8` 的数量与结果、科学磁铁/铁钉/木块对比、美术花朵轮廓到彩色末帧均正常
+- [x] 2026-11-27 扩展真实渲染：数学/科学各 8 种、美术 9 种配方的最终定格均正常；花朵中间阶段的规范标签与实际绘制一致；单色调色板按语义色槽回退；非法减法 `3减5` 自动显示 `3减3=0`
 - [x] P3 离线真实 MP4 对比：阈值 0 与 28 均成功输出 20 帧 H.264；末帧背景均值分别为 BGR `[241,244,242]` 与 `[224,238,243]`，验证保留原背景和替换纸底两种效果
+- [x] 2026-11-27 阈值端到端复验：集成/独立脚本分别生成 120/180 帧、60fps、1080×600 H.264 MP4；末帧角落 BGR 与上述阈值差异一致，越界阈值 `766`/`-1` 均以退出码 2 拒绝
+- [x] 2026-11-27 Agent 工具真实执行：`render_whiteboard_video(confirmed=true, matchBgThreshold=28)` 成功生成 120 帧、60fps、1080×600 MP4
 - [x] P3 Agent 工具 5 项单测：默认关闭、人工确认、路径穿越、标注校验、无 shell 参数传递与 Skill/Agent 注册
 - [x] 后端生产构建与 Remotion 类型检查通过
 
@@ -253,7 +256,7 @@ flowchart LR
 - [x] React Web 文本 fallback 的实际展示回归：结构化白板草稿在家长预览与儿童端均进入未知模板文本卡片；三幕文案、上一幕/下一幕、暂停/播放正常；1424×905 与 390×844 视口无横向溢出、无 canvas/video、控制台无错误
 - [x] React Web 生产构建通过；21 个测试文件、147 项测试全部通过
 
-注：本轮验证的是真实音频、词边界、字幕帧号和成片抽帧的数值/视觉一致性，未替代人工听测。P3 回归共运行 12 个测试文件、198 项测试，196 项通过；`tool-risk.spec.ts` 与 `skill-registry.service.spec.ts` 各有一项仓库既有失败（分别为 `webSearch` 审批名单和 video-generator 的 Remotion Skill 白名单），相关定义文件本次未修改。
+注：本轮验证的是真实音频、词边界、字幕帧号和成片抽帧的数值/视觉一致性，未替代人工听测。2026-11-27 最终 P3 扩展回归为 11 个测试文件、179 项测试全部通过，后端生产构建、Remotion 类型检查与 `git diff --check` 均通过。此前全量回归中的语音握手与 Skill 白名单失败属于仓库既有问题，相关定义本次未修改。
 
 ---
 
@@ -334,7 +337,8 @@ node node_modules/@remotion/cli/remotion-cli.js render WhiteboardDemo out/whiteb
 ## 附录 C：P3 验证产物（本机，不入库）
 
 - 领域抽帧：`.workbuddy/samples/p3-whiteboard-visual/{math,science,art}.png`
-- 离线阈值样例：`.workbuddy/samples/p3-threshold-check/{threshold-0,threshold-28}.mp4` 与 `final-{0,28}.png`
+- 扩展复验抽帧：`.workbuddy/samples/p3-reverify/`（全部领域配方末帧、花朵中间阶段、单色回退与非法减法）
+- 离线阈值样例：`.workbuddy/samples/p3-threshold-check/{threshold-0,threshold-28}.mp4` 与 `final-{0,28}.png`；扩展复验视频与 Agent 输出位于同目录
 - Agent 工具回归：`src/backend/test/unit/render-whiteboard-video.tool.spec.ts`
 
 领域抽帧复现（在 `src/video-remotion` 下执行）：

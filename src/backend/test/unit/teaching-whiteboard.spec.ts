@@ -156,6 +156,7 @@ describe('teaching whiteboards', () => {
     expect(inferMathWhiteboardKind('认识圆形、三角形和正方形')).toBe('shapes');
     expect(inferMathWhiteboardKind('从1数到5')).toBe('number-line');
     expect(inferMathWhiteboardKind('3加2等于几')).toBe('arithmetic');
+    expect(inferMathWhiteboardKind('认识圆形：3加2等于几')).toBe('arithmetic');
     expect(inferMathWhiteboardKind('比较4和6的大小')).toBe('comparison');
     expect(inferMathWhiteboardKind('数一数苹果')).toBe('counting');
 
@@ -179,6 +180,19 @@ describe('teaching whiteboards', () => {
     expect(arithmetic).toMatchObject({ kind: 'arithmetic', left: 5, right: 5 });
     expect(science).toMatchObject({ kind: 'process', steps: expect.any(Array) });
     expect(science.narration).toBeUndefined();
+  });
+
+  it('keeps subtraction non-negative when the subtrahend exceeds the minuend', () => {
+    const params = buildTeachingWhiteboardParams('math', '3减5等于几', '3减5等于几');
+
+    expect(params).toMatchObject({
+      kind: 'arithmetic',
+      operation: 'subtraction',
+      subject: '3减3',
+      left: 3,
+      right: 3,
+    });
+    expect(params.left - params.right).toBe(0);
   });
 
   it.each([

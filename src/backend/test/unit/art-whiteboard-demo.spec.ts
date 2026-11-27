@@ -54,7 +54,7 @@ describe('art whiteboard demo', () => {
       params: expect.objectContaining({
         subject: '画一朵花',
         drawingKind: 'flower',
-        steps: expect.arrayContaining(['画一圈花瓣', '点出圆圆的花心']),
+        steps: ['画一条长长的花茎', '添上两片叶子', '画一圈花瓣', '点出圆圆的花心'],
       }),
     });
     expect(result.visualStory.scenes[1].title).toBe('白板示范：画一朵花');
@@ -64,6 +64,19 @@ describe('art whiteboard demo', () => {
     expect(result.videoLesson.durationSec).toBe(28);
     expect(result.watch.scene.scenes).toHaveLength(2);
     expect(result.watch.scene.scenes[1].visual.templateId).toBe(ART_WHITEBOARD_TEMPLATE_ID);
+  });
+
+  it('fills missing semantic palette slots without dropping authored colors', () => {
+    const source = artPack();
+    source.modules.drawing.suggestedColors = ['#123456', 'invalid', '#ABCDEF'];
+    const result = ensureArtWhiteboardDemo(source);
+
+    expect(result.visualStory.scenes[1].animationTemplate.params.colors).toEqual([
+      '#123456',
+      '#4DABF7',
+      '#ABCDEF',
+      '#6BCB77',
+    ]);
   });
 
   it('is idempotent and keeps watch scenes aligned on repeated normalization', () => {

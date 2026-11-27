@@ -5,7 +5,7 @@
 > 状态: P1/P2 与 P3 第 1/3/4 项已落地；美术 draw-intro 替换未实施（当前采用 Watch 示范方案）
 > 实施范围: Watch + 语言/数学/科学/美术白板模板 + Remotion 原生渲染 + 可选 Agent 人工创作
 > 关联试跑: `.workbuddy/samples/whiteboard-demo/`（28 秒「形状王国」样例，已验收）
-> 关联 Skill: `.workbuddy/skills/srt-whiteboard-animation/`（MIT，已提交 `9a565b7`）
+> 关联 Skill: `skills/srt-whiteboard-animation/`（MIT，已提交 `9a565b7`）
 
 ---
 
@@ -160,7 +160,7 @@ flowchart LR
 
 ### 路径 C：把 Skill 接入后端 Agent 框架（可选，已接入创作侧）
 
-`skill-registry` 从 `SKILL.md` frontmatter 加载 `id`、`triggers`、`variables`、`requiredTools`、`ageGroups` 与 `chainTo`。仓库内 `.workbuddy/skills` 已加入发现目录，SRT Skill 已补齐这些元数据。
+`skill-registry` 从 `SKILL.md` frontmatter 加载 `id`、`triggers`、`variables`、`requiredTools`、`ageGroups` 与 `chainTo`。Skill 已移至项目根目录 `skills/srt-whiteboard-animation/`，通过现有 `SKILLS_DIR=../../skills` 发现，不再依赖 `.workbuddy`；SRT Skill 已补齐这些元数据。
 
 `renderWhiteboardVideo` 工具已注册并加入 `course-designer` 的 `allowedTools` / `allowedSkills`，但默认关闭，必须同时满足：
 
@@ -177,7 +177,7 @@ flowchart LR
 
 ### P0 — 效果验证（已完成）
 
-- 安装 Skill 到 `.workbuddy/skills/srt-whiteboard-animation/`，建好隔离 `.venv`。
+- 安装 Skill 到 `skills/srt-whiteboard-animation/`，建好隔离 `.venv`。
 - 用「形状王国」旁白产出 28 秒 SRT + 线稿 + 三区域标注 + 成片，关键帧验收通过。
 - 产物路径见附录 A。
 
@@ -282,7 +282,7 @@ flowchart LR
 | P3 领域模板注册 | `src/backend/src/animations/animation-templates.ts:237,399,463` |
 | P3 数学/科学参数与场景对齐 | `src/backend/src/modules/learning/teaching-whiteboard.ts` |
 | P3 美术参数与 Watch 示范 | `src/backend/src/modules/learning/art-whiteboard-demo.ts` |
-| P3 离线背景阈值 | `.workbuddy/skills/srt-whiteboard-animation/scripts/stream_render.py:110,1712`、`render_stream_whiteboard.py:475` |
+| P3 离线背景阈值 | `skills/srt-whiteboard-animation/scripts/stream_render.py:110,1712`、`render_stream_whiteboard.py:475` |
 | P3 Agent 白板工具 | `src/backend/src/agent-framework/tools/impl/render-whiteboard-video.ts` |
 
 ---
@@ -297,7 +297,7 @@ flowchart LR
 复现命令：
 
 ```bash
-SK=.workbuddy/skills/srt-whiteboard-animation
+SK=skills/srt-whiteboard-animation
 SC=.workbuddy/samples/whiteboard-demo/assets/whiteboard/shapes
 ENV_PY="$SK/.venv/Scripts/python.exe"
 

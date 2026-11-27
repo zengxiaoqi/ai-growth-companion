@@ -14,11 +14,13 @@ export class SkillRegistryService implements ISkillRegistry, OnModuleInit {
     const configuredSkillsDir = String(process.env.SKILLS_DIR || '').trim();
     const localSkillsDir = path.join(process.cwd(), 'skills');
     const repoSkillsDir = path.resolve(process.cwd(), '..', '..', 'skills');
-    const externalDir =
-      configuredSkillsDir || (existsSync(localSkillsDir) ? localSkillsDir : repoSkillsDir);
+    const externalDir = configuredSkillsDir
+      ? path.resolve(process.cwd(), configuredSkillsDir)
+      : existsSync(localSkillsDir)
+        ? localSkillsDir
+        : repoSkillsDir;
 
-    const workbuddyDir = path.resolve(process.cwd(), '..', '..', '.workbuddy', 'skills');
-    const dirs = Array.from(new Set([builtInDir, externalDir, workbuddyDir]));
+    const dirs = Array.from(new Set([builtInDir, externalDir]));
 
     await this.loadSkillDirectories(dirs.filter((dir) => existsSync(dir)));
   }

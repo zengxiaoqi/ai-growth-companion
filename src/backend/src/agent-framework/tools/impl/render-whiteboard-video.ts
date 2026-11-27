@@ -150,8 +150,8 @@ export class RenderWhiteboardVideoTool extends BaseTool<RenderWhiteboardArgs> {
     const configured = String(process.env.SRT_WHITEBOARD_SKILL_DIR || '').trim();
     const candidates = [
       configured,
-      path.resolve(process.cwd(), '.workbuddy', 'skills', 'srt-whiteboard-animation'),
-      path.resolve(process.cwd(), '..', '..', '.workbuddy', 'skills', 'srt-whiteboard-animation'),
+      path.resolve(process.cwd(), 'skills', 'srt-whiteboard-animation'),
+      path.resolve(process.cwd(), '..', '..', 'skills', 'srt-whiteboard-animation'),
     ].filter(Boolean);
     return candidates.find((candidate) => existsSync(path.join(candidate, 'SKILL.md'))) || null;
   }

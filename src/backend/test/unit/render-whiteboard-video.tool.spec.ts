@@ -6,7 +6,7 @@ import * as path from 'path';
 import { spawn } from 'child_process';
 import { RenderWhiteboardVideoTool } from '../../src/agent-framework/tools/impl/render-whiteboard-video';
 import { courseDesignerDefinition } from '../../src/agent-framework/agents/definitions/course-designer.agent';
-import { loadSkillsFromDirectory } from '../../src/agent-framework/skills/markdown-skill-loader';
+import { SkillRegistryService } from '../../src/agent-framework/skills/skill-registry.service';
 
 jest.mock('child_process', () => ({ spawn: jest.fn() }));
 
@@ -116,17 +116,19 @@ describe('RenderWhiteboardVideoTool', () => {
     );
   });
 
-  it('registers the skill and tool for course-designer', () => {
-    const definitions = loadSkillsFromDirectory(
-      path.resolve(process.cwd(), '../../.workbuddy/skills'),
-      { log: jest.fn(), warn: jest.fn() } as any,
-    );
-    const skill = definitions.find((definition) => definition.id === 'srt-whiteboard-animation');
-    expect(skill).toMatchObject({
+  it('registers the moved skill through SKILLS_DIR and allows it for course-designer', async () => {
+    process.env.SKILLS_DIR = '../../skills';
+    const registry = new SkillRegistryService();
+    await registry.onModuleInit();
+    const skill = registry.get('srt-whiteboard-animation');
+    expect(skill?.definition).toMatchObject({
       triggers: expect.arrayContaining(['白板动画']),
       requiredTools: ['renderWhiteboardVideo'],
       ageGroups: ['3-4', '5-6'],
     });
+    expect(skill?.definition.sourceDir).toBe(
+      path.resolve(process.cwd(), '../../skills/srt-whiteboard-animation'),
+    );
     expect(courseDesignerDefinition.allowedTools).toContain('renderWhiteboardVideo');
     expect(courseDesignerDefinition.allowedSkills).toContain('srt-whiteboard-animation');
   });

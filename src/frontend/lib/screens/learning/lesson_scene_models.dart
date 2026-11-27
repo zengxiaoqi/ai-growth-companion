@@ -83,6 +83,72 @@ class SceneItem {
   }
 }
 
+/// 场景音频（授权录音）
+class SceneAudioMedia {
+  final String url;
+  final int? durationSec;
+  final String? title;
+  final String? licenseRef;
+
+  const SceneAudioMedia({
+    required this.url,
+    this.durationSec,
+    this.title,
+    this.licenseRef,
+  });
+
+  factory SceneAudioMedia.fromJson(Map<String, dynamic> json) {
+    return SceneAudioMedia(
+      url: json['url']?.toString() ?? '',
+      durationSec: int.tryParse(json['durationSec']?.toString() ?? ''),
+      title: json['title']?.toString(),
+      licenseRef: json['licenseRef']?.toString(),
+    );
+  }
+}
+
+/// 场景图片
+class SceneImageMedia {
+  final String url;
+  final String? alt;
+  final String? licenseRef;
+
+  const SceneImageMedia({
+    required this.url,
+    this.alt,
+    this.licenseRef,
+  });
+
+  factory SceneImageMedia.fromJson(Map<String, dynamic> json) {
+    return SceneImageMedia(
+      url: json['url']?.toString() ?? '',
+      alt: json['alt']?.toString(),
+      licenseRef: json['licenseRef']?.toString(),
+    );
+  }
+}
+
+/// 场景媒体（音频与图片可同时存在）
+class SceneMedia {
+  final SceneAudioMedia? audio;
+  final SceneImageMedia? image;
+
+  const SceneMedia({this.audio, this.image});
+
+  factory SceneMedia.fromJson(Map<String, dynamic> json) {
+    return SceneMedia(
+      audio: json['audio'] is Map
+          ? SceneAudioMedia.fromJson(
+              Map<String, dynamic>.from(json['audio'] as Map))
+          : null,
+      image: json['image'] is Map
+          ? SceneImageMedia.fromJson(
+              Map<String, dynamic>.from(json['image'] as Map))
+          : null,
+    );
+  }
+}
+
 /// 场景视觉配置
 class SceneVisual {
   final SceneBackground? background;
@@ -90,6 +156,7 @@ class SceneVisual {
   final List<SceneItem> items;
   final List<String> effects;
   final String? caption;
+  final SceneMedia? media;
   final String? templateId;
   final Map<String, dynamic>? templateParams;
 
@@ -99,6 +166,7 @@ class SceneVisual {
     this.items = const [],
     this.effects = const [],
     this.caption,
+    this.media,
     this.templateId,
     this.templateParams,
   });
@@ -121,6 +189,9 @@ class SceneVisual {
               .toList() ??
           [],
       caption: json['caption']?.toString(),
+      media: json['media'] is Map
+          ? SceneMedia.fromJson(Map<String, dynamic>.from(json['media'] as Map))
+          : null,
       templateId: json['templateId']?.toString(),
       templateParams: json['templateParams'] as Map<String, dynamic>?,
     );
@@ -273,6 +344,9 @@ class LessonScene {
   final int durationSec;
   final SceneVisual? visual;
   final SceneInteraction? interaction;
+
+  SceneAudioMedia? get audio => visual?.media?.audio;
+  SceneImageMedia? get image => visual?.media?.image;
 
   const LessonScene({
     required this.id,

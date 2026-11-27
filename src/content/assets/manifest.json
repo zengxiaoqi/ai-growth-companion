@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "generatedAt": "2026-11-28",
+  "assets": [
+    {
+      "id": "art_105-fur-elise-excerpt",
+      "type": "audio",
+      "path": "art_105/fur-elise-excerpt.mp3",
+      "sha256": "9608ce4e6e9ecbc28b7ced423359bfb74728a505d678bb40f2a5874172562a08",
+      "bytes": 801271,
+      "durationSec": 50,
+      "sourceUrl": "https://archive.org/download/BagatellesOp.33AndFurElise/08_bagatelleInAMinor-FurElise.ogg",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "attribution": "Beethoven, Für Elise (Bagatelle No. 25, WoO 59). Artur Schnabel, piano (1938), transfer by Bob Varney; CC0 as declared by archive.org item BagatellesOp.33AndFurElise. Excerpt 0:00–0:50 with 1s/3s fades.",
+      "appliesTo": ["art_105"]
+    },
+    {
+      "id": "art_105-beethoven-at-piano",
+      "type": "image",
+      "path": "art_105/beethoven-at-piano.jpg",
+      "sha256": "ad47f845bc4c8e929a0008b1d793a0fdc997981c7148cbf3c74b0b500c80476b",
+      "bytes": 126869,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学自制插画（AI 生成后人工筛选）。",
+      "appliesTo": ["art_105"]
+    }
+  ]
+}

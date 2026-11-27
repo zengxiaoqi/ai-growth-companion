@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import 'lesson_scene_models.dart';
 
@@ -133,6 +134,11 @@ class SceneRenderer extends StatelessWidget {
               children: [
                 // 顶部：标题 + 屏幕文字 + 特效
                 _buildTopSection(textColor),
+                // 中间：授权图片（有则展示，无则完全省略）
+                if (scene.image != null && scene.image!.url.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  _buildSceneImage(scene.image!, textColor),
+                ],
                 // 中间：旁白
                 if (scene.narration.isNotEmpty)
                   _buildNarration(textColor),
@@ -169,11 +175,14 @@ class SceneRenderer extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Icons.auto_awesome_rounded,
-              size: 48,
-              color: textColor.withValues(alpha: 0.6),
-            ),
+            if (scene.image != null && scene.image!.url.isNotEmpty)
+              _buildSceneImage(scene.image!, textColor, height: 140)
+            else
+              Icon(
+                Icons.auto_awesome_rounded,
+                size: 48,
+                color: textColor.withValues(alpha: 0.6),
+              ),
             const SizedBox(height: 12),
             Text(
               scene.onScreenText ?? scene.visual?.caption ?? scene.title,
@@ -198,6 +207,46 @@ class SceneRenderer extends StatelessWidget {
             ],
           ],
         ),
+      ),
+    );
+  }
+
+  /// 授权图片：加载失败时退化为空占位，不阻塞场景完成
+  Widget _buildSceneImage(
+    SceneImageMedia image,
+    Color textColor, {
+    double height = 120,
+  }) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(16),
+      child: Image.network(
+        resolveBackendAssetUrl(image.url),
+        height: height,
+        width: double.infinity,
+        fit: BoxFit.cover,
+        semanticLabel: image.alt,
+        errorBuilder: (_, __, ___) => Container(
+          height: height,
+          alignment: Alignment.center,
+          color: Colors.black.withValues(alpha: 0.06),
+          child: Icon(
+            Icons.image_outlined,
+            size: 32,
+            color: textColor.withValues(alpha: 0.4),
+          ),
+        ),
+        loadingBuilder: (context, child, progress) {
+          if (progress == null) return child;
+          return SizedBox(
+            height: height,
+            child: Center(
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                valueColor: AlwaysStoppedAnimation(AppTheme.primaryColor),
+              ),
+            ),
+          );
+        },
       ),
     );
   }

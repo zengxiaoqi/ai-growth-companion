@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 
+import '../../services/api_service.dart';
+import '../../services/tts_service.dart';
 import '../../theme/app_theme.dart';
 import '../../components/empty_state.dart';
-import '../../services/tts_service.dart';
 import '../games/game_renderer.dart';
 import 'lesson_scene_models.dart';
 import 'scene_renderer.dart';
@@ -57,6 +59,10 @@ class _LessonScenePlayerState extends State<LessonScenePlayer> {
   bool _shellReady = false;
 
   final TtsService _tts = TtsService();
+  final AudioPlayer _audioPlayer = AudioPlayer();
+  StreamSubscription<void>? _audioCompleteSub;
+  int _mediaToken = 0;
+  bool _audioActive = false;
   Timer? _advanceTimer;
   Timer? _safetyTimer;
   bool _advanced = false;
@@ -91,10 +97,19 @@ class _LessonScenePlayerState extends State<LessonScenePlayer> {
   void initState() {
     super.initState();
     _pageController = PageController(initialPage: 0);
+    _audioCompleteSub = _audioPlayer.onPlayerComplete.listen((_) {
+      if (!mounted) return;
+      if (widget.document.mode != LessonSceneMode.playback || !_isPlaying) return;
+      // 录音自然播完即视为该幕看完
+      _doAdvance();
+    });
   }
 
   @override
   void dispose() {
+    _audioCompleteSub?.cancel();
+    _audioPlayer.dispose();
+    _tts.stop();
     _clearAllTimers();
     _pageController.dispose();
     super.dispose();
@@ -112,6 +127,42 @@ class _LessonScenePlayerState extends State<LessonScenePlayer> {
       _hasStarted = true;
       _isPlaying = true;
     });
+    if (_scenes.isNotEmpty) {
+      _startSceneMedia(_scenes.first);
+    }
+  }
+
+  /// 播放场景音频（若有）。音频播放期间静音旁白 TTS，避免两路声音叠加。
+  Future<void> _startSceneMedia(LessonScene scene) async {
+    await _stopSceneAudio();
+    final token = ++_mediaToken;
+    final audio = scene.audio;
+    if (audio != null && audio.url.isNotEmpty) {
+      try {
+        await _audioPlayer.play(UrlSource(resolveBackendAssetUrl(audio.url)));
+        if (token != _mediaToken) {
+          await _stopSceneAudio();
+          return;
+        }
+        _audioActive = true;
+        _tts.stop();
+      } catch (_) {
+        _audioActive = false;
+      }
+    }
+    if (!_audioActive && scene.narration.isNotEmpty) {
+      _tts.speak(scene.narration);
+    }
+    _startAutoAdvance(scene);
+  }
+
+  Future<void> _stopSceneAudio() async {
+    _audioActive = false;
+    try {
+      await _audioPlayer.stop();
+    } catch (_) {
+      // 音频未初始化/已释放时忽略
+    }
   }
 
   void _speakScene(LessonScene scene) {
@@ -124,6 +175,7 @@ class _LessonScenePlayerState extends State<LessonScenePlayer> {
     if (_advanced) return;
     _advanced = true;
     _clearAllTimers();
+    unawaited(_stopSceneAudio());
     if (_isLastScene) {
       setState(() => _isPlaying = false);
     } else {
@@ -144,6 +196,14 @@ class _LessonScenePlayerState extends State<LessonScenePlayer> {
   void _startAutoAdvance(LessonScene scene) {
     _clearAllTimers();
     _advanced = false;
+
+    if (_audioActive) {
+      // 录音自然结束由 onPlayerComplete 推进；这里只保留兜底，避免音频无声失败时卡住
+      final durationSec = scene.audio?.durationSec ?? scene.durationSec;
+      _safetyTimer = Timer(Duration(seconds: durationSec + 15), _doAdvance);
+      return;
+    }
+
     final durationMs = scene.durationSec * 1000;
 
     _advanceTimer = Timer(Duration(milliseconds: durationMs), () {
@@ -167,8 +227,9 @@ class _LessonScenePlayerState extends State<LessonScenePlayer> {
     if (widget.document.mode == LessonSceneMode.playback && _isPlaying) {
       final scene = _scenes[index];
       _tts.stop();
-      _speakScene(scene);
-      _startAutoAdvance(scene);
+      unawaited(_startSceneMedia(scene));
+    } else {
+      unawaited(_stopSceneAudio());
     }
   }
 
@@ -584,7 +645,11 @@ class _LessonScenePlayerState extends State<LessonScenePlayer> {
       alignment: Alignment.centerRight,
       child: GestureDetector(
         onTap: () {
-          if (_currentScene != null) _speakScene(_currentScene!);
+          if (_currentScene != null) {
+            // 手动朗读优先：先停掉场景录音，避免与旁白同响
+            unawaited(_stopSceneAudio());
+            _speakScene(_currentScene!);
+          }
         },
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -641,9 +706,16 @@ class _LessonScenePlayerState extends State<LessonScenePlayer> {
       onTap: () {
         setState(() => _isPlaying = !_isPlaying);
         if (_isPlaying && _currentScene != null) {
-          _startAutoAdvance(_currentScene!);
+          if (_audioActive) {
+            _audioPlayer.resume();
+            _startAutoAdvance(_currentScene!);
+          } else {
+            _startSceneMedia(_currentScene!);
+          }
         } else {
           _clearAllTimers();
+          unawaited(_audioPlayer.pause());
+          _tts.stop();
         }
       },
       child: Container(

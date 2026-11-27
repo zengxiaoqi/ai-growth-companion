@@ -19,9 +19,9 @@ import '../parent/web_video_impl.dart';
 import 'animation_scene_player.dart';
 import 'drawing_step_canvas.dart';
 import 'experiment_step_player.dart';
+import 'lesson_scene_player.dart';
 import 'roleplay_step_player.dart';
 import 'trace_path_canvas.dart';
-import 'lesson_scene_models.dart';
 import 'read_step_content.dart';
 import 'widgets/step_wizard.dart';
 
@@ -1485,6 +1485,15 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
       return _buildVideoGeneratingPlaceholder(isCompleted);
     }
 
+    final sceneDocument = _extractSceneDocument(module);
+    if (sceneDocument != null) {
+      return LessonScenePlayer(
+        document: sceneDocument,
+        isCompleted: isCompleted,
+        onComplete: (score, _) => _completeStep(score: score),
+      );
+    }
+
     final scenes = _extractScenes(module);
 
     if (scenes.isNotEmpty) {
@@ -1497,6 +1506,25 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
 
     // 无场景数据 → 文字卡片 fallback
     return _buildWatchFallbackCards(module, isCompleted);
+  }
+
+  /// 场景优先：`module.scene` 是双端共享的结构化场景文档；旧课程没有时才走
+  /// visualStory/videoLesson 的动画播放器。
+  LessonSceneDocument? _extractSceneDocument(Map<String, dynamic> module) {
+    final raw = module['scene'] is Map ? module['scene'] as Map : null;
+    if (raw == null) return null;
+    final json = raw.map((k, v) => MapEntry(k.toString(), v));
+    try {
+      final document = LessonSceneDocument.fromJson(json);
+      if (document.scenes.isEmpty) return null;
+      final hasContent = document.scenes.any((scene) =>
+          scene.narration.isNotEmpty ||
+          (scene.onScreenText?.isNotEmpty ?? false) ||
+          scene.title.isNotEmpty);
+      return hasContent ? document : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   List<AnimationScene> _extractScenes(Map<String, dynamic> module) {

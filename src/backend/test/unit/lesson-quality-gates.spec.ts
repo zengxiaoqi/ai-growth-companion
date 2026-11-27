@@ -70,12 +70,22 @@ describe('lesson quality gates', () => {
   });
 
   it('requires licensed, playable media when the course declares audio_required', () => {
-    const withoutMedia = validateStructuredLesson(musicLesson(), 'rich', {
+    const withoutMediaLesson = clone(musicLesson());
+    const strippedWatch = withoutMediaLesson.steps.find((step: any) => step.id === 'watch');
+    for (const scene of strippedWatch.module.scene.scenes) {
+      if (scene.visual) delete scene.visual.media;
+    }
+    const withoutMedia = validateStructuredLesson(withoutMediaLesson, 'rich', {
       mediaPolicy: 'audio_required',
     });
     expect(withoutMedia.issues.map((issue) => issue.code)).toEqual(
       expect.arrayContaining(['MEDIA_MISSING', 'MEDIA_POLICY_AUDIO']),
     );
+
+    const authored = validateStructuredLesson(musicLesson(), 'rich', {
+      mediaPolicy: 'audio_required',
+    });
+    expect(authored.ok).toBe(true);
 
     const lesson = clone(musicLesson());
     const watch = lesson.steps.find((step: any) => step.id === 'watch');

@@ -37,12 +37,31 @@ export interface SceneItem {
   color?: string;
 }
 
+export interface SceneAudioMedia {
+  url: string;
+  durationSec?: number;
+  title?: string;
+  licenseRef?: string;
+}
+
+export interface SceneImageMedia {
+  url: string;
+  alt?: string;
+  licenseRef?: string;
+}
+
+export interface SceneMedia {
+  audio?: SceneAudioMedia;
+  image?: SceneImageMedia;
+}
+
 export interface SceneVisual {
   background?: SceneBackground;
   characters?: SceneCharacter[];
   items?: SceneItem[];
   effects?: string[];
   caption?: string;
+  media?: SceneMedia;
   templateId?: string;
   templateParams?: Record<string, any>;
 }
@@ -274,6 +293,30 @@ function sanitizeItems(value: any): SceneItem[] | undefined {
   return items.length > 0 ? items.slice(0, 12) : undefined;
 }
 
+function sanitizeSceneMedia(raw: any): SceneMedia | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const media: SceneMedia = {};
+  if (raw.audio && typeof raw.audio === 'object' && toText(raw.audio.url)) {
+    media.audio = {
+      url: toText(raw.audio.url),
+      durationSec:
+        raw.audio.durationSec != null
+          ? toSafeInt(raw.audio.durationSec, 0, 0, 600)
+          : undefined,
+      title: toText(raw.audio.title) || undefined,
+      licenseRef: toText(raw.audio.licenseRef) || undefined,
+    };
+  }
+  if (raw.image && typeof raw.image === 'object' && toText(raw.image.url)) {
+    media.image = {
+      url: toText(raw.image.url),
+      alt: toText(raw.image.alt) || undefined,
+      licenseRef: toText(raw.image.licenseRef) || undefined,
+    };
+  }
+  return media.audio || media.image ? media : undefined;
+}
+
 function sanitizeVisual(raw: any): SceneVisual | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const authoredTemplate = extractExplicitTemplateHint(raw);
@@ -283,6 +326,7 @@ function sanitizeVisual(raw: any): SceneVisual | undefined {
     items: sanitizeItems(raw.items),
     effects: toStringArray(raw.effects),
     caption: toText(raw.caption) || undefined,
+    media: sanitizeSceneMedia(raw.media),
     templateId: toText(raw.templateId) || authoredTemplate?.templateId,
     templateParams:
       raw.templateParams && typeof raw.templateParams === 'object'
@@ -294,6 +338,7 @@ function sanitizeVisual(raw: any): SceneVisual | undefined {
     visual.items ||
     visual.effects?.length ||
     visual.caption ||
+    visual.media ||
     visual.templateId
     ? visual
     : undefined;
@@ -471,12 +516,16 @@ export function sanitizeSceneDocument(
   const scenes = scenesRaw
     .map((entry: any, index: number) => {
       const templateHint = extractExplicitTemplateHint(entry);
+      const sceneMedia = sanitizeSceneMedia(entry?.media ?? entry?.visual?.media);
+      const authoredVisual =
+        entry?.visual && typeof entry.visual === 'object' ? entry.visual : undefined;
       const rawVisual =
-        entry?.visual && typeof entry.visual === 'object'
+        authoredVisual || sceneMedia
           ? {
-              ...entry.visual,
-              templateId: entry.visual.templateId || templateHint?.templateId,
-              templateParams: entry.visual.templateParams || templateHint?.templateParams,
+              ...(authoredVisual || {}),
+              templateId: authoredVisual?.templateId || templateHint?.templateId,
+              templateParams: authoredVisual?.templateParams || templateHint?.templateParams,
+              ...(sceneMedia ? { media: sceneMedia } : {}),
             }
           : templateHint
             ? {
@@ -1280,6 +1329,7 @@ export function deriveWatchSceneDocument(
       toText(entry?.narration),
       toText(entry?.onScreenText || entry?.caption),
     ].join(' ');
+    const sceneMedia = sanitizeSceneMedia(entry?.media ?? entry?.visual?.media);
 
     return {
       id: `watch-scene-${index + 1}`,
@@ -1288,7 +1338,10 @@ export function deriveWatchSceneDocument(
       onScreenText: toText(entry?.onScreenText || entry?.caption) || undefined,
       durationSec: toSafeInt(entry?.durationSec, 12, 3, 120),
       sceneRole: toText(entry?.sceneRole) || undefined,
-      visual: buildWatchTemplateHint(source, entry, domain, topic),
+      visual: {
+        ...buildWatchTemplateHint(source, entry, domain, topic),
+        ...(sceneMedia ? { media: sceneMedia } : {}),
+      },
       timeline: [
         {
           type: 'caption',

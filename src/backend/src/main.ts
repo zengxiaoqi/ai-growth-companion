@@ -7,6 +7,7 @@ const compression = require('compression');
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { loggerConfig } from './common/logger.module';
+import { resolveCourseAssetsDir } from './common/course-assets';
 import {
   InstanceBusyError,
   announcePortOwner,
@@ -102,6 +103,18 @@ async function bootstrap() {
       }
     },
   });
+
+  // 课程媒体资产（授权音频/图片）。内容与 seeder 同源，部署时随 src/content 走。
+  const courseAssetsDir = resolveCourseAssetsDir();
+  if (courseAssetsDir) {
+    app.useStaticAssets(courseAssetsDir, {
+      prefix: '/course-assets/',
+      maxAge: 31536000,
+      immutable: true,
+    });
+  } else {
+    logger.warn('src/content/assets 未找到（缺少 manifest.json），/course-assets 未挂载');
+  }
 
   // SPA 回退：非 /api 路径且非静态资源文件，返回 index.html
   app.getHttpAdapter().get('*', (req: any, res: any, next: any) => {

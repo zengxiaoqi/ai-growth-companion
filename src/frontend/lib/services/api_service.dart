@@ -48,6 +48,24 @@ String getApiBaseUrl() {
   return _defaultApiUrl;
 }
 
+/// 把后端返回的根相对路径（如 `/course-assets/...`）补全为当前后端的绝对地址。
+/// 媒体资产与 `/api` 同源不同前缀，不能直接用 Dio 的 baseUrl 拼接。
+String resolveBackendAssetUrl(String url) {
+  if (url.isEmpty) return url;
+  final parsed = Uri.tryParse(url);
+  if (parsed != null && (parsed.scheme == 'http' || parsed.scheme == 'https')) {
+    return url;
+  }
+  if (!url.startsWith('/')) return url;
+  final base = getApiBaseUrl();
+  if (base.startsWith('/')) {
+    return kIsWeb ? '${Uri.base.origin}$url' : url;
+  }
+  final baseUri = Uri.tryParse(base);
+  if (baseUri == null || baseUri.authority.isEmpty) return url;
+  return '${baseUri.scheme}://${baseUri.authority}$url';
+}
+
 class ApiService {
   final Dio _dio;
   String? _token;

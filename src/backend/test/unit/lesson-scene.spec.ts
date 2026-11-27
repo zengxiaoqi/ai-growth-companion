@@ -487,3 +487,37 @@ describe('normalizeTracingItems', () => {
     expect(scene.scenes.length).toBe(4);
   });
 });
+
+describe('lesson-scene media', () => {
+  const media = {
+    audio: {
+      url: '/course-assets/art_105/fur-elise.ogg',
+      durationSec: 512,
+      title: '致爱丽丝',
+      licenseRef: 'manifest#fur-elise',
+    },
+    image: {
+      url: '/course-assets/art_105/beethoven.jpg',
+      alt: '贝多芬画像',
+      licenseRef: 'manifest#beethoven-portrait',
+    },
+  };
+
+  it('keeps authored scene media in sanitizeSceneDocument', () => {
+    const scene = sanitizeSceneDocument(
+      { scenes: [{ title: 'Intro', media }] },
+      'watch',
+      'playback',
+    );
+    expect(scene?.scenes[0].visual?.media).toEqual(media);
+  });
+
+  it('carries visualStory scene media into derived watch scenes', () => {
+    const doc = deriveWatchSceneDocument(
+      { visualStory: { scenes: [{ scene: '认识音乐', narration: '一起听', media }] } },
+      '音乐',
+      'art',
+    );
+    expect(doc.scenes[0].visual?.media).toEqual(media);
+  });
+});

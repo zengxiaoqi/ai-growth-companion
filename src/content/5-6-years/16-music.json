@@ -5,6 +5,7 @@
   "domain": "art",
   "duration": 10,
   "difficulty": 2,
+  "mediaPolicy": "audio_required",
   "objectives": [
     "古典名曲欣赏",
     "培养音乐鉴赏力"
@@ -23,37 +24,43 @@
     }
   ],
   "visualStory": {
-    "style": "colorful-educational",
+    "style": "classical-watercolor",
     "scenes": [
       {
-        "scene": "欢迎来到音乐欣赏",
-        "imagePrompt": "明亮的卡通场景，音乐欣赏主题，小朋友和老师在一起，温暖的色调",
-        "narration": "小朋友好！今天我们一起来学习音乐欣赏。准备好了吗？让我们开始吧！",
-        "onScreenText": "音乐欣赏",
-        "durationSec": 10,
-        "animationTemplate": "art.drawing-steps",
-        "animationParams": {
-          "bgType": "day",
-          "characters": [
-            "老师",
-            "小朋友"
-          ]
+        "scene": "听一听《致爱丽丝》",
+        "narration": "先安静地听一段《致爱丽丝》，钢琴的旋律轻轻的，像在讲故事。",
+        "onScreenText": "听一听《致爱丽丝》",
+        "durationSec": 50,
+        "sceneRole": "content",
+        "media": {
+          "audio": {
+            "url": "/course-assets/art_105/fur-elise-excerpt.mp3",
+            "durationSec": 50,
+            "title": "致爱丽丝（节选）",
+            "licenseRef": "manifest#art_105-fur-elise-excerpt"
+          }
         }
       },
       {
-        "scene": "音乐欣赏总结",
-        "imagePrompt": "音乐欣赏总结场景，小朋友和老师开心地挥手，彩色背景",
-        "narration": "今天我们学了音乐欣赏，你记住了吗？下次我们再一起学习更多有趣的知识吧！",
-        "onScreenText": "再见！",
-        "durationSec": 10,
-        "animationTemplate": "art.drawing-steps",
-        "animationParams": {
-          "bgType": "day",
-          "characters": [
-            "老师",
-            "小朋友"
-          ]
+        "scene": "认识贝多芬",
+        "narration": "这首曲子是贝多芬写的。他坐在钢琴前，把心里的旋律写成了乐谱。",
+        "onScreenText": "贝多芬",
+        "durationSec": 12,
+        "sceneRole": "content",
+        "media": {
+          "image": {
+            "url": "/course-assets/art_105/beethoven-at-piano.jpg",
+            "alt": "贝多芬坐在钢琴前",
+            "licenseRef": "manifest#art_105-beethoven-at-piano"
+          }
         }
+      },
+      {
+        "scene": "音乐里的画面",
+        "narration": "听着音乐，你想到了什么画面？可以跟着节奏轻轻拍手，也可以把想到的画下来。",
+        "onScreenText": "音乐里的画面",
+        "durationSec": 12,
+        "sceneRole": "content"
       }
     ]
   },

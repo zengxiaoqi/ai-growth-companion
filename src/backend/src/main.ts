@@ -87,6 +87,31 @@ async function bootstrap() {
     }),
   );
 
+  // CORS：优先使用白名单。字面量 '*' 与 credentials:true 组合会被浏览器拒绝，
+  // 且等于把儿童数据相关接口开放给任意站点，因此不再使用。
+  // 必须早于静态挂载注册：课程音频在 Web 端经 fetch/Web Audio 加载，跨域播放依赖响应头。
+  const isProduction = process.env.NODE_ENV === 'production';
+  const corsAllowlist = (process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+  app.enableCors({
+    origin: (origin, callback) => {
+      // curl / 健康检查 / 服务端调用没有 Origin 头，直接放行
+      if (!origin) return callback(null, true);
+      if (corsAllowlist.length > 0) {
+        return callback(null, corsAllowlist.includes(origin));
+      }
+      if (!isProduction) return callback(null, true);
+      // 兼容尚未配置 CORS_ORIGINS 的现存部署：反射调用方来源而非返回 '*'，
+      // 保证 credentials:true 生效；启动时下方会打印加固提醒。
+      return callback(null, origin);
+    },
+    methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',
+    credentials: true,
+  });
+
   // 静态文件服务（Web 前端）
   app.useStaticAssets(join(__dirname, '..', 'public'), {
     prefix: '/',
@@ -122,30 +147,6 @@ async function bootstrap() {
     // 有文件后缀的请求（.js/.wasm/.png/.json 等）交给 express.static 处理
     if (req.path.includes('.')) return next();
     res.sendFile(join(__dirname, '..', 'public', 'index.html'));
-  });
-
-  // CORS：优先使用白名单。字面量 '*' 与 credentials:true 组合会被浏览器拒绝，
-  // 且等于把儿童数据相关接口开放给任意站点，因此不再使用。
-  const isProduction = process.env.NODE_ENV === 'production';
-  const corsAllowlist = (process.env.CORS_ORIGINS || '')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-
-  app.enableCors({
-    origin: (origin, callback) => {
-      // curl / 健康检查 / 服务端调用没有 Origin 头，直接放行
-      if (!origin) return callback(null, true);
-      if (corsAllowlist.length > 0) {
-        return callback(null, corsAllowlist.includes(origin));
-      }
-      if (!isProduction) return callback(null, true);
-      // 兼容尚未配置 CORS_ORIGINS 的现存部署：反射调用方来源而非返回 '*'，
-      // 保证 credentials:true 生效；启动时下方会打印加固提醒。
-      return callback(null, origin);
-    },
-    methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',
-    credentials: true,
   });
 
   // 全局验证管道

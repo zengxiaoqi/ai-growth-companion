@@ -26,32 +26,47 @@
     "scenes": [
       {
         "scene": "欢迎来到合作游戏",
-        "imagePrompt": "明亮的卡通场景，合作游戏主题，小朋友和老师在一起，温暖的色调",
         "narration": "小朋友好！今天我们一起来学习合作游戏。准备好了吗？让我们开始吧！",
-        "onScreenText": "合作游戏",
         "durationSec": 10,
-        "animationTemplate": "social.daily-routine",
-        "animationParams": {
-          "bgType": "day",
-          "characters": [
-            "老师",
-            "小朋友"
-          ]
+        "sceneRole": "content",
+        "onScreenText": "合作游戏",
+        "media": {
+          "audio": {
+            "url": "/course-assets/soc_102/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到合作游戏旁白",
+            "licenseRef": "manifest#soc_102-narration-1"
+          }
+        }
+      },
+      {
+        "scene": "搭积木",
+        "narration": "我们一起看看《搭积木》。和小伙伴一起搭一座城堡，分工合作，你搭墙我搭屋顶",
+        "durationSec": 12,
+        "sceneRole": "content",
+        "onScreenText": "搭积木",
+        "media": {
+          "audio": {
+            "url": "/course-assets/soc_102/narration-2.mp3",
+            "durationSec": 7,
+            "title": "搭积木旁白",
+            "licenseRef": "manifest#soc_102-narration-2"
+          }
         }
       },
       {
         "scene": "合作游戏总结",
-        "imagePrompt": "合作游戏总结场景，小朋友和老师开心地挥手，彩色背景",
         "narration": "今天我们学了合作游戏，你记住了吗？下次我们再一起学习更多有趣的知识吧！",
-        "onScreenText": "再见！",
         "durationSec": 10,
-        "animationTemplate": "social.daily-routine",
-        "animationParams": {
-          "bgType": "day",
-          "characters": [
-            "老师",
-            "小朋友"
-          ]
+        "sceneRole": "content",
+        "onScreenText": "再见！",
+        "media": {
+          "audio": {
+            "url": "/course-assets/soc_102/narration-3.mp3",
+            "durationSec": 7,
+            "title": "合作游戏总结旁白",
+            "licenseRef": "manifest#soc_102-narration-3"
+          }
         }
       }
     ]
@@ -73,5 +88,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

@@ -43,6 +43,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/sci_102/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到植物生长旁白",
+            "licenseRef": "manifest#sci_102-narration-1"
+          }
         }
       },
       {
@@ -61,6 +69,14 @@
           "items": [
             "花"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/sci_102/narration-2.mp3",
+            "durationSec": 4,
+            "title": "种子的旅行·1旁白",
+            "licenseRef": "manifest#sci_102-narration-2"
+          }
         }
       },
       {
@@ -79,6 +95,14 @@
           "items": [
             "花"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/sci_102/narration-3.mp3",
+            "durationSec": 4,
+            "title": "种子的旅行·2旁白",
+            "licenseRef": "manifest#sci_102-narration-3"
+          }
         }
       },
       {
@@ -139,5 +163,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

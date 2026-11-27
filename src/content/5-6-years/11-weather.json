@@ -118,6 +118,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/science_102/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到天气知识旁白",
+            "licenseRef": "manifest#science_102-narration-1"
+          }
         }
       },
       {
@@ -133,6 +141,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/science_102/narration-2.mp3",
+            "durationSec": 5,
+            "title": "神奇的天气·1旁白",
+            "licenseRef": "manifest#science_102-narration-2"
+          }
         }
       },
       {
@@ -151,6 +167,14 @@
           "items": [
             "太阳"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/science_102/narration-3.mp3",
+            "durationSec": 5,
+            "title": "神奇的天气·2旁白",
+            "licenseRef": "manifest#science_102-narration-3"
+          }
         }
       },
       {
@@ -300,5 +324,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

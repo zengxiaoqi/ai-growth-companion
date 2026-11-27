@@ -52,6 +52,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/sci_002/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到可爱的小动物旁白",
+            "licenseRef": "manifest#sci_002-narration-1"
+          }
         }
       },
       {
@@ -69,6 +77,14 @@
             "小鸟",
             "小鱼"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/sci_002/narration-2.mp3",
+            "durationSec": 5,
+            "title": "我的宠物·1旁白",
+            "licenseRef": "manifest#sci_002-narration-2"
+          }
         }
       },
       {
@@ -83,6 +99,14 @@
           "characters": [
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/sci_002/narration-3.mp3",
+            "durationSec": 4,
+            "title": "我的宠物·2旁白",
+            "licenseRef": "manifest#sci_002-narration-3"
+          }
         }
       },
       {
@@ -161,5 +185,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

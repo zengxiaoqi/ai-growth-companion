@@ -39,6 +39,8 @@ export interface LessonQualityInfo {
   issues: string[];
   suggestions: string[];
   breakdown?: Record<string, number>;
+  /** Structured quality-gate verdict (see lesson-quality-gates). */
+  gate?: { tier: 'generated'; ok: boolean; issues: string[] };
 }
 
 export interface StructuredLessonContent {

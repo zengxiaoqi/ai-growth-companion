@@ -118,6 +118,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/science_103/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到动物世界旁白",
+            "licenseRef": "manifest#science_103-narration-1"
+          }
         }
       },
       {
@@ -133,6 +141,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/science_103/narration-2.mp3",
+            "durationSec": 5,
+            "title": "动物朋友·1旁白",
+            "licenseRef": "manifest#science_103-narration-2"
+          }
         }
       },
       {
@@ -148,6 +164,14 @@
             "小猫",
             "小鱼"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/science_103/narration-3.mp3",
+            "durationSec": 5,
+            "title": "动物朋友·2旁白",
+            "licenseRef": "manifest#science_103-narration-3"
+          }
         }
       },
       {
@@ -285,5 +309,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

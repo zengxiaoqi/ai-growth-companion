@@ -26,32 +26,47 @@
     "scenes": [
       {
         "scene": "欢迎来到儿歌学唱",
-        "imagePrompt": "明亮的卡通场景，儿歌学唱主题，小朋友和老师在一起，温暖的色调",
         "narration": "小朋友好！今天我们一起来学习儿歌学唱。准备好了吗？让我们开始吧！",
-        "onScreenText": "儿歌学唱",
         "durationSec": 10,
-        "animationTemplate": "art.drawing-steps",
-        "animationParams": {
-          "bgType": "day",
-          "characters": [
-            "老师",
-            "小朋友"
-          ]
+        "sceneRole": "content",
+        "onScreenText": "儿歌学唱",
+        "media": {
+          "audio": {
+            "url": "/course-assets/art_003/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到儿歌学唱旁白",
+            "licenseRef": "manifest#art_003-narration-1"
+          }
+        }
+      },
+      {
+        "scene": "小星星",
+        "narration": "我们一起看看《小星星》。一闪一闪亮晶晶，满天都是小星星",
+        "durationSec": 12,
+        "sceneRole": "content",
+        "onScreenText": "小星星",
+        "media": {
+          "audio": {
+            "url": "/course-assets/art_003/narration-2.mp3",
+            "durationSec": 6,
+            "title": "小星星旁白",
+            "licenseRef": "manifest#art_003-narration-2"
+          }
         }
       },
       {
         "scene": "儿歌学唱总结",
-        "imagePrompt": "儿歌学唱总结场景，小朋友和老师开心地挥手，彩色背景",
         "narration": "今天我们学了儿歌学唱，你记住了吗？下次我们再一起学习更多有趣的知识吧！",
-        "onScreenText": "再见！",
         "durationSec": 10,
-        "animationTemplate": "art.drawing-steps",
-        "animationParams": {
-          "bgType": "day",
-          "characters": [
-            "老师",
-            "小朋友"
-          ]
+        "sceneRole": "content",
+        "onScreenText": "再见！",
+        "media": {
+          "audio": {
+            "url": "/course-assets/art_003/narration-3.mp3",
+            "durationSec": 7,
+            "title": "儿歌学唱总结旁白",
+            "licenseRef": "manifest#art_003-narration-3"
+          }
         }
       }
     ]
@@ -79,5 +94,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

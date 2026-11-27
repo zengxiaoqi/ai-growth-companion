@@ -115,6 +115,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/social_102/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到社交技能旁白",
+            "licenseRef": "manifest#social_102-narration-1"
+          }
         }
       },
       {
@@ -130,6 +138,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/social_102/narration-2.mp3",
+            "durationSec": 5,
+            "title": "朋友你好·1旁白",
+            "licenseRef": "manifest#social_102-narration-2"
+          }
         }
       },
       {
@@ -145,6 +161,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/social_102/narration-3.mp3",
+            "durationSec": 6,
+            "title": "朋友你好·2旁白",
+            "licenseRef": "manifest#social_102-narration-3"
+          }
         }
       },
       {
@@ -253,5 +277,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

@@ -52,6 +52,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/sci_001/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到我的身体旁白",
+            "licenseRef": "manifest#sci_001-narration-1"
+          }
         }
       },
       {
@@ -67,6 +75,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/sci_001/narration-2.mp3",
+            "durationSec": 6,
+            "title": "我的身体·1旁白",
+            "licenseRef": "manifest#sci_001-narration-2"
+          }
         }
       },
       {
@@ -82,6 +98,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/sci_001/narration-3.mp3",
+            "durationSec": 4,
+            "title": "我的身体·2旁白",
+            "licenseRef": "manifest#sci_001-narration-3"
+          }
         }
       },
       {
@@ -160,5 +184,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

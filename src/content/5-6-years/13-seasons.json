@@ -43,6 +43,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/sci_103/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到天气与四季旁白",
+            "licenseRef": "manifest#sci_103-narration-1"
+          }
         }
       },
       {
@@ -62,6 +70,14 @@
             "花",
             "雪"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/sci_103/narration-2.mp3",
+            "durationSec": 5,
+            "title": "四季的变化·1旁白",
+            "licenseRef": "manifest#sci_103-narration-2"
+          }
         }
       },
       {
@@ -77,6 +93,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/sci_103/narration-3.mp3",
+            "durationSec": 4,
+            "title": "四季的变化·2旁白",
+            "licenseRef": "manifest#sci_103-narration-3"
+          }
         }
       },
       {
@@ -137,5 +161,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

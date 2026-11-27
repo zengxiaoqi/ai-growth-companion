@@ -98,6 +98,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/lang_001/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到颜色宝宝旁白",
+            "licenseRef": "manifest#lang_001-narration-1"
+          }
         }
       },
       {
@@ -112,6 +120,14 @@
           "characters": [
             "小兔子"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/lang_001/narration-2.mp3",
+            "durationSec": 4,
+            "title": "彩色的世界·1旁白",
+            "licenseRef": "manifest#lang_001-narration-2"
+          }
         }
       },
       {
@@ -129,6 +145,14 @@
           "items": [
             "苹果"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/lang_001/narration-3.mp3",
+            "durationSec": 8,
+            "title": "彩色的世界·2旁白",
+            "licenseRef": "manifest#lang_001-narration-3"
+          }
         }
       },
       {
@@ -269,5 +293,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

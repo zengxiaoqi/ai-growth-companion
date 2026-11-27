@@ -43,6 +43,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/soc_001/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到开心与难过旁白",
+            "licenseRef": "manifest#soc_001-narration-1"
+          }
         }
       },
       {
@@ -58,6 +66,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/soc_001/narration-2.mp3",
+            "durationSec": 5,
+            "title": "情绪小怪兽·1旁白",
+            "licenseRef": "manifest#soc_001-narration-2"
+          }
         }
       },
       {
@@ -73,6 +89,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/soc_001/narration-3.mp3",
+            "durationSec": 4,
+            "title": "情绪小怪兽·2旁白",
+            "licenseRef": "manifest#soc_001-narration-3"
+          }
         }
       },
       {
@@ -133,5 +157,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

@@ -47,32 +47,47 @@
     "scenes": [
       {
         "scene": "欢迎来到分类游戏",
-        "imagePrompt": "明亮的卡通场景，分类游戏主题，小朋友和老师在一起，温暖的色调",
         "narration": "小朋友好！今天我们一起来学习分类游戏。准备好了吗？让我们开始吧！",
-        "onScreenText": "分类游戏",
         "durationSec": 10,
-        "animationTemplate": "math.counting-objects",
-        "animationParams": {
-          "bgType": "day",
-          "characters": [
-            "老师",
-            "小朋友"
-          ]
+        "sceneRole": "content",
+        "onScreenText": "分类游戏",
+        "media": {
+          "audio": {
+            "url": "/course-assets/math_004/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到分类游戏旁白",
+            "licenseRef": "manifest#math_004-narration-1"
+          }
+        }
+      },
+      {
+        "scene": "整理玩具",
+        "narration": "我们一起看看《整理玩具》。红色玩具放红盒子，蓝色玩具放蓝盒子，黄色玩具放黄盒子",
+        "durationSec": 12,
+        "sceneRole": "content",
+        "onScreenText": "整理玩具",
+        "media": {
+          "audio": {
+            "url": "/course-assets/math_004/narration-2.mp3",
+            "durationSec": 8,
+            "title": "整理玩具旁白",
+            "licenseRef": "manifest#math_004-narration-2"
+          }
         }
       },
       {
         "scene": "分类游戏总结",
-        "imagePrompt": "分类游戏总结场景，小朋友和老师开心地挥手，彩色背景",
         "narration": "今天我们学了分类游戏，你记住了吗？下次我们再一起学习更多有趣的知识吧！",
-        "onScreenText": "再见！",
         "durationSec": 10,
-        "animationTemplate": "math.counting-objects",
-        "animationParams": {
-          "bgType": "day",
-          "characters": [
-            "老师",
-            "小朋友"
-          ]
+        "sceneRole": "content",
+        "onScreenText": "再见！",
+        "media": {
+          "audio": {
+            "url": "/course-assets/math_004/narration-3.mp3",
+            "durationSec": 7,
+            "title": "分类游戏总结旁白",
+            "licenseRef": "manifest#math_004-narration-3"
+          }
         }
       }
     ]
@@ -94,5 +109,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

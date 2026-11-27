@@ -43,6 +43,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/math_104/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到认识时间旁白",
+            "licenseRef": "manifest#math_104-narration-1"
+          }
         }
       },
       {
@@ -58,6 +66,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/math_104/narration-2.mp3",
+            "durationSec": 4,
+            "title": "时间小管家·1旁白",
+            "licenseRef": "manifest#math_104-narration-2"
+          }
         }
       },
       {
@@ -73,6 +89,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/math_104/narration-3.mp3",
+            "durationSec": 4,
+            "title": "时间小管家·2旁白",
+            "licenseRef": "manifest#math_104-narration-3"
+          }
         }
       },
       {
@@ -133,5 +157,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

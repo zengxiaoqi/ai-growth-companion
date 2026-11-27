@@ -44,6 +44,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/lang_103/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到绘本阅读旁白",
+            "licenseRef": "manifest#lang_103-narration-1"
+          }
         }
       },
       {
@@ -59,6 +67,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/lang_103/narration-2.mp3",
+            "durationSec": 6,
+            "title": "小红帽·1旁白",
+            "licenseRef": "manifest#lang_103-narration-2"
+          }
         }
       },
       {
@@ -74,6 +90,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/lang_103/narration-3.mp3",
+            "durationSec": 5,
+            "title": "小红帽·2旁白",
+            "licenseRef": "manifest#lang_103-narration-3"
+          }
         }
       },
       {
@@ -134,5 +158,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

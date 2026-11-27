@@ -47,6 +47,12 @@ jobs:
         env:
           DB_PATH: ":memory:"
 
+      - name: Content doctor (structural gate)
+        run: npm run content:doctor
+
+      - name: Content doctor (rich gate + asset sha)
+        run: npm run content:doctor -- --tier=rich
+
       - name: Build
         run: npm run build
 

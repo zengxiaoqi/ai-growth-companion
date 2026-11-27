@@ -31,32 +31,47 @@
     "scenes": [
       {
         "scene": "欢迎来到节奏游戏",
-        "imagePrompt": "明亮的卡通场景，节奏游戏主题，小朋友和老师在一起，温暖的色调",
         "narration": "小朋友好！今天我们一起来学习节奏游戏。准备好了吗？让我们开始吧！",
-        "onScreenText": "节奏游戏",
         "durationSec": 10,
-        "animationTemplate": "art.drawing-steps",
-        "animationParams": {
-          "bgType": "day",
-          "characters": [
-            "老师",
-            "小朋友"
-          ]
+        "sceneRole": "content",
+        "onScreenText": "节奏游戏",
+        "media": {
+          "audio": {
+            "url": "/course-assets/art_002/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到节奏游戏旁白",
+            "licenseRef": "manifest#art_002-narration-1"
+          }
+        }
+      },
+      {
+        "scene": "拍拍手",
+        "narration": "我们一起看看《拍拍手》。小燕子穿花衣，年年春天来这里",
+        "durationSec": 12,
+        "sceneRole": "content",
+        "onScreenText": "拍拍手",
+        "media": {
+          "audio": {
+            "url": "/course-assets/art_002/narration-2.mp3",
+            "durationSec": 6,
+            "title": "拍拍手旁白",
+            "licenseRef": "manifest#art_002-narration-2"
+          }
         }
       },
       {
         "scene": "节奏游戏总结",
-        "imagePrompt": "节奏游戏总结场景，小朋友和老师开心地挥手，彩色背景",
         "narration": "今天我们学了节奏游戏，你记住了吗？下次我们再一起学习更多有趣的知识吧！",
-        "onScreenText": "再见！",
         "durationSec": 10,
-        "animationTemplate": "art.drawing-steps",
-        "animationParams": {
-          "bgType": "day",
-          "characters": [
-            "老师",
-            "小朋友"
-          ]
+        "sceneRole": "content",
+        "onScreenText": "再见！",
+        "media": {
+          "audio": {
+            "url": "/course-assets/art_002/narration-3.mp3",
+            "durationSec": 7,
+            "title": "节奏游戏总结旁白",
+            "licenseRef": "manifest#art_002-narration-3"
+          }
         }
       }
     ]
@@ -78,5 +93,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

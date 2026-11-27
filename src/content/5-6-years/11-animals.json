@@ -42,6 +42,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/sci_101/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到动物分类旁白",
+            "licenseRef": "manifest#sci_101-narration-1"
+          }
         }
       },
       {
@@ -57,6 +65,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/sci_101/narration-2.mp3",
+            "durationSec": 4,
+            "title": "动物大家族·1旁白",
+            "licenseRef": "manifest#sci_101-narration-2"
+          }
         }
       },
       {
@@ -74,6 +90,14 @@
             "小鸟",
             "小鱼"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/sci_101/narration-3.mp3",
+            "durationSec": 4,
+            "title": "动物大家族·2旁白",
+            "licenseRef": "manifest#sci_101-narration-3"
+          }
         }
       },
       {
@@ -134,5 +158,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

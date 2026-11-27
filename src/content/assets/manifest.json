@@ -1,19 +1,322 @@
 {
   "version": 1,
   "generatedAt": "2026-11-28",
+  "updatedAt": "2026-11-27",
   "assets": [
     {
-      "id": "art_105-fur-elise-excerpt",
+      "id": "art_001-narration-1",
       "type": "audio",
-      "path": "art_105/fur-elise-excerpt.mp3",
-      "sha256": "9608ce4e6e9ecbc28b7ced423359bfb74728a505d678bb40f2a5874172562a08",
-      "bytes": 801271,
-      "durationSec": 50,
-      "sourceUrl": "https://archive.org/download/BagatellesOp.33AndFurElise/08_bagatelleInAMinor-FurElise.ogg",
-      "license": "CC0-1.0",
-      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "attribution": "Beethoven, Für Elise (Bagatelle No. 25, WoO 59). Artur Schnabel, piano (1938), transfer by Bob Varney; CC0 as declared by archive.org item BagatellesOp.33AndFurElise. Excerpt 0:00–0:50 with 1s/3s fades.",
-      "appliesTo": ["art_105"]
+      "path": "art_001/narration-1.mp3",
+      "sha256": "ff7ca7388e2753cd6dd693287d378ac9d20d85a7676247c3924ec62ea3e5e6f7",
+      "bytes": 79488,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "art_001"
+      ]
+    },
+    {
+      "id": "art_001-narration-2",
+      "type": "audio",
+      "path": "art_001/narration-2.mp3",
+      "sha256": "22cd7513d88a6e78c3d87d8fa51952f384b9d316293bd0f2f3c9ea38502e7299",
+      "bytes": 70560,
+      "durationSec": 6,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "art_001"
+      ]
+    },
+    {
+      "id": "art_001-narration-3",
+      "type": "audio",
+      "path": "art_001/narration-3.mp3",
+      "sha256": "31449b612f0f5c36165f92ba3c158aa69aa7ea07e73497136f95e9da982bb385",
+      "bytes": 76032,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "art_001"
+      ]
+    },
+    {
+      "id": "art_002-narration-1",
+      "type": "audio",
+      "path": "art_002/narration-1.mp3",
+      "sha256": "666f48ca8c8a5509400009914c39f39763325883e55cc141c7aaf7277681bf21",
+      "bytes": 82368,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "art_002"
+      ]
+    },
+    {
+      "id": "art_002-narration-2",
+      "type": "audio",
+      "path": "art_002/narration-2.mp3",
+      "sha256": "fde8ff9e759406cb9b2ba59d9d1d9095ee804257f6b5d3728cc391b063c5d6ad",
+      "bytes": 64512,
+      "durationSec": 6,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "art_002"
+      ]
+    },
+    {
+      "id": "art_002-narration-3",
+      "type": "audio",
+      "path": "art_002/narration-3.mp3",
+      "sha256": "6d2d88859d200057e76e514d658c1bbfa21deed0b84c4982479fe8106248ba04",
+      "bytes": 81216,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "art_002"
+      ]
+    },
+    {
+      "id": "art_003-narration-1",
+      "type": "audio",
+      "path": "art_003/narration-1.mp3",
+      "sha256": "dc5d9a1ff3c99e2c222b43d90d810d1580a38028f96c2d52a36dbb16bc694026",
+      "bytes": 81216,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "art_003"
+      ]
+    },
+    {
+      "id": "art_003-narration-2",
+      "type": "audio",
+      "path": "art_003/narration-2.mp3",
+      "sha256": "9c4cad3cf6170fe56ca0b6cf1f7ed93a7834f74850729231c93052815aad96ab",
+      "bytes": 64512,
+      "durationSec": 6,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "art_003"
+      ]
+    },
+    {
+      "id": "art_003-narration-3",
+      "type": "audio",
+      "path": "art_003/narration-3.mp3",
+      "sha256": "e6f7fdec9b8342c738b0bdaad0b2fa87aebfc2d1394474434c93eb112abfd69f",
+      "bytes": 77184,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "art_003"
+      ]
+    },
+    {
+      "id": "art_101-narration-1",
+      "type": "audio",
+      "path": "art_101/narration-1.mp3",
+      "sha256": "48f40f1167c0e2e22cb8cc8adf50c4d1b758ada774ccf466e79f163b7a139549",
+      "bytes": 81216,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "art_101"
+      ]
+    },
+    {
+      "id": "art_101-narration-2",
+      "type": "audio",
+      "path": "art_101/narration-2.mp3",
+      "sha256": "36f2b93167e40be58d9ebff0b5cc35d959602db6b424b871899f81be101978cf",
+      "bytes": 29952,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "art_101"
+      ]
+    },
+    {
+      "id": "art_101-narration-3",
+      "type": "audio",
+      "path": "art_101/narration-3.mp3",
+      "sha256": "f449b8eb809c724949f582748e44e49f816bdfdd0049a4089bad0d228a71a1bf",
+      "bytes": 70848,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "art_101"
+      ]
+    },
+    {
+      "id": "art_102-narration-1",
+      "type": "audio",
+      "path": "art_102/narration-1.mp3",
+      "sha256": "90779b4796f4e1350d34612be7e3015e250e2502b0b21e2c2ad4524f48c91a5e",
+      "bytes": 81504,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "art_102"
+      ]
+    },
+    {
+      "id": "art_102-narration-2",
+      "type": "audio",
+      "path": "art_102/narration-2.mp3",
+      "sha256": "54872afcf435c47f3d45cd7ad1cb140c958a32948af683ba018b779c7c4d25a8",
+      "bytes": 25056,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "art_102"
+      ]
+    },
+    {
+      "id": "art_102-narration-3",
+      "type": "audio",
+      "path": "art_102/narration-3.mp3",
+      "sha256": "094266802c2d52e5f27c5c5d728e4064ddb73262c7be6a846f7133f78353cea8",
+      "bytes": 74304,
+      "durationSec": 8,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "art_102"
+      ]
+    },
+    {
+      "id": "art_103-narration-1",
+      "type": "audio",
+      "path": "art_103/narration-1.mp3",
+      "sha256": "3c5eb8f86dfdb257d17df14f43e2738f318586d98b231658dad69536c39b74f7",
+      "bytes": 80640,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "art_103"
+      ]
+    },
+    {
+      "id": "art_103-narration-2",
+      "type": "audio",
+      "path": "art_103/narration-2.mp3",
+      "sha256": "2e13d34af454e3f6c253e8939c8512fec56ef4abcb8c0c6ef39f647e59960146",
+      "bytes": 53280,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "art_103"
+      ]
+    },
+    {
+      "id": "art_103-narration-3",
+      "type": "audio",
+      "path": "art_103/narration-3.mp3",
+      "sha256": "f962847577e515f60e3154baba4e8b7627a91f9867fda247745bdd25a020132c",
+      "bytes": 81216,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "art_103"
+      ]
+    },
+    {
+      "id": "art_104-narration-1",
+      "type": "audio",
+      "path": "art_104/narration-1.mp3",
+      "sha256": "9f8e93588cc562e4b5313639b25774c67a396e85342bb72951d9ae5a589c18f0",
+      "bytes": 81504,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "art_104"
+      ]
+    },
+    {
+      "id": "art_104-narration-2",
+      "type": "audio",
+      "path": "art_104/narration-2.mp3",
+      "sha256": "8e9d36dee5b624a0455c7c33f4b440dd29235994ec5948f358d1a9baa7e5520f",
+      "bytes": 85248,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "art_104"
+      ]
+    },
+    {
+      "id": "art_104-narration-3",
+      "type": "audio",
+      "path": "art_104/narration-3.mp3",
+      "sha256": "c02106b511d9873c891871f0937d6134f3a6322d5d02638e1efca79d7c0f8843",
+      "bytes": 80640,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "art_104"
+      ]
     },
     {
       "id": "art_105-beethoven-at-piano",
@@ -25,7 +328,1734 @@
       "license": "project-original",
       "licenseUrl": "",
       "attribution": "灵犀伴学自制插画（AI 生成后人工筛选）。",
-      "appliesTo": ["art_105"]
+      "appliesTo": [
+        "art_105"
+      ]
+    },
+    {
+      "id": "art_105-fur-elise-excerpt",
+      "type": "audio",
+      "path": "art_105/fur-elise-excerpt.mp3",
+      "sha256": "9608ce4e6e9ecbc28b7ced423359bfb74728a505d678bb40f2a5874172562a08",
+      "bytes": 801271,
+      "durationSec": 50,
+      "sourceUrl": "https://archive.org/download/BagatellesOp.33AndFurElise/08_bagatelleInAMinor-FurElise.ogg",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "attribution": "Beethoven, Für Elise (Bagatelle No. 25, WoO 59). Artur Schnabel, piano (1938), transfer by Bob Varney; CC0 as declared by archive.org item BagatellesOp.33AndFurElise. Excerpt 0:00–0:50 with 1s/3s fades.",
+      "appliesTo": [
+        "art_105"
+      ]
+    },
+    {
+      "id": "lang_001-narration-1",
+      "type": "audio",
+      "path": "lang_001/narration-1.mp3",
+      "sha256": "5b1d16ff55a14b992c8006ff77ba789d3bcfb699ccb952bb5215585d7caec655",
+      "bytes": 80928,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_001"
+      ]
+    },
+    {
+      "id": "lang_001-narration-2",
+      "type": "audio",
+      "path": "lang_001/narration-2.mp3",
+      "sha256": "7ab2ec1998e0d22488288c3344a71ff0e656e23a7bcc92556b567beaf0e16b39",
+      "bytes": 39168,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_001"
+      ]
+    },
+    {
+      "id": "lang_001-narration-3",
+      "type": "audio",
+      "path": "lang_001/narration-3.mp3",
+      "sha256": "c24370039ad6a3f1916a44a5fbf67b1f2c295f7d91216e95cd2154a0992ae8b0",
+      "bytes": 78624,
+      "durationSec": 8,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_001"
+      ]
+    },
+    {
+      "id": "lang_003-narration-1",
+      "type": "audio",
+      "path": "lang_003/narration-1.mp3",
+      "sha256": "f68bc1aa19d51b7b4a7a305f47586ca632a7e22ee220709b6b4e0ec7acc1c265",
+      "bytes": 82080,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_003"
+      ]
+    },
+    {
+      "id": "lang_003-narration-2",
+      "type": "audio",
+      "path": "lang_003/narration-2.mp3",
+      "sha256": "c710609d296f587b55f21549d1a68d72e4d90134897c95e3bc36ab27832a4eaf",
+      "bytes": 37728,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_003"
+      ]
+    },
+    {
+      "id": "lang_003-narration-3",
+      "type": "audio",
+      "path": "lang_003/narration-3.mp3",
+      "sha256": "b538db779055759ac5a4fac9145f3c909d094eb9f12ee0cf476a70568a331cec",
+      "bytes": 50112,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_003"
+      ]
+    },
+    {
+      "id": "lang_004-narration-1",
+      "type": "audio",
+      "path": "lang_004/narration-1.mp3",
+      "sha256": "8abdc8b4004d3db3aa8ba92560871a094036595d2285622decde66f4d8994246",
+      "bytes": 80352,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_004"
+      ]
+    },
+    {
+      "id": "lang_004-narration-3",
+      "type": "audio",
+      "path": "lang_004/narration-3.mp3",
+      "sha256": "8113d3de34507ec0c040cff14246a339f50aa2dc28993c5b24d3537e7707b9a5",
+      "bytes": 63360,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_004"
+      ]
+    },
+    {
+      "id": "lang_004-narration-4",
+      "type": "audio",
+      "path": "lang_004/narration-4.mp3",
+      "sha256": "e893b6859ea6608431a014a156a46a258f2cd4f496820edaf895a2f8032ce060",
+      "bytes": 28512,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_004"
+      ]
+    },
+    {
+      "id": "lang_005-narration-1",
+      "type": "audio",
+      "path": "lang_005/narration-1.mp3",
+      "sha256": "5d854e69760120dc3afbb60fb9083d76cfd89299a790759ef61e92b663b463e7",
+      "bytes": 81504,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_005"
+      ]
+    },
+    {
+      "id": "lang_005-narration-2",
+      "type": "audio",
+      "path": "lang_005/narration-2.mp3",
+      "sha256": "5faf34d7d7611fe6e50cd975cb731a8d7d7061c9186b6c771316f391206c650c",
+      "bytes": 38880,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_005"
+      ]
+    },
+    {
+      "id": "lang_005-narration-3",
+      "type": "audio",
+      "path": "lang_005/narration-3.mp3",
+      "sha256": "7a1c0b30740057889e87c45b674246e0c701ca7ff06f1f7111fd7139ce003573",
+      "bytes": 28512,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_005"
+      ]
+    },
+    {
+      "id": "lang_101-narration-1",
+      "type": "audio",
+      "path": "lang_101/narration-1.mp3",
+      "sha256": "45428a0af4e84c9df84dfd3fc64478ab04736dde6d1fd68b2cb7fb37df14ff57",
+      "bytes": 86400,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_101"
+      ]
+    },
+    {
+      "id": "lang_101-narration-2",
+      "type": "audio",
+      "path": "lang_101/narration-2.mp3",
+      "sha256": "db9b8dad04ca26aaa781a591d3f712312947a1fc8e23310471965a338f26b945",
+      "bytes": 47232,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_101"
+      ]
+    },
+    {
+      "id": "lang_101-narration-3",
+      "type": "audio",
+      "path": "lang_101/narration-3.mp3",
+      "sha256": "f926b552cc53b449ba32aa1e99c7dbf60b9c09eb2c5abb6aef0a7a6da99e3cdc",
+      "bytes": 48960,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_101"
+      ]
+    },
+    {
+      "id": "lang_102-narration-1",
+      "type": "audio",
+      "path": "lang_102/narration-1.mp3",
+      "sha256": "d5f3604f3f5fb6bc99d5f237ef31d4e0b0042566a5fa775b32c46947f297c898",
+      "bytes": 86112,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_102"
+      ]
+    },
+    {
+      "id": "lang_102-narration-2",
+      "type": "audio",
+      "path": "lang_102/narration-2.mp3",
+      "sha256": "e7e060cb4b3afb4fff426e8dc87fc1f5cf86e2d5309a683046f18e401a575aaa",
+      "bytes": 47520,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_102"
+      ]
+    },
+    {
+      "id": "lang_102-narration-3",
+      "type": "audio",
+      "path": "lang_102/narration-3.mp3",
+      "sha256": "580353953856bdbf78152eab2a3bc52d282d6e7f71060594b94f2b25fb417a48",
+      "bytes": 85824,
+      "durationSec": 8,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_102"
+      ]
+    },
+    {
+      "id": "lang_103-narration-1",
+      "type": "audio",
+      "path": "lang_103/narration-1.mp3",
+      "sha256": "8edabb672585b388de3ed1557fcb44a2b24b0a57661190e5cf3af2805cbccea5",
+      "bytes": 80928,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_103"
+      ]
+    },
+    {
+      "id": "lang_103-narration-2",
+      "type": "audio",
+      "path": "lang_103/narration-2.mp3",
+      "sha256": "045204fc91a354365aa6d15cf35674d7d96fa7f50fc03eaeef7001735a23b766",
+      "bytes": 67680,
+      "durationSec": 6,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_103"
+      ]
+    },
+    {
+      "id": "lang_103-narration-3",
+      "type": "audio",
+      "path": "lang_103/narration-3.mp3",
+      "sha256": "60998e31f1b94901efe412bfc2240678b2578a003afa975d37e6afe7191a87ad",
+      "bytes": 45792,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_103"
+      ]
+    },
+    {
+      "id": "lang_104-narration-1",
+      "type": "audio",
+      "path": "lang_104/narration-1.mp3",
+      "sha256": "26fbd81f2cd872892d8b737cc10bbf906aa9fd0e5e664f2be4c5dd04911f450a",
+      "bytes": 81504,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_104"
+      ]
+    },
+    {
+      "id": "lang_104-narration-2",
+      "type": "audio",
+      "path": "lang_104/narration-2.mp3",
+      "sha256": "b350d486618de5632afa3dcbcf209a9c50d54561632d566e9f87b636b062f3a1",
+      "bytes": 85248,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_104"
+      ]
+    },
+    {
+      "id": "lang_104-narration-3",
+      "type": "audio",
+      "path": "lang_104/narration-3.mp3",
+      "sha256": "4314d9e7acfcf6f1f74c9009d8d1772e1c4efe530c63a779647ce0d698f158ab",
+      "bytes": 80640,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_104"
+      ]
+    },
+    {
+      "id": "lang_105-narration-1",
+      "type": "audio",
+      "path": "lang_105/narration-1.mp3",
+      "sha256": "cc25afba0e72084e23be96e84d64307ee33456e8ca91c31f560e9921a1822973",
+      "bytes": 81792,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_105"
+      ]
+    },
+    {
+      "id": "lang_105-narration-2",
+      "type": "audio",
+      "path": "lang_105/narration-2.mp3",
+      "sha256": "cb40bce1d245e18fa3caff926c1f920db8adeee1b3f6e557028ca8d4970ffdc2",
+      "bytes": 54144,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_105"
+      ]
+    },
+    {
+      "id": "lang_105-narration-3",
+      "type": "audio",
+      "path": "lang_105/narration-3.mp3",
+      "sha256": "bc5325339bb3340c4cbc5470bec00bb34554598e5db00b948a7a56ca6e3520a3",
+      "bytes": 80928,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "lang_105"
+      ]
+    },
+    {
+      "id": "math_001-narration-1",
+      "type": "audio",
+      "path": "math_001/narration-1.mp3",
+      "sha256": "9ff2bc5ff413d9318a00bf6f47b50b41fa3d4657fe0b2761328d9fc941b52ee8",
+      "bytes": 85248,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_001"
+      ]
+    },
+    {
+      "id": "math_001-narration-2",
+      "type": "audio",
+      "path": "math_001/narration-2.mp3",
+      "sha256": "738f2d4afe4be831ae8b316a622a5928539b765f81ccdfd95bb2e0b152303659",
+      "bytes": 35424,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_001"
+      ]
+    },
+    {
+      "id": "math_001-narration-3",
+      "type": "audio",
+      "path": "math_001/narration-3.mp3",
+      "sha256": "d8e0d3b25fdae5b5ce697f60d62bf02ccc87db6280dbbd238d8c711a4b9fee87",
+      "bytes": 80352,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_001"
+      ]
+    },
+    {
+      "id": "math_002-narration-1",
+      "type": "audio",
+      "path": "math_002/narration-1.mp3",
+      "sha256": "457954e27ea8442182b23455e5ad81d5c7d060f944ac04d130e9fdfc07258cd7",
+      "bytes": 85824,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_002"
+      ]
+    },
+    {
+      "id": "math_002-narration-2",
+      "type": "audio",
+      "path": "math_002/narration-2.mp3",
+      "sha256": "ff8369da186425847c10ce202288986b10ecc6fcbf351a755c80520505fafad3",
+      "bytes": 34272,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_002"
+      ]
+    },
+    {
+      "id": "math_002-narration-3",
+      "type": "audio",
+      "path": "math_002/narration-3.mp3",
+      "sha256": "1d55614daae39a69888aa89fa660fbc2e1274e121f0694ab6744348d3184c2c9",
+      "bytes": 47232,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_002"
+      ]
+    },
+    {
+      "id": "math_003-narration-1",
+      "type": "audio",
+      "path": "math_003/narration-1.mp3",
+      "sha256": "0726d76954793fb3e5edf519549526a46867350476621f922aae8b3493edcfd7",
+      "bytes": 78912,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_003"
+      ]
+    },
+    {
+      "id": "math_003-narration-2",
+      "type": "audio",
+      "path": "math_003/narration-2.mp3",
+      "sha256": "1df33bdd35202fd56a8cf581cea32dba71426b3b84200122946754de0118220d",
+      "bytes": 50688,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_003"
+      ]
+    },
+    {
+      "id": "math_003-narration-3",
+      "type": "audio",
+      "path": "math_003/narration-3.mp3",
+      "sha256": "ed84d22782ac5e1d1c4d6edf71d388053ef187b6ad775e97668718567af40da2",
+      "bytes": 30240,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_003"
+      ]
+    },
+    {
+      "id": "math_004-narration-1",
+      "type": "audio",
+      "path": "math_004/narration-1.mp3",
+      "sha256": "82ddf137dba253c47075cbc217f547cce9e4557652b2ec13c80825125912b3e3",
+      "bytes": 81792,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_004"
+      ]
+    },
+    {
+      "id": "math_004-narration-2",
+      "type": "audio",
+      "path": "math_004/narration-2.mp3",
+      "sha256": "72cf38b235faa4d4d8c58c0b281fac11ed162b46d53823a58f3c43a3e71c0e10",
+      "bytes": 98208,
+      "durationSec": 8,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_004"
+      ]
+    },
+    {
+      "id": "math_004-narration-3",
+      "type": "audio",
+      "path": "math_004/narration-3.mp3",
+      "sha256": "e42347fe02f9677c351789656c5d4c79216a6f3c5024bc72db21fcd19d29c0c9",
+      "bytes": 80352,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_004"
+      ]
+    },
+    {
+      "id": "math_101-narration-1",
+      "type": "audio",
+      "path": "math_101/narration-1.mp3",
+      "sha256": "98529070f8018ded672107e9b0fac759c4370159f7bbfe4113ac4829ed80299d",
+      "bytes": 83232,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_101"
+      ]
+    },
+    {
+      "id": "math_101-narration-3",
+      "type": "audio",
+      "path": "math_101/narration-3.mp3",
+      "sha256": "7104ef5612e21276c41369b2c7e3e5934dd02a7e978daba9f300e6cd250d49ef",
+      "bytes": 57888,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_101"
+      ]
+    },
+    {
+      "id": "math_101-narration-4",
+      "type": "audio",
+      "path": "math_101/narration-4.mp3",
+      "sha256": "3e3852173aab460d24bcd20341a10e2beb560d6d23c2bdeeaf374b5e4af5a33f",
+      "bytes": 46080,
+      "durationSec": 6,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_101"
+      ]
+    },
+    {
+      "id": "math_102-narration-1",
+      "type": "audio",
+      "path": "math_102/narration-1.mp3",
+      "sha256": "768993f18ce74fcad39d9ab2bcb91bbcd489313b4473e2511c45095bc55eba6d",
+      "bytes": 87552,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_102"
+      ]
+    },
+    {
+      "id": "math_102-narration-2",
+      "type": "audio",
+      "path": "math_102/narration-2.mp3",
+      "sha256": "5ad3a5343dad7aa7548425ae4b9442abd6045ecd53fa62691ecceb021236a639",
+      "bytes": 28800,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_102"
+      ]
+    },
+    {
+      "id": "math_102-narration-3",
+      "type": "audio",
+      "path": "math_102/narration-3.mp3",
+      "sha256": "0c110f89dcabf4bf7f857f43197c73030978da01864ce58cb522dbe11d5c4f53",
+      "bytes": 82080,
+      "durationSec": 8,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_102"
+      ]
+    },
+    {
+      "id": "math_103-narration-1",
+      "type": "audio",
+      "path": "math_103/narration-1.mp3",
+      "sha256": "5de978f797536a012bad6bc47376d03a83b1791896940e0ff9d28f7f7f3da3ff",
+      "bytes": 83232,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_103"
+      ]
+    },
+    {
+      "id": "math_103-narration-2",
+      "type": "audio",
+      "path": "math_103/narration-2.mp3",
+      "sha256": "0409d5a307e98cfa9339799bc66c3bd5fefabe4c7025d7032095ae05266a502b",
+      "bytes": 38304,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_103"
+      ]
+    },
+    {
+      "id": "math_103-narration-3",
+      "type": "audio",
+      "path": "math_103/narration-3.mp3",
+      "sha256": "4daf40b94679d6d5c00cdc1cf5f15258b7265bd7e50fd188c233ffb3e04be7f6",
+      "bytes": 61632,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_103"
+      ]
+    },
+    {
+      "id": "math_104-narration-1",
+      "type": "audio",
+      "path": "math_104/narration-1.mp3",
+      "sha256": "405f0ed9caccf00f3d53fa367c0af59c9378775465e0b0c37f80e00b6dff94d2",
+      "bytes": 80064,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_104"
+      ]
+    },
+    {
+      "id": "math_104-narration-2",
+      "type": "audio",
+      "path": "math_104/narration-2.mp3",
+      "sha256": "642a25bcc54dc4b57209b46ee89bff86a67150bc9500847c53fdcf811b858833",
+      "bytes": 49824,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_104"
+      ]
+    },
+    {
+      "id": "math_104-narration-3",
+      "type": "audio",
+      "path": "math_104/narration-3.mp3",
+      "sha256": "4acac36e8fc6d224b2fec0c14ecd52c68a0e328cbe76a8c48ea130f4c66010fa",
+      "bytes": 46368,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_104"
+      ]
+    },
+    {
+      "id": "math_105-narration-1",
+      "type": "audio",
+      "path": "math_105/narration-1.mp3",
+      "sha256": "c93eae9a0ae23b113b5336ea17b65211f6a62e9cc3c31cd34b54294037e26f1b",
+      "bytes": 78624,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_105"
+      ]
+    },
+    {
+      "id": "math_105-narration-2",
+      "type": "audio",
+      "path": "math_105/narration-2.mp3",
+      "sha256": "39d3b6bbfadb5e2bf106b2d0f5a72c41e0f7a15d03840d7374c82a73ca6d51f3",
+      "bytes": 28800,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_105"
+      ]
+    },
+    {
+      "id": "math_105-narration-3",
+      "type": "audio",
+      "path": "math_105/narration-3.mp3",
+      "sha256": "01aacce621964887f4c8c062ed3f376a06bade50a91eedb657b87e62223db49b",
+      "bytes": 75168,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_105"
+      ]
+    },
+    {
+      "id": "math_106-narration-1",
+      "type": "audio",
+      "path": "math_106/narration-1.mp3",
+      "sha256": "ec646c8b8a6fec25c4cc98f9b76f7950982de1670438a90f8674d8a3c10d7ee7",
+      "bytes": 81792,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_106"
+      ]
+    },
+    {
+      "id": "math_106-narration-2",
+      "type": "audio",
+      "path": "math_106/narration-2.mp3",
+      "sha256": "8127a3506b20750328918343ba48fe406f117f3bfad241acb17850791d893b5d",
+      "bytes": 46080,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_106"
+      ]
+    },
+    {
+      "id": "math_106-narration-3",
+      "type": "audio",
+      "path": "math_106/narration-3.mp3",
+      "sha256": "82dd3ec4ce49157f0d753592a5b153ecf8c35e37c7a277578377424a5202c5e6",
+      "bytes": 156960,
+      "durationSec": 13,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "math_106"
+      ]
+    },
+    {
+      "id": "sci_001-narration-1",
+      "type": "audio",
+      "path": "sci_001/narration-1.mp3",
+      "sha256": "3de4b0b4017f0865f9f70695c1e6f71f380005dc511067240eb9b2e8de763577",
+      "bytes": 80064,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_001"
+      ]
+    },
+    {
+      "id": "sci_001-narration-2",
+      "type": "audio",
+      "path": "sci_001/narration-2.mp3",
+      "sha256": "a7e51d38c35f48e97b781c279f42a0c8453298fae324ab59464e71cf46315d1d",
+      "bytes": 69696,
+      "durationSec": 6,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_001"
+      ]
+    },
+    {
+      "id": "sci_001-narration-3",
+      "type": "audio",
+      "path": "sci_001/narration-3.mp3",
+      "sha256": "f03ba8b09b86d74aca6302d3dd0b9244ec28906a6b26f6df8193f1e4a76772f0",
+      "bytes": 23328,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_001"
+      ]
+    },
+    {
+      "id": "sci_002-narration-1",
+      "type": "audio",
+      "path": "sci_002/narration-1.mp3",
+      "sha256": "fbaee32a006a8598907bf505330c42d4e42c78b9f4de6f66e0ad019f90880311",
+      "bytes": 84960,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_002"
+      ]
+    },
+    {
+      "id": "sci_002-narration-2",
+      "type": "audio",
+      "path": "sci_002/narration-2.mp3",
+      "sha256": "9c2c2492bd8d6a3e544a5352162933d5638d5e546bb864005cced28ca8556eeb",
+      "bytes": 60480,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_002"
+      ]
+    },
+    {
+      "id": "sci_002-narration-3",
+      "type": "audio",
+      "path": "sci_002/narration-3.mp3",
+      "sha256": "82885264bc4faee946688eded52df844906fd23905ff2fba74dacb1efc60d033",
+      "bytes": 30816,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_002"
+      ]
+    },
+    {
+      "id": "sci_003-narration-1",
+      "type": "audio",
+      "path": "sci_003/narration-1.mp3",
+      "sha256": "44f6101e608c4da5d90c66060422b3f21910018ebbb79d1250197990294cd605",
+      "bytes": 84384,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_003"
+      ]
+    },
+    {
+      "id": "sci_003-narration-2",
+      "type": "audio",
+      "path": "sci_003/narration-2.mp3",
+      "sha256": "29e889f1c941d43970952e6bbf542e13f7085b3a2b639f2726c4b2b802a23eba",
+      "bytes": 50976,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_003"
+      ]
+    },
+    {
+      "id": "sci_003-narration-3",
+      "type": "audio",
+      "path": "sci_003/narration-3.mp3",
+      "sha256": "0ad80b24e46b83264e01ed3ac792490465481cd71f20a17b150ab3612970daf4",
+      "bytes": 55008,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_003"
+      ]
+    },
+    {
+      "id": "sci_004-narration-1",
+      "type": "audio",
+      "path": "sci_004/narration-1.mp3",
+      "sha256": "e2c155ca6124b3dbad36b04e0bf36d4024105e80d893893a2c806b88a371f703",
+      "bytes": 80640,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_004"
+      ]
+    },
+    {
+      "id": "sci_004-narration-2",
+      "type": "audio",
+      "path": "sci_004/narration-2.mp3",
+      "sha256": "7fece26952bf3d29d881d6e7f2966ee51ada67a8c411bbe54bb3709b72c41c17",
+      "bytes": 39168,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_004"
+      ]
+    },
+    {
+      "id": "sci_004-narration-3",
+      "type": "audio",
+      "path": "sci_004/narration-3.mp3",
+      "sha256": "f93e2d29e42b02b587f005c71429753ee87b865fcbe3379734cf0920c677c0b5",
+      "bytes": 37440,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_004"
+      ]
+    },
+    {
+      "id": "sci_101-narration-1",
+      "type": "audio",
+      "path": "sci_101/narration-1.mp3",
+      "sha256": "db9a54a89a6e5f77081b83a78d961644bb1e1813c9a28b7f3ea35d936889e9a9",
+      "bytes": 81216,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_101"
+      ]
+    },
+    {
+      "id": "sci_101-narration-2",
+      "type": "audio",
+      "path": "sci_101/narration-2.mp3",
+      "sha256": "139ad7e29f43191a11b9cd9b519efba72f6b2275f6504619c06cdc4fb6eecd23",
+      "bytes": 37728,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_101"
+      ]
+    },
+    {
+      "id": "sci_101-narration-3",
+      "type": "audio",
+      "path": "sci_101/narration-3.mp3",
+      "sha256": "52c4761b8a6a433fd2b0a1ca313a8ae20f1ea390388169dfffe493f9b88d99e2",
+      "bytes": 53568,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_101"
+      ]
+    },
+    {
+      "id": "sci_102-narration-1",
+      "type": "audio",
+      "path": "sci_102/narration-1.mp3",
+      "sha256": "6686e403acbd7fed3cee8ffb23abc6780194aa5c4fea12ac6a0316f9509db363",
+      "bytes": 81216,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_102"
+      ]
+    },
+    {
+      "id": "sci_102-narration-2",
+      "type": "audio",
+      "path": "sci_102/narration-2.mp3",
+      "sha256": "f69a66a5938b869d339e7872a9beb4686c955a0794aaf5c77026ad5fa4f4abf1",
+      "bytes": 48384,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_102"
+      ]
+    },
+    {
+      "id": "sci_102-narration-3",
+      "type": "audio",
+      "path": "sci_102/narration-3.mp3",
+      "sha256": "9a6f2d68caeeb477d9891e2c786c316eb22864bc25019e4e9f5b94bc80d81270",
+      "bytes": 49536,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_102"
+      ]
+    },
+    {
+      "id": "sci_103-narration-1",
+      "type": "audio",
+      "path": "sci_103/narration-1.mp3",
+      "sha256": "af8ec83d5e660fc02b30c254f459071e88738aca89bed40ff145d54347d35ca3",
+      "bytes": 84096,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_103"
+      ]
+    },
+    {
+      "id": "sci_103-narration-2",
+      "type": "audio",
+      "path": "sci_103/narration-2.mp3",
+      "sha256": "6076d1d0664561766ce35f9e73f01cbfd09bc6a453e1548ab2c4a90bbfa0e681",
+      "bytes": 63648,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_103"
+      ]
+    },
+    {
+      "id": "sci_103-narration-3",
+      "type": "audio",
+      "path": "sci_103/narration-3.mp3",
+      "sha256": "d655f37d2c4d26adc18e3d144b1d48670e26e1e618e700403ab0d1d8b75492ca",
+      "bytes": 33120,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_103"
+      ]
+    },
+    {
+      "id": "sci_104-narration-1",
+      "type": "audio",
+      "path": "sci_104/narration-1.mp3",
+      "sha256": "33b2cdf768743c24deb743f356cf6bb596ca68decad235d8492b657a1c567320",
+      "bytes": 79200,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_104"
+      ]
+    },
+    {
+      "id": "sci_104-narration-2",
+      "type": "audio",
+      "path": "sci_104/narration-2.mp3",
+      "sha256": "686acf79e0b73b00a3c3526b28b808f47cc119fd256061b06ae253fc5f534a47",
+      "bytes": 67392,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_104"
+      ]
+    },
+    {
+      "id": "sci_104-narration-3",
+      "type": "audio",
+      "path": "sci_104/narration-3.mp3",
+      "sha256": "4580e3f5ac80841081f2c2299f041512e17483d4f33e2a43c9cb34c7f0252ed5",
+      "bytes": 78624,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "sci_104"
+      ]
+    },
+    {
+      "id": "science_101-narration-1",
+      "type": "audio",
+      "path": "science_101/narration-1.mp3",
+      "sha256": "d302e6b3ccb5c522819d440f99a737752794ee64c114ebb05dd5d3653d50beca",
+      "bytes": 81504,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "science_101"
+      ]
+    },
+    {
+      "id": "science_101-narration-2",
+      "type": "audio",
+      "path": "science_101/narration-2.mp3",
+      "sha256": "8ceeb92d4e15dda9fd79a3fa34e2d770b7ff27aa5a6a8e1dab556931d4d03127",
+      "bytes": 61344,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "science_101"
+      ]
+    },
+    {
+      "id": "science_101-narration-3",
+      "type": "audio",
+      "path": "science_101/narration-3.mp3",
+      "sha256": "c3e5e596db4ea4e272eff89cb5dc9e294ef7f45d95e33af9fa21d3442b0ca026",
+      "bytes": 66528,
+      "durationSec": 6,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "science_101"
+      ]
+    },
+    {
+      "id": "science_102-narration-1",
+      "type": "audio",
+      "path": "science_102/narration-1.mp3",
+      "sha256": "7318dd78d7609b2b62ce169aa0b4c09f8849d73ffa500b35e9604d09024d98e1",
+      "bytes": 81216,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "science_102"
+      ]
+    },
+    {
+      "id": "science_102-narration-2",
+      "type": "audio",
+      "path": "science_102/narration-2.mp3",
+      "sha256": "6a6dc46bf1bc4d4fcb5eb72c6abafa535f259b143ea15306a9843a59209cdec2",
+      "bytes": 42912,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "science_102"
+      ]
+    },
+    {
+      "id": "science_102-narration-3",
+      "type": "audio",
+      "path": "science_102/narration-3.mp3",
+      "sha256": "4d589063960c461989c6fde001eb462313f671ee01bbca4c2af07bed3ff7be4a",
+      "bytes": 52128,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "science_102"
+      ]
+    },
+    {
+      "id": "science_103-narration-1",
+      "type": "audio",
+      "path": "science_103/narration-1.mp3",
+      "sha256": "71ca41312670d0df4920712b23d5d9631fcf1038b6bdae8694cbcde5c741dbd6",
+      "bytes": 79488,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "science_103"
+      ]
+    },
+    {
+      "id": "science_103-narration-2",
+      "type": "audio",
+      "path": "science_103/narration-2.mp3",
+      "sha256": "0da670907ebb11669aafc79fe6e180f638a13659efdb4dd11b8c54715b7246ec",
+      "bytes": 41760,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "science_103"
+      ]
+    },
+    {
+      "id": "science_103-narration-3",
+      "type": "audio",
+      "path": "science_103/narration-3.mp3",
+      "sha256": "66572b34b9d4c3f2986938fd178037b1711355ddc60c74b3f057d3d232a2f325",
+      "bytes": 49536,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "science_103"
+      ]
+    },
+    {
+      "id": "soc_001-narration-1",
+      "type": "audio",
+      "path": "soc_001/narration-1.mp3",
+      "sha256": "fac35dfd4ddc702f6049fc28c16c431c8e1e08067b60b771d55f97e90d56f987",
+      "bytes": 84384,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "soc_001"
+      ]
+    },
+    {
+      "id": "soc_001-narration-2",
+      "type": "audio",
+      "path": "soc_001/narration-2.mp3",
+      "sha256": "5016e1c820046439c2980f15f19f6303e0843eed92478fa93eed4e4657a667c3",
+      "bytes": 62496,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "soc_001"
+      ]
+    },
+    {
+      "id": "soc_001-narration-3",
+      "type": "audio",
+      "path": "soc_001/narration-3.mp3",
+      "sha256": "e0e69a33779dd8bc25906ba7a26dad3ca26863139fe8347c46c700fc927a5581",
+      "bytes": 41760,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "soc_001"
+      ]
+    },
+    {
+      "id": "soc_002-narration-1",
+      "type": "audio",
+      "path": "soc_002/narration-1.mp3",
+      "sha256": "c386d55215a8a96bcb9c9cca058d6ae4ccdd8ba48c18194d9a7730e55bf5268d",
+      "bytes": 83520,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "soc_002"
+      ]
+    },
+    {
+      "id": "soc_002-narration-2",
+      "type": "audio",
+      "path": "soc_002/narration-2.mp3",
+      "sha256": "e6508a5dca1300f61e93bc6e753908cc1b9dc2e4c5bb008cdc14a0136bc47f2c",
+      "bytes": 49536,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "soc_002"
+      ]
+    },
+    {
+      "id": "soc_002-narration-3",
+      "type": "audio",
+      "path": "soc_002/narration-3.mp3",
+      "sha256": "8c4d9e7f2b69b8210add2bd1f637de909f3128585f51f48be3ca07ed7ae3a452",
+      "bytes": 29376,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "soc_002"
+      ]
+    },
+    {
+      "id": "soc_003-narration-1",
+      "type": "audio",
+      "path": "soc_003/narration-1.mp3",
+      "sha256": "2c5693c5b476ad913bc879cfd297356b2349aa967df3a136ac09ed3570c1d89e",
+      "bytes": 82368,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "soc_003"
+      ]
+    },
+    {
+      "id": "soc_003-narration-2",
+      "type": "audio",
+      "path": "soc_003/narration-2.mp3",
+      "sha256": "cea0ba52146f1ce212ef9314de8aa66810d5037c7652d3f80dee5c2e21a7a7d7",
+      "bytes": 37728,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "soc_003"
+      ]
+    },
+    {
+      "id": "soc_003-narration-3",
+      "type": "audio",
+      "path": "soc_003/narration-3.mp3",
+      "sha256": "dd025d49046d9c69a679fcbeb16ef3aacc91202c43959131608b22c7b9a69521",
+      "bytes": 35424,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "soc_003"
+      ]
+    },
+    {
+      "id": "soc_101-narration-1",
+      "type": "audio",
+      "path": "soc_101/narration-1.mp3",
+      "sha256": "7b16fdbefea2a97f99c5322bad98915b2c2220892dac20e2eddbf8792bfac902",
+      "bytes": 82080,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "soc_101"
+      ]
+    },
+    {
+      "id": "soc_101-narration-2",
+      "type": "audio",
+      "path": "soc_101/narration-2.mp3",
+      "sha256": "241ddfe5254bce22951a2086b7bbe75028ffd7955f9ed8ca9f201e6c851465ab",
+      "bytes": 65088,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "soc_101"
+      ]
+    },
+    {
+      "id": "soc_101-narration-3",
+      "type": "audio",
+      "path": "soc_101/narration-3.mp3",
+      "sha256": "04fc6322973f415d0d343a6fc38a5e847c8472bc091ceceda3c6293c5a6bce99",
+      "bytes": 38592,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "soc_101"
+      ]
+    },
+    {
+      "id": "soc_102-narration-1",
+      "type": "audio",
+      "path": "soc_102/narration-1.mp3",
+      "sha256": "a1b7c7f338873deb816ac0b1cba32e9c00862862cdb1a3fd662da939db1a4972",
+      "bytes": 81504,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "soc_102"
+      ]
+    },
+    {
+      "id": "soc_102-narration-2",
+      "type": "audio",
+      "path": "soc_102/narration-2.mp3",
+      "sha256": "12314362277e9474259c0dd2d524943101c654b7af3b7d82f1f2573c1812173c",
+      "bytes": 86400,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "soc_102"
+      ]
+    },
+    {
+      "id": "soc_102-narration-3",
+      "type": "audio",
+      "path": "soc_102/narration-3.mp3",
+      "sha256": "8c3f6fd211cc0b5bd9887d126b415eb6d1763fedb8b488374b03341e9d33c3a3",
+      "bytes": 78048,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "soc_102"
+      ]
+    },
+    {
+      "id": "soc_103-narration-1",
+      "type": "audio",
+      "path": "soc_103/narration-1.mp3",
+      "sha256": "a672a9dcd7466640d60a6e47713b0dfc4f14c9accceae5b2f9eb9a84d979f5e2",
+      "bytes": 84960,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "soc_103"
+      ]
+    },
+    {
+      "id": "soc_103-narration-2",
+      "type": "audio",
+      "path": "soc_103/narration-2.mp3",
+      "sha256": "3b35b337bce63ca67b1c8e050881047022e8a6ea2842d196fab2750c53696154",
+      "bytes": 59616,
+      "durationSec": 6,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "soc_103"
+      ]
+    },
+    {
+      "id": "soc_103-narration-3",
+      "type": "audio",
+      "path": "soc_103/narration-3.mp3",
+      "sha256": "f8e6a136e0c09cfa85421324921a1cbbb12e1f63997bba36fe782838e951c346",
+      "bytes": 40032,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "soc_103"
+      ]
+    },
+    {
+      "id": "social_101-narration-1",
+      "type": "audio",
+      "path": "social_101/narration-1.mp3",
+      "sha256": "a2b1fd6f1e97234380a7b449528e58071de7c7b59dc49ac218365bbf223985ce",
+      "bytes": 80928,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "social_101"
+      ]
+    },
+    {
+      "id": "social_101-narration-2",
+      "type": "audio",
+      "path": "social_101/narration-2.mp3",
+      "sha256": "df1d2bfc4b7848e335cd96eb2e6fda9a7c8bc85fa2fb8c078a8867934137f9c8",
+      "bytes": 31968,
+      "durationSec": 4,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "social_101"
+      ]
+    },
+    {
+      "id": "social_101-narration-3",
+      "type": "audio",
+      "path": "social_101/narration-3.mp3",
+      "sha256": "46fe125b1c8ad0fbc2e0fde86527bffdfd0f8f8c60249449afe9463fbafd1897",
+      "bytes": 54144,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "social_101"
+      ]
+    },
+    {
+      "id": "social_102-narration-1",
+      "type": "audio",
+      "path": "social_102/narration-1.mp3",
+      "sha256": "e780aeff775994a5e4199821bc16a87a10069a64cac2bb3a1673de629aa547af",
+      "bytes": 81216,
+      "durationSec": 7,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "social_102"
+      ]
+    },
+    {
+      "id": "social_102-narration-2",
+      "type": "audio",
+      "path": "social_102/narration-2.mp3",
+      "sha256": "4dae23407d042ad3cd9f4700d49743cdea85226b6b67892e8fd8d7100c1e05a5",
+      "bytes": 58464,
+      "durationSec": 5,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "social_102"
+      ]
+    },
+    {
+      "id": "social_102-narration-3",
+      "type": "audio",
+      "path": "social_102/narration-3.mp3",
+      "sha256": "9ff0b54764673a27f1a43e49b320e128cc4b284bce69c0e948b3c7b2e3ab3a71",
+      "bytes": 63072,
+      "durationSec": 6,
+      "sourceUrl": "",
+      "license": "project-original",
+      "licenseUrl": "",
+      "attribution": "灵犀伴学 TTS 合成旁白（Edge TTS zh-CN-XiaoyiNeural）。",
+      "appliesTo": [
+        "social_102"
+      ]
     }
   ]
 }

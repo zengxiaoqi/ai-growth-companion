@@ -16,6 +16,10 @@ import {
   type LessonMediaPolicy,
   type LessonQualityTier,
 } from '../src/modules/learning/lesson-quality-gates';
+import {
+  resolveCourseAssetsDir,
+  verifyLessonMediaAssets,
+} from '../src/common/course-assets';
 
 type AgeFolder = { folder: string; ageGroup: '3-4' | '5-6' };
 
@@ -64,6 +68,8 @@ function readMediaPolicy(data: Record<string, any>): LessonMediaPolicy {
 
 function loadRows(contentDir: string, tier: LessonQualityTier): Row[] {
   const rows: Row[] = [];
+  const assetsDir =
+    tier === 'structural' ? null : resolveCourseAssetsDir({ cwd: contentDir });
   for (const { folder, ageGroup } of AGE_FOLDERS) {
     const dir = path.join(contentDir, folder);
     if (!fs.existsSync(dir)) continue;
@@ -100,6 +106,13 @@ function loadRows(contentDir: string, tier: LessonQualityTier): Row[] {
         const report = validateStructuredLesson(built.lesson, tier, {
           mediaPolicy: readMediaPolicy(data),
         });
+        if (assetsDir) {
+          const assetIssues = verifyLessonMediaAssets(built.lesson, assetsDir);
+          if (assetIssues.length > 0) {
+            report.ok = false;
+            report.issues.push(...assetIssues);
+          }
+        }
         rows.push({
           file: `${folder}/${file}`,
           id: String(data.id || ''),

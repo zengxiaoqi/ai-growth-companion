@@ -23,7 +23,8 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
-    "content:doctor": "ts-node -T scripts/content-doctor.ts"
+    "content:doctor": "ts-node -T scripts/content-doctor.ts",
+    "content:enrich": "ts-node -T scripts/enrich-default-courses.ts"
   },
   "dependencies": {
     "@alicloud/dysmsapi20170525": "^4.5.0",

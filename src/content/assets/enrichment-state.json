@@ -1,0 +1,506 @@
+{
+  "version": 1,
+  "courses": {
+    "art_105": {
+      "contentHash": "b6467f342520b35c1576ef8350e9c7f86657e6037eb7871a4fa3542775ad7016",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:05:52.375Z",
+      "assets": []
+    },
+    "lang_001": {
+      "contentHash": "c13ed86bfc9a66395dc7388abc116df0b2a5042e9484c55afa5e984a6a1c5457",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:06:24.983Z",
+      "assets": [
+        "lang_001-narration-1",
+        "lang_001-narration-2",
+        "lang_001-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "math_001": {
+      "contentHash": "0a99101aa6cac37da74b9e5b0ed5b9d289888a29b10366e8cd61a0bf67a315cc",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:06:46.765Z",
+      "assets": [
+        "math_001-narration-1",
+        "math_001-narration-2",
+        "math_001-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "lang_003": {
+      "contentHash": "b62b08b9e56c14ede9ba2dda9652a69ca183676fef5b285d45c6005e09308dec",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:06:50.085Z",
+      "assets": [
+        "lang_003-narration-1",
+        "lang_003-narration-2",
+        "lang_003-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "lang_004": {
+      "contentHash": "d43d7592ef2893cd3293debddb3ac344ad1a45788133566b253bbacb30c025a5",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:06:54.294Z",
+      "assets": [
+        "lang_004-narration-1",
+        "lang_004-narration-3",
+        "lang_004-narration-4"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "lang_005": {
+      "contentHash": "ff9164989dca2f3bd8185071fd9cd329de9a728d9bb00cb72a062fdce7911174",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:06:59.981Z",
+      "assets": [
+        "lang_005-narration-1",
+        "lang_005-narration-2",
+        "lang_005-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "math_002": {
+      "contentHash": "754424bfdbcc558fc188d2e5c94a0e33cb92d68eea7fd196a9836a4925f0ae45",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:07:05.106Z",
+      "assets": [
+        "math_002-narration-1",
+        "math_002-narration-2",
+        "math_002-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "math_003": {
+      "contentHash": "f54de522ef9849772fc00fd26262d59e60b075e059a180a68152645ed85a236c",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:07:10.352Z",
+      "assets": [
+        "math_003-narration-1",
+        "math_003-narration-2",
+        "math_003-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "math_004": {
+      "contentHash": "643c2db307d85a3ceeeabe93c3b61c73c3ec0c1647f78fcd51bdac3a2e76a19d",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:07:15.664Z",
+      "assets": [
+        "math_004-narration-1",
+        "math_004-narration-2",
+        "math_004-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "sci_001": {
+      "contentHash": "2dcde782762d425caef72cf2d72032ba0c7cfd11ec9833d78732b7addeb7bfc4",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:07:20.635Z",
+      "assets": [
+        "sci_001-narration-1",
+        "sci_001-narration-2",
+        "sci_001-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "sci_002": {
+      "contentHash": "2481a19ed01eac4565a5bff34db33d8cd3b7c79abc47735338383a658514b8e8",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:07:25.865Z",
+      "assets": [
+        "sci_002-narration-1",
+        "sci_002-narration-2",
+        "sci_002-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "sci_003": {
+      "contentHash": "fa40f1188e3e3ce028ffee27488a49991145d694616c19d97608f1d399373f43",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:07:30.852Z",
+      "assets": [
+        "sci_003-narration-1",
+        "sci_003-narration-2",
+        "sci_003-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "sci_004": {
+      "contentHash": "e431d747c0036786b54dd3715abd32733cb484aafe62b121f4ac1b008d46cade",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:07:34.754Z",
+      "assets": [
+        "sci_004-narration-1",
+        "sci_004-narration-2",
+        "sci_004-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "art_001": {
+      "contentHash": "5a0bdb88bcd1e66eb8cdb76c93c2631597eeb77c031759f139bc039f83ba25d1",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:07:40.010Z",
+      "assets": [
+        "art_001-narration-1",
+        "art_001-narration-2",
+        "art_001-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "art_002": {
+      "contentHash": "31a1d1fb35e267f20507cb01ee87cd19acfd9d492ccc2f82fe6b032089c2266a",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:07:45.971Z",
+      "assets": [
+        "art_002-narration-1",
+        "art_002-narration-2",
+        "art_002-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "art_003": {
+      "contentHash": "3b711c23db4ba5d88945227a672667b6ff87dc0f8cf0690eb460f9b777069164",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:07:52.435Z",
+      "assets": [
+        "art_003-narration-1",
+        "art_003-narration-2",
+        "art_003-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "soc_001": {
+      "contentHash": "5c8ae443df201a7a8d0afb10ddcfccbe156b5c5757321615eadbe8c8de83a3ac",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:07:57.989Z",
+      "assets": [
+        "soc_001-narration-1",
+        "soc_001-narration-2",
+        "soc_001-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "soc_002": {
+      "contentHash": "90c198ec242cb714e916880e3af4eb9023afeced4ef581fb4c2c1b66e17c4b9e",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:08:03.123Z",
+      "assets": [
+        "soc_002-narration-1",
+        "soc_002-narration-2",
+        "soc_002-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "soc_003": {
+      "contentHash": "dd65beba4b85239dc4d4598693c6718f3995e6d3cdf7f65e970737f6ce40f2c0",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:08:08.291Z",
+      "assets": [
+        "soc_003-narration-1",
+        "soc_003-narration-2",
+        "soc_003-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "lang_101": {
+      "contentHash": "0190c50e13ab417b45ce50e2264e6e559ffd048070b4960118bd473e4b45f6c7",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:08:14.707Z",
+      "assets": [
+        "lang_101-narration-1",
+        "lang_101-narration-2",
+        "lang_101-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "math_101": {
+      "contentHash": "130071f1989a667520435df14ffcfa89a2e9d181893ce56a0dcf64239c69ebc7",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:08:19.505Z",
+      "assets": [
+        "math_101-narration-1",
+        "math_101-narration-3",
+        "math_101-narration-4"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "lang_102": {
+      "contentHash": "b9d3c10953e40bf22ff8d8b90c328c7ce1c542e22ce3b13ec0c9e418d5fcd922",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:08:23.660Z",
+      "assets": [
+        "lang_102-narration-1",
+        "lang_102-narration-2",
+        "lang_102-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "lang_103": {
+      "contentHash": "d34d0d90e58164d59132bca300751c83dfaaa0ae48395356347b5ae7064da9a5",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:08:28.381Z",
+      "assets": [
+        "lang_103-narration-1",
+        "lang_103-narration-2",
+        "lang_103-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "lang_104": {
+      "contentHash": "8bc466f8c178def5c525b7535266a2b5466d3a939c94df30e4710f78ea3c4f87",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:08:32.897Z",
+      "assets": [
+        "lang_104-narration-1",
+        "lang_104-narration-2",
+        "lang_104-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "lang_105": {
+      "contentHash": "8cc2af633bf7a387e40fbc62a8fb803334a5d6c3dc482523b924d30ae33c34cf",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:08:38.990Z",
+      "assets": [
+        "lang_105-narration-1",
+        "lang_105-narration-2",
+        "lang_105-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "math_102": {
+      "contentHash": "1ab15849a3450168c1666182c8e8a8fa0d6b621f987a1a85a25bafde5c3047fd",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:08:44.611Z",
+      "assets": [
+        "math_102-narration-1",
+        "math_102-narration-2",
+        "math_102-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "math_103": {
+      "contentHash": "c783677afcea79bda761fe95a98558457527e17ab01f6a7866ce24552fe0d6d6",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:08:51.459Z",
+      "assets": [
+        "math_103-narration-1",
+        "math_103-narration-2",
+        "math_103-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "math_106": {
+      "contentHash": "729ea9b14e3aa7c924a9bfbb31c4c76c6488dd78874b76415682eb964a38a0fa",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:08:59.368Z",
+      "assets": [
+        "math_106-narration-1",
+        "math_106-narration-2",
+        "math_106-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "math_104": {
+      "contentHash": "15b593c856bbcb5e57d2805dae12ad90d21e24734f3cc541e6718fb18009b9d3",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:09:04.851Z",
+      "assets": [
+        "math_104-narration-1",
+        "math_104-narration-2",
+        "math_104-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "math_105": {
+      "contentHash": "86486cb54aefbe2461a6108d1d6773d88f9fc40af922db94c7185c838a124187",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:09:12.584Z",
+      "assets": [
+        "math_105-narration-1",
+        "math_105-narration-2",
+        "math_105-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "science_101": {
+      "contentHash": "310690126da0d7988ee324e20f06fcc742dff7ba185e2d8eecddcf8e1c8f6065",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:09:17.457Z",
+      "assets": [
+        "science_101-narration-1",
+        "science_101-narration-2",
+        "science_101-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "sci_101": {
+      "contentHash": "ad46903d8aeb930555cdadeed9b02977b501c13cf89b6a1a0926e7df0e796a8f",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:09:21.543Z",
+      "assets": [
+        "sci_101-narration-1",
+        "sci_101-narration-2",
+        "sci_101-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "science_102": {
+      "contentHash": "bf27cf690281d8a4aba5332de405e934317a29cfa106ec9e68b4ee2b54e3e5ed",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:09:25.693Z",
+      "assets": [
+        "science_102-narration-1",
+        "science_102-narration-2",
+        "science_102-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "science_103": {
+      "contentHash": "56ed71c793e0a2b34d0c0d9cd6ed2afb0edf6fc7e280f502a3965023e20b8abd",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:09:29.749Z",
+      "assets": [
+        "science_103-narration-1",
+        "science_103-narration-2",
+        "science_103-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "sci_102": {
+      "contentHash": "247e185457f44ab293c706e8236d60cf93850760cc33950f12b4423ea500dc05",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:09:34.269Z",
+      "assets": [
+        "sci_102-narration-1",
+        "sci_102-narration-2",
+        "sci_102-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "art_101": {
+      "contentHash": "59d58a5c36c9f3fda9b4e946d28db4673cf1a18ff88c0dc92e79cb28d9bd79e1",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:09:39.156Z",
+      "assets": [
+        "art_101-narration-1",
+        "art_101-narration-2",
+        "art_101-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "sci_103": {
+      "contentHash": "fc1a8c292f5f4bed9a5b9ef0b5a9f7b4a8b08ca90cc075fc608af0ab8c8aec94",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:09:45.793Z",
+      "assets": [
+        "sci_103-narration-1",
+        "sci_103-narration-2",
+        "sci_103-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "art_102": {
+      "contentHash": "3e72214087b1a698e96e2a2aea0d1194beab556a8794a4fd54695b7489ea12e4",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:09:51.411Z",
+      "assets": [
+        "art_102-narration-1",
+        "art_102-narration-2",
+        "art_102-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "sci_104": {
+      "contentHash": "efb7b78cc9081f71455fe2a86037083dee039394d8f3596a04a187ff0dceb042",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:09:57.502Z",
+      "assets": [
+        "sci_104-narration-1",
+        "sci_104-narration-2",
+        "sci_104-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "art_104": {
+      "contentHash": "58b8c25e96a4ac10ae352a34dae43f0d3eef9e7a8ad539ed9fc13bc4df163ec6",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:10:02.715Z",
+      "assets": [
+        "art_104-narration-1",
+        "art_104-narration-2",
+        "art_104-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "social_101": {
+      "contentHash": "c348e3a9cda0e88061393516ed46b0eef2ec618b390b8512418999c93f627aa2",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:10:07.622Z",
+      "assets": [
+        "social_101-narration-1",
+        "social_101-narration-2",
+        "social_101-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "social_102": {
+      "contentHash": "1df0bb14e9bc1da9d377f31e692b84ab50e8a925d279110d7741d2deabc5d3ac",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:10:13.934Z",
+      "assets": [
+        "social_102-narration-1",
+        "social_102-narration-2",
+        "social_102-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "art_103": {
+      "contentHash": "5af9f80908a2dedc4440fa36caca317b207e118ab252977a200af6c03fabf797",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:10:19.904Z",
+      "assets": [
+        "art_103-narration-1",
+        "art_103-narration-2",
+        "art_103-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "soc_101": {
+      "contentHash": "3f48a5ee05f923a6579a3a7b99c85faa89a4fb08935c7000f8fb331d01bdeb8c",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:10:25.647Z",
+      "assets": [
+        "soc_101-narration-1",
+        "soc_101-narration-2",
+        "soc_101-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "soc_102": {
+      "contentHash": "01dff86bfeb0fd86f88a8e54b2edf49f1d47e5b721965a8ed81be3d4068ea2db",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:10:32.204Z",
+      "assets": [
+        "soc_102-narration-1",
+        "soc_102-narration-2",
+        "soc_102-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    },
+    "soc_103": {
+      "contentHash": "8201ea66e4e282add0a76af4c7a19440a1c5412edf77440861e6259e5748bf5e",
+      "tier": "rich",
+      "enrichedAt": "2026-11-27T18:10:38.362Z",
+      "assets": [
+        "soc_103-narration-1",
+        "soc_103-narration-2",
+        "soc_103-narration-3"
+      ],
+      "voice": "zh-CN-XiaoyiNeural"
+    }
+  }
+}

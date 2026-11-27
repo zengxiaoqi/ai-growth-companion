@@ -95,6 +95,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/lang_003/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到形状王国旁白",
+            "licenseRef": "manifest#lang_003-narration-1"
+          }
         }
       },
       {
@@ -110,6 +118,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/lang_003/narration-2.mp3",
+            "durationSec": 4,
+            "title": "形状朋友们·1旁白",
+            "licenseRef": "manifest#lang_003-narration-2"
+          }
         }
       },
       {
@@ -127,6 +143,14 @@
           "items": [
             "球"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/lang_003/narration-3.mp3",
+            "durationSec": 5,
+            "title": "形状朋友们·2旁白",
+            "licenseRef": "manifest#lang_003-narration-3"
+          }
         }
       },
       {
@@ -247,5 +271,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

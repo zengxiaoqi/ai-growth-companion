@@ -30,32 +30,47 @@
     "scenes": [
       {
         "scene": "欢迎来到绘画创作",
-        "imagePrompt": "明亮的卡通场景，绘画创作主题，小朋友和老师在一起，温暖的色调",
         "narration": "小朋友好！今天我们一起来学习绘画创作。准备好了吗？让我们开始吧！",
-        "onScreenText": "绘画创作",
         "durationSec": 10,
-        "animationTemplate": "art.drawing-steps",
-        "animationParams": {
-          "bgType": "day",
-          "characters": [
-            "老师",
-            "小朋友"
-          ]
+        "sceneRole": "content",
+        "onScreenText": "绘画创作",
+        "media": {
+          "audio": {
+            "url": "/course-assets/art_104/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到绘画创作旁白",
+            "licenseRef": "manifest#art_104-narration-1"
+          }
+        }
+      },
+      {
+        "scene": "我的家",
+        "narration": "我们一起看看《我的家》。画一画你的家、要有房子、窗户、门、还可以画家人",
+        "durationSec": 12,
+        "sceneRole": "content",
+        "onScreenText": "我的家",
+        "media": {
+          "audio": {
+            "url": "/course-assets/art_104/narration-2.mp3",
+            "durationSec": 7,
+            "title": "我的家旁白",
+            "licenseRef": "manifest#art_104-narration-2"
+          }
         }
       },
       {
         "scene": "绘画创作总结",
-        "imagePrompt": "绘画创作总结场景，小朋友和老师开心地挥手，彩色背景",
         "narration": "今天我们学了绘画创作，你记住了吗？下次我们再一起学习更多有趣的知识吧！",
-        "onScreenText": "再见！",
         "durationSec": 10,
-        "animationTemplate": "art.drawing-steps",
-        "animationParams": {
-          "bgType": "day",
-          "characters": [
-            "老师",
-            "小朋友"
-          ]
+        "sceneRole": "content",
+        "onScreenText": "再见！",
+        "media": {
+          "audio": {
+            "url": "/course-assets/art_104/narration-3.mp3",
+            "durationSec": 7,
+            "title": "绘画创作总结旁白",
+            "licenseRef": "manifest#art_104-narration-3"
+          }
         }
       }
     ]
@@ -77,5 +92,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

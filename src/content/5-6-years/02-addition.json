@@ -149,6 +149,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/math_101/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到10以内加法旁白",
+            "licenseRef": "manifest#math_101-narration-1"
+          }
         }
       },
       {
@@ -179,6 +187,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/math_101/narration-3.mp3",
+            "durationSec": 5,
+            "title": "加法的秘密·2旁白",
+            "licenseRef": "manifest#math_101-narration-3"
+          }
         }
       },
       {
@@ -197,6 +213,14 @@
           "items": [
             "苹果"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/math_101/narration-4.mp3",
+            "durationSec": 6,
+            "title": "加法的秘密·3旁白",
+            "licenseRef": "manifest#math_101-narration-4"
+          }
         }
       },
       {
@@ -305,5 +329,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

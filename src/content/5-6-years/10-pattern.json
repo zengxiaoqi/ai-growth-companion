@@ -34,32 +34,47 @@
     "scenes": [
       {
         "scene": "欢迎来到找规律",
-        "imagePrompt": "明亮的卡通场景，找规律主题，小朋友和老师在一起，温暖的色调",
         "narration": "小朋友好！今天我们一起来学习找规律。准备好了吗？让我们开始吧！",
-        "onScreenText": "找规律",
         "durationSec": 10,
-        "animationTemplate": "math.number-line",
-        "animationParams": {
-          "bgType": "day",
-          "characters": [
-            "老师",
-            "小朋友"
-          ]
+        "sceneRole": "content",
+        "onScreenText": "找规律",
+        "media": {
+          "audio": {
+            "url": "/course-assets/math_105/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到找规律旁白",
+            "licenseRef": "manifest#math_105-narration-1"
+          }
+        }
+      },
+      {
+        "scene": "规律密码",
+        "narration": "我们一起看看《规律密码》。",
+        "durationSec": 12,
+        "sceneRole": "content",
+        "onScreenText": "规律密码",
+        "media": {
+          "audio": {
+            "url": "/course-assets/math_105/narration-2.mp3",
+            "durationSec": 4,
+            "title": "规律密码旁白",
+            "licenseRef": "manifest#math_105-narration-2"
+          }
         }
       },
       {
         "scene": "找规律总结",
-        "imagePrompt": "找规律总结场景，小朋友和老师开心地挥手，彩色背景",
         "narration": "今天我们学了找规律，你记住了吗？下次我们再一起学习更多有趣的知识吧！",
-        "onScreenText": "再见！",
         "durationSec": 10,
-        "animationTemplate": "math.number-line",
-        "animationParams": {
-          "bgType": "day",
-          "characters": [
-            "老师",
-            "小朋友"
-          ]
+        "sceneRole": "content",
+        "onScreenText": "再见！",
+        "media": {
+          "audio": {
+            "url": "/course-assets/math_105/narration-3.mp3",
+            "durationSec": 7,
+            "title": "找规律总结旁白",
+            "licenseRef": "manifest#math_105-narration-3"
+          }
         }
       }
     ]
@@ -81,5 +96,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

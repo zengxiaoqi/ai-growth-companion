@@ -74,32 +74,47 @@
     "scenes": [
       {
         "scene": "欢迎来到数字1-20",
-        "imagePrompt": "明亮的卡通场景，数字1-20主题，小朋友和老师在一起，温暖的色调",
         "narration": "小朋友好！今天我们一起来学习数字1-20。准备好了吗？让我们开始吧！",
-        "onScreenText": "数字1-20",
         "durationSec": 10,
-        "animationTemplate": "math.number-line",
-        "animationParams": {
-          "bgType": "day",
-          "characters": [
-            "老师",
-            "小朋友"
-          ]
+        "sceneRole": "content",
+        "onScreenText": "数字1-20",
+        "media": {
+          "audio": {
+            "url": "/course-assets/math_102/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到数字1-20旁白",
+            "licenseRef": "manifest#math_102-narration-1"
+          }
+        }
+      },
+      {
+        "scene": "找数字",
+        "narration": "我们一起看看《找数字》。",
+        "durationSec": 12,
+        "sceneRole": "content",
+        "onScreenText": "找数字",
+        "media": {
+          "audio": {
+            "url": "/course-assets/math_102/narration-2.mp3",
+            "durationSec": 4,
+            "title": "找数字旁白",
+            "licenseRef": "manifest#math_102-narration-2"
+          }
         }
       },
       {
         "scene": "数字1-20总结",
-        "imagePrompt": "数字1-20总结场景，小朋友和老师开心地挥手，彩色背景",
         "narration": "今天我们学了数字1-20，你记住了吗？下次我们再一起学习更多有趣的知识吧！",
-        "onScreenText": "再见！",
         "durationSec": 10,
-        "animationTemplate": "math.number-line",
-        "animationParams": {
-          "bgType": "day",
-          "characters": [
-            "老师",
-            "小朋友"
-          ]
+        "sceneRole": "content",
+        "onScreenText": "再见！",
+        "media": {
+          "audio": {
+            "url": "/course-assets/math_102/narration-3.mp3",
+            "durationSec": 8,
+            "title": "数字1-20总结旁白",
+            "licenseRef": "manifest#math_102-narration-3"
+          }
         }
       }
     ]
@@ -121,5 +136,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

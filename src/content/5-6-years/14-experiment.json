@@ -31,32 +31,47 @@
     "scenes": [
       {
         "scene": "欢迎来到小实验",
-        "imagePrompt": "明亮的卡通场景，小实验主题，小朋友和老师在一起，温暖的色调",
         "narration": "小朋友好！今天我们一起来学习小实验。准备好了吗？让我们开始吧！",
-        "onScreenText": "小实验",
         "durationSec": 10,
-        "animationTemplate": "science.plant-growth",
-        "animationParams": {
-          "bgType": "day",
-          "characters": [
-            "老师",
-            "小朋友"
-          ]
+        "sceneRole": "content",
+        "onScreenText": "小实验",
+        "media": {
+          "audio": {
+            "url": "/course-assets/sci_104/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到小实验旁白",
+            "licenseRef": "manifest#sci_104-narration-1"
+          }
+        }
+      },
+      {
+        "scene": "沉与浮",
+        "narration": "我们一起看看《沉与浮》。木块和塑料会浮，铁钉会沉",
+        "durationSec": 12,
+        "sceneRole": "content",
+        "onScreenText": "沉与浮",
+        "media": {
+          "audio": {
+            "url": "/course-assets/sci_104/narration-2.mp3",
+            "durationSec": 5,
+            "title": "沉与浮旁白",
+            "licenseRef": "manifest#sci_104-narration-2"
+          }
         }
       },
       {
         "scene": "小实验总结",
-        "imagePrompt": "小实验总结场景，小朋友和老师开心地挥手，彩色背景",
         "narration": "今天我们学了小实验，你记住了吗？下次我们再一起学习更多有趣的知识吧！",
-        "onScreenText": "再见！",
         "durationSec": 10,
-        "animationTemplate": "science.plant-growth",
-        "animationParams": {
-          "bgType": "day",
-          "characters": [
-            "老师",
-            "小朋友"
-          ]
+        "sceneRole": "content",
+        "onScreenText": "再见！",
+        "media": {
+          "audio": {
+            "url": "/course-assets/sci_104/narration-3.mp3",
+            "durationSec": 7,
+            "title": "小实验总结旁白",
+            "licenseRef": "manifest#sci_104-narration-3"
+          }
         }
       }
     ]
@@ -78,5 +93,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

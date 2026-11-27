@@ -52,6 +52,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/lang_005/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到礼貌用语旁白",
+            "licenseRef": "manifest#lang_005-narration-1"
+          }
         }
       },
       {
@@ -66,6 +74,14 @@
           "characters": [
             "小兔子"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/lang_005/narration-2.mp3",
+            "durationSec": 4,
+            "title": "懂礼貌的小兔子·1旁白",
+            "licenseRef": "manifest#lang_005-narration-2"
+          }
         }
       },
       {
@@ -80,6 +96,14 @@
           "characters": [
             "老师"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/lang_005/narration-3.mp3",
+            "durationSec": 4,
+            "title": "懂礼貌的小兔子·2旁白",
+            "licenseRef": "manifest#lang_005-narration-3"
+          }
         }
       },
       {
@@ -201,5 +225,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

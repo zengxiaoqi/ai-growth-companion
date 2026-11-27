@@ -52,6 +52,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/sci_003/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到大自然的变化旁白",
+            "licenseRef": "manifest#sci_003-narration-1"
+          }
         }
       },
       {
@@ -70,6 +78,14 @@
           "items": [
             "太阳"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/sci_003/narration-2.mp3",
+            "durationSec": 4,
+            "title": "白天和黑夜·1旁白",
+            "licenseRef": "manifest#sci_003-narration-2"
+          }
         }
       },
       {
@@ -88,6 +104,14 @@
             "月亮",
             "星星"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/sci_003/narration-3.mp3",
+            "durationSec": 5,
+            "title": "白天和黑夜·2旁白",
+            "licenseRef": "manifest#sci_003-narration-3"
+          }
         }
       },
       {
@@ -166,5 +190,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

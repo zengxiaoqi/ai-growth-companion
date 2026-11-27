@@ -52,6 +52,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/math_103/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到10以内减法旁白",
+            "licenseRef": "manifest#math_103-narration-1"
+          }
         }
       },
       {
@@ -67,6 +75,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/math_103/narration-2.mp3",
+            "durationSec": 4,
+            "title": "减法真简单·1旁白",
+            "licenseRef": "manifest#math_103-narration-2"
+          }
         }
       },
       {
@@ -85,6 +101,14 @@
           "items": [
             "苹果"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/math_103/narration-3.mp3",
+            "durationSec": 5,
+            "title": "减法真简单·2旁白",
+            "licenseRef": "manifest#math_103-narration-3"
+          }
         }
       },
       {
@@ -163,5 +187,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

@@ -147,6 +147,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/lang_101/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到认识汉字(一)旁白",
+            "licenseRef": "manifest#lang_101-narration-1"
+          }
         }
       },
       {
@@ -165,6 +173,14 @@
             "问号",
             "书本"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/lang_101/narration-2.mp3",
+            "durationSec": 5,
+            "title": "思考时间旁白",
+            "licenseRef": "manifest#lang_101-narration-2"
+          }
         }
       },
       {
@@ -183,6 +199,14 @@
             "问号",
             "书本"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/lang_101/narration-3.mp3",
+            "durationSec": 5,
+            "title": "思考时间旁白",
+            "licenseRef": "manifest#lang_101-narration-3"
+          }
         }
       },
       {
@@ -225,5 +249,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

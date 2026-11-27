@@ -74,6 +74,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/lang_004/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到动物朋友旁白",
+            "licenseRef": "manifest#lang_004-narration-1"
+          }
         }
       },
       {
@@ -106,6 +114,14 @@
             "小牛",
             "小羊"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/lang_004/narration-3.mp3",
+            "durationSec": 5,
+            "title": "农场里的小动物·2旁白",
+            "licenseRef": "manifest#lang_004-narration-3"
+          }
         }
       },
       {
@@ -120,6 +136,14 @@
           "characters": [
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/lang_004/narration-4.mp3",
+            "durationSec": 4,
+            "title": "农场里的小动物·3旁白",
+            "licenseRef": "manifest#lang_004-narration-4"
+          }
         }
       },
       {
@@ -198,5 +222,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

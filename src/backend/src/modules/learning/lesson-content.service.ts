@@ -48,6 +48,16 @@ import {
   type StructuredLessonContent,
 } from './lesson-assembler';
 import { bankRecordResults } from '../../common/activity/question-bank-registry';
+import { promises as fs } from 'fs';
+import * as path from 'path';
+import { VoiceService } from '../voice/voice.service';
+import {
+  attachWatchSceneAudio,
+  estimateNarrationDurationSec,
+  planNarrationAudio,
+  type WatchSceneAudioAttachment,
+} from './lesson-enrichment';
+import { validateStructuredLesson } from './lesson-quality-gates';
 
 type AgeGroup = '3-4' | '5-6';
 
@@ -192,6 +202,8 @@ export class LessonContentService implements OnModuleInit {
     private readonly courseGenerationAgent?: CourseGenerationAgentService,
     @Optional()
     private readonly toolRegistry?: ToolRegistryService,
+    @Optional()
+    private readonly voiceService?: VoiceService,
   ) {}
 
   async listDraftLessonsForChild(
@@ -483,6 +495,10 @@ export class LessonContentService implements OnModuleInit {
         }
       }
 
+      // Materialize narration audio before the gate so AI lessons can satisfy
+      // the generated (rich) tier the same way enriched default courses do.
+      lessonContent = await this.materializeLessonNarration(contentId, lessonContent);
+
       if (quality) {
         lessonContent.quality = {
           score: quality.score,
@@ -491,6 +507,22 @@ export class LessonContentService implements OnModuleInit {
           issues: quality.issues,
           suggestions: quality.suggestions,
           breakdown: quality.breakdown,
+        };
+      }
+
+      const gate = validateStructuredLesson(lessonContent, 'generated');
+      if (!gate.ok) {
+        this.logger.warn(
+          `[contentId=${contentId}] Generated gate failed: ${gate.issues
+            .map((issue) => issue.code)
+            .join(',')}`,
+        );
+      }
+      if (lessonContent.quality) {
+        lessonContent.quality.gate = {
+          tier: 'generated',
+          ok: gate.ok,
+          issues: gate.issues.map((issue) => `[${issue.code}] ${issue.message}`),
         };
       }
 
@@ -573,6 +605,49 @@ export class LessonContentService implements OnModuleInit {
     });
 
     return (await this.contentRepo.findOne({ where: { id: contentId } }))!;
+  }
+
+  /**
+   * AI 课程同样物化旁白音频：generated 门禁要求至少一个带许可的媒体资产。
+   * 合成失败不阻塞出课，门禁会记录 MEDIA_MISSING 供预览时诊断。
+   */
+  private async materializeLessonNarration(
+    contentId: number,
+    lesson: StructuredLessonContent,
+  ): Promise<StructuredLessonContent> {
+    if (!this.voiceService) return lesson;
+    try {
+      const plan = planNarrationAudio(
+        lesson as unknown as Record<string, any>,
+        `lesson-${contentId}`,
+        { maxScenes: 2 },
+      );
+      if (plan.length === 0) return lesson;
+      const dir = path.resolve(__dirname, '../../../public/uploads/tts', String(contentId));
+      await fs.mkdir(dir, { recursive: true });
+      const attachments: WatchSceneAudioAttachment[] = [];
+      for (const entry of plan) {
+        const result = await this.voiceService.textToSpeechWithTiming(entry.narration);
+        const fileName = `narration-${entry.sceneIndex + 1}.mp3`;
+        await fs.writeFile(path.join(dir, fileName), result.buffer);
+        attachments.push({
+          sceneIndex: entry.sceneIndex,
+          url: `/uploads/tts/${contentId}/${fileName}`,
+          durationSec: estimateNarrationDurationSec(entry.chars, result.durationMs),
+          title: entry.title,
+          licenseRef: 'runtime-tts',
+        });
+      }
+      return attachWatchSceneAudio(
+        lesson as unknown as Record<string, any>,
+        attachments,
+      ) as unknown as StructuredLessonContent;
+    } catch (error: any) {
+      this.logger.warn(
+        `[contentId=${contentId}] Narration materialization failed: ${error?.message}`,
+      );
+      return lesson;
+    }
   }
 
   private async reviewCoursePackQuality(

@@ -43,6 +43,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/soc_003/narration-1.mp3",
+            "durationSec": 7,
+            "title": "欢迎来到排队等候旁白",
+            "licenseRef": "manifest#soc_003-narration-1"
+          }
         }
       },
       {
@@ -58,6 +66,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/soc_003/narration-2.mp3",
+            "durationSec": 4,
+            "title": "小小排队员·1旁白",
+            "licenseRef": "manifest#soc_003-narration-2"
+          }
         }
       },
       {
@@ -73,6 +89,14 @@
             "老师",
             "小朋友"
           ]
+        },
+        "media": {
+          "audio": {
+            "url": "/course-assets/soc_003/narration-3.mp3",
+            "durationSec": 4,
+            "title": "小小排队员·2旁白",
+            "licenseRef": "manifest#soc_003-narration-3"
+          }
         }
       },
       {
@@ -148,5 +172,6 @@
         "durationSec": 8
       }
     ]
-  }
+  },
+  "mediaPolicy": "any_media"
 }

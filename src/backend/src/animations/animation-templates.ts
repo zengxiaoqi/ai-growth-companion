@@ -4,6 +4,12 @@
  * Must stay in sync with frontend registry.
  */
 
+import {
+  ACTION_MODES,
+  actionTemplateId,
+  type ActionMode,
+} from '../modules/learning/video/stage-pure/action-params';
+
 export interface AnimationTemplateSummary {
   id: string;
   domain: string;
@@ -522,6 +528,114 @@ export const ANIMATION_TEMPLATES: AnimationTemplateSummary[] = [
     ],
   },
 ];
+
+/**
+ * 通用教学动作模板（action.*）：按"教学动作"而不是"主题"划分，任何主题都能套用。
+ * 渲染在 video-remotion 的 ActionScene（2.5D 视差背景 + 弹入主体 + 逐字字幕）。
+ * 参数契约的唯一来源是 video-remotion/src/stage/action-params.ts，
+ * 这里只负责向 LLM 描述"什么时候用、要给哪些参数"。
+ */
+const ACTION_COMMON_PARAMS: AnimationTemplateSummary['params'] = [
+  {
+    name: 'theme',
+    type: 'string',
+    required: false,
+    label: '背景主题(meadow草地/forest森林/indoor室内/seaside海边/night夜晚/classroom教室/plain素色)',
+  },
+  {
+    name: 'camera',
+    type: 'string',
+    required: false,
+    label: '镜头(static/push-in/pull-out/pan-left/pan-right/drift)',
+  },
+];
+
+const ACTION_TEMPLATE_DOCS: Record<
+  ActionMode,
+  { description: string; params: AnimationTemplateSummary['params'] }
+> = {
+  show: {
+    description:
+      '【展示】认识一个具体事物：主体居中放大，周围逐条标出特征。适合"这是什么、有什么特点"',
+    params: [
+      { name: 'subjects', type: 'object[]', required: true, label: '主体 [{name,emoji}]，取第 1 个' },
+      { name: 'features', type: 'string[]', required: false, label: '特征标注(≤4条，每条≤12字)' },
+    ],
+  },
+  compare: {
+    description: '【对比】两个事物并排比较大小、多少、长短等。适合"谁大谁小、有什么不同"',
+    params: [
+      { name: 'subjects', type: 'object[]', required: true, label: '恰好 2 个主体 [{name,emoji}]' },
+      { name: 'sizes', type: 'number[]', required: false, label: '左右相对大小，如 [1.3,0.7]' },
+      { name: 'rows', type: 'object[]', required: false, label: '对比行(≤3) [{label,left,right}]' },
+    ],
+  },
+  count: {
+    description: '【数数】同一种事物逐个出现并计数，最后给出总数。适合"数一数有几个"',
+    params: [
+      { name: 'subjects', type: 'object[]', required: true, label: '被数的事物 [{name,emoji}]，取第 1 个' },
+      { name: 'count', type: 'number', required: true, label: '数量 1-10' },
+      { name: 'unit', type: 'string', required: false, label: '量词(个/只/朵…)' },
+    ],
+  },
+  classify: {
+    description: '【分类】把事物按类别分进两个篮子。适合"哪些是水果、哪些是动物"',
+    params: [
+      {
+        name: 'groups',
+        type: 'object[]',
+        required: true,
+        label: '恰好 2 组 [{label,items:[{name,emoji}]}]，每组 1-3 个',
+      },
+    ],
+  },
+  steps: {
+    description: '【步骤】按顺序展示做事的步骤（2-5 步）。适合"怎么做、先做什么后做什么"',
+    params: [
+      { name: 'steps', type: 'object[]', required: true, label: '步骤 [{text,emoji}]，text≤18字' },
+    ],
+  },
+  'cause-effect': {
+    description: '【因果】一个原因引出一个结果。适合"为什么、会怎样"',
+    params: [
+      { name: 'cause', type: 'object', required: true, label: '原因 {text,emoji}' },
+      { name: 'effect', type: 'object', required: true, label: '结果 {text,emoji}' },
+    ],
+  },
+  change: {
+    description: '【变化】同一事物经历的几个阶段（2-4 个）。适合"种子变花、毛毛虫变蝴蝶"',
+    params: [
+      { name: 'stages', type: 'object[]', required: true, label: '阶段 [{label,emoji}]，label≤8字' },
+    ],
+  },
+  quiz: {
+    description: '【提问】抛出一个问题，给 2-3 个选项，稍后揭晓答案。适合课中停顿互动',
+    params: [
+      { name: 'question', type: 'string', required: true, label: '问题(≤24字)' },
+      { name: 'options', type: 'object[]', required: true, label: '选项 [{text,emoji}]，2-3 个' },
+      { name: 'answerIndex', type: 'number', required: true, label: '正确选项下标(从0开始)' },
+    ],
+  },
+  recap: {
+    description: '【回顾】用 2-4 个要点总结本节所学。适合最后一幕',
+    params: [
+      { name: 'points', type: 'string[]', required: true, label: '要点(≤4条，每条≤20字)' },
+      { name: 'subjects', type: 'object[]', required: false, label: '欢呼的主角 [{name,emoji}]' },
+    ],
+  },
+};
+
+for (const mode of ACTION_MODES) {
+  const doc = ACTION_TEMPLATE_DOCS[mode];
+  ANIMATION_TEMPLATES.push({
+    id: actionTemplateId(mode),
+    domain: 'common',
+    description: doc.description,
+    engine: 'remotion',
+    ageGroups: ['3-4', '5-6'],
+    params: [...doc.params, ...ACTION_COMMON_PARAMS],
+  });
+}
 
 /** Build the template list string for LLM prompt context */
 export function buildTemplatePromptContext(): string {

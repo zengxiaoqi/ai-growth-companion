@@ -4,6 +4,7 @@ import {
   buildTemplatePromptContext,
   KNOWN_TEMPLATE_IDS,
 } from '../../../../animations/animation-templates';
+import { checkActionTemplate } from '../../../learning/video/action-scene-dsl';
 
 type AgeGroup = '3-4' | '5-6';
 
@@ -269,7 +270,10 @@ export class GenerateVideoDataTool {
       ? (rawLayout as TeachingSlide['layout'])
       : 'hero';
 
-    const animationTemplate = this.sanitizeAnimationTemplate(raw?.animationTemplate);
+    const animationTemplate = this.sanitizeAnimationTemplate(
+      raw?.animationTemplate,
+      this.toText(raw?.title),
+    );
     const visual = this.sanitizeVisual(raw?.visual, raw);
 
     return {
@@ -379,12 +383,16 @@ export class GenerateVideoDataTool {
     return found.slice(0, 4);
   }
 
-  private sanitizeAnimationTemplate(raw: any): AnimationTemplateData | undefined {
+  private sanitizeAnimationTemplate(raw: any, title?: string): AnimationTemplateData | undefined {
     if (!raw || typeof raw !== 'object') return undefined;
     const id = this.toText(raw?.id);
     if (!id || !KNOWN_TEMPLATE_IDS.has(id)) return undefined;
     const params =
       raw.params && typeof raw.params === 'object' ? (raw.params as Record<string, any>) : {};
+    // action.* 模板：参数补不齐就丢弃，不渲染空画面
+    const check = checkActionTemplate(id, params, { title });
+    if (check.kind === 'rejected') return undefined;
+    if (check.kind === 'ok') return { id, params: check.params as unknown as Record<string, any> };
     return { id, params };
   }
 

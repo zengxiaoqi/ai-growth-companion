@@ -13,6 +13,7 @@ import {
   buildTemplatePromptContext,
   KNOWN_TEMPLATE_IDS,
 } from '../../../animations/animation-templates';
+import { checkActionTemplate } from '../../../modules/learning/video/action-scene-dsl';
 import { BaseTool } from '../base-tool';
 import { RegisterTool } from '../decorators/register-tool';
 import type { ToolMetadata, ToolResult, ToolExecutionContext } from '../../core';
@@ -580,7 +581,10 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
     const emphasis = this.toText(raw?.emphasis);
     const transition = this.toText(raw?.transitionToNext);
 
-    const animationTemplate = this.sanitizeAnimationTemplate(raw?.animationTemplate);
+    const animationTemplate = this.sanitizeAnimationTemplate(
+      raw?.animationTemplate,
+      this.toText(raw?.title ?? raw?.scene),
+    );
     const narration = this.toText(raw?.narration, `我们一起来学习吧。`).slice(0, 200);
 
     // beats 的推导/校验需要知道画面里有哪些可聚焦的主体：
@@ -640,12 +644,17 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
 
   private sanitizeAnimationTemplate(
     raw: any,
+    title?: string,
   ): { id: string; params: Record<string, any> } | undefined {
     if (!raw || typeof raw !== 'object') return undefined;
     const id = this.toText(raw?.id);
     if (!id || !KNOWN_TEMPLATE_IDS.has(id)) return undefined;
     const params =
       raw.params && typeof raw.params === 'object' ? (raw.params as Record<string, any>) : {};
+    // action.* 模板：参数补不齐就丢弃（回退到无模板的旧路径），不渲染空画面
+    const check = checkActionTemplate(id, params, { title });
+    if (check.kind === 'rejected') return undefined;
+    if (check.kind === 'ok') return { id, params: check.params as unknown as Record<string, any> };
     return { id, params };
   }
 

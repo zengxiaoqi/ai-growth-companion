@@ -21,6 +21,10 @@ const repoRoot = path.resolve(__dirname, '..', '..', '..');
 const remotionSrc = path.join(repoRoot, 'src', 'video-remotion', 'src');
 
 /** 按依赖顺序排列：被依赖的放前面，便于人工阅读产物 */
+/** stage/ 目录下需要同步的文件（纯 TS 的 5 个同时会拷贝给后端做校验，见文件末尾） */
+const PURE_STAGE_FILES = ['camera.ts', 'reveal.ts', 'themes.ts', 'emoji-lexicon.ts', 'action-params.ts'];
+const STAGE_FILES = [...PURE_STAGE_FILES, 'ParallaxBackground.tsx'];
+
 const SOURCES = [
   ['character/motion-clips.ts', path.join(remotionSrc, 'character', 'motion-clips.ts')],
   ['character/pose.ts', path.join(remotionSrc, 'character', 'pose.ts')],
@@ -69,6 +73,9 @@ const SOURCES = [
   ['scenes/animated/social/DailyRoutineScene.tsx', path.join(remotionSrc, 'scenes', 'animated', 'social', 'DailyRoutineScene.tsx')],
   ['scenes/animated/TeachingWhiteboardScene.tsx', path.join(remotionSrc, 'scenes', 'animated', 'TeachingWhiteboardScene.tsx')],
   ['scenes/SlideScene.tsx', path.join(remotionSrc, 'scenes', 'SlideScene.tsx')],
+  // 教学动作场景（action.*）：2.5D 视差舞台 + 九种布局。依赖 stage/*，必须排在 Router 之前
+  ...STAGE_FILES.map((f) => [`stage/${f}`, path.join(remotionSrc, 'stage', f)]),
+  ['scenes/animated/action/ActionScene.tsx', path.join(remotionSrc, 'scenes', 'animated', 'action', 'ActionScene.tsx')],
   ['scenes/animated/AnimatedSceneRouter.tsx', path.join(remotionSrc, 'scenes', 'animated', 'AnimatedSceneRouter.tsx')],
 ];
 
@@ -132,6 +139,20 @@ if (fs.existsSync(legacy)) {
   fs.unlinkSync(legacy);
   console.log(`[sync-stage] removed legacy ${path.relative(repoRoot, legacy)}`);
 }
+
+// 纯 TS 的舞台契约（镜头/揭示节拍/主题/参数归一化）同步一份给后端：
+// 分镜校验要用同一份 normalizeActionParams，才能保证"后端放行 == 渲染端能画"。
+const purePath = path.join(__dirname, '..', 'src', 'modules', 'learning', 'video', 'stage-pure');
+fs.mkdirSync(purePath, { recursive: true });
+for (const name of PURE_STAGE_FILES) {
+  const src = fs.readFileSync(path.join(remotionSrc, 'stage', name), 'utf-8').replace(/\r\n/g, '\n');
+  const banner =
+    '/* eslint-disable */\n' +
+    '// 自动生成，请勿手改。来源：src/video-remotion/src/stage/' + name + '\n' +
+    '// 重生成：cd src/backend && npm run sync:three-stage\n';
+  fs.writeFileSync(path.join(purePath, name), banner + src, 'utf-8');
+}
+console.log(`[sync-stage] wrote ${PURE_STAGE_FILES.length} pure stage files → video/stage-pure/`);
 
 const total = files.reduce((sum, f) => sum + Buffer.byteLength(f.content, 'utf-8'), 0);
 console.log(

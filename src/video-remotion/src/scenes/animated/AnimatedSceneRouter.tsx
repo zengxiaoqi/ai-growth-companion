@@ -23,6 +23,7 @@ import { ArtWhiteboardDemoScene } from "../animated/art/ArtWhiteboardDemoScene";
 import { ArtExplanationCardScene } from "../animated/art/ArtExplanationCardScene";
 import { EmotionFacesScene } from "../animated/social/EmotionFacesScene";
 import { DailyRoutineScene } from "../animated/social/DailyRoutineScene";
+import { makeActionScene } from "../animated/action/ActionScene";
 import { HeroLayout } from "../SlideScene";
 
 type RouterProps = {
@@ -53,6 +54,16 @@ const SCENE_MAP: Record<AnimationTemplateId, React.FC<{ data: TeachingSlide; wid
   "art.whiteboard-demo": ArtWhiteboardDemoScene,
   "social.emotion-faces": EmotionFacesScene,
   "social.daily-routine": DailyRoutineScene,
+  // 通用教学动作模板：按"展示/对比/数数…"划分而不是按主题，任何主题都能套用
+  "action.show": makeActionScene("show"),
+  "action.compare": makeActionScene("compare"),
+  "action.count": makeActionScene("count"),
+  "action.classify": makeActionScene("classify"),
+  "action.steps": makeActionScene("steps"),
+  "action.cause-effect": makeActionScene("cause-effect"),
+  "action.change": makeActionScene("change"),
+  "action.quiz": makeActionScene("quiz"),
+  "action.recap": makeActionScene("recap"),
 };
 
 export const isKnownAnimationTemplate = (templateId: string): templateId is AnimationTemplateId =>

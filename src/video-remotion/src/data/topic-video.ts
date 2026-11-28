@@ -21,7 +21,16 @@ export type AnimationTemplateId =
   | 'art.explanation-card'
   | 'art.whiteboard-demo'
   | 'social.emotion-faces'
-  | 'social.daily-routine';
+  | 'social.daily-routine'
+  | 'action.show'
+  | 'action.compare'
+  | 'action.count'
+  | 'action.classify'
+  | 'action.steps'
+  | 'action.cause-effect'
+  | 'action.change'
+  | 'action.quiz'
+  | 'action.recap';
 
 export type AnimationTemplateData = {
   id: AnimationTemplateId;

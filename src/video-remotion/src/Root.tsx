@@ -19,6 +19,8 @@ import {
 import { CHINESE_CHARACTERS_VIDEO } from "./data/chinese-characters";
 import { MONKEY_VIDEO } from "./data/monkey-video";
 import { WHITEBOARD_DEMO_SLIDE } from "./data/whiteboard-demo";
+import { ActionPreview } from "./compositions/ActionPreview";
+import { ACTION_PREVIEW_DEFAULT } from "./data/action-preview";
 
 // NumbersVideo: intro + 10*scene + outro - 11 transitions
 // = 90 + 10*210 + 90 - 11*12 = 2148
@@ -46,6 +48,18 @@ function calcTopicVideoFrames(props: TeachingVideoData): number {
 export const RemotionRoot = () => {
   return (
     <>
+      <Composition
+        id="ActionPreview"
+        component={ActionPreview}
+        fps={30}
+        width={1920}
+        height={1080}
+        defaultProps={{ slide: ACTION_PREVIEW_DEFAULT }}
+        calculateMetadata={async ({ props }) => ({
+          durationInFrames: Math.max(30, props.slide?.durationFrames || 240),
+          props,
+        })}
+      />
       <Composition
         id="TopicVideo"
         component={TopicVideo}

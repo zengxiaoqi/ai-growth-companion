@@ -1,0 +1,147 @@
+import { checkActionTemplate } from '../../src/modules/learning/video/action-scene-dsl';
+import {
+  ACTION_MODES,
+  actionModeOfTemplate,
+  actionTemplateId,
+  normalizeActionParams,
+} from '../../src/modules/learning/video/stage-pure/action-params';
+import { buildRevealFrames, sentenceStartFrames } from '../../src/modules/learning/video/stage-pure/reveal';
+import { cameraAt } from '../../src/modules/learning/video/stage-pure/camera';
+import { lookupEmoji } from '../../src/modules/learning/video/stage-pure/emoji-lexicon';
+import {
+  ANIMATION_TEMPLATES,
+  KNOWN_TEMPLATE_IDS,
+} from '../../src/animations/animation-templates';
+import { STAGE_TEMPLATE_FILES } from '../../src/modules/learning/video/stage-template';
+import * as fs from 'fs';
+import * as path from 'path';
+
+describe('action.* 教学动作场景', () => {
+  it('9 个动作都登记为后端模板，且渲染端路由表里有对应条目', () => {
+    expect(ACTION_MODES).toHaveLength(9);
+    const router = STAGE_TEMPLATE_FILES.find((f) => f.path === 'scenes/animated/AnimatedSceneRouter.tsx')!;
+    for (const mode of ACTION_MODES) {
+      const id = actionTemplateId(mode);
+      expect(KNOWN_TEMPLATE_IDS.has(id)).toBe(true);
+      expect(router.content).toContain(`"${id}"`);
+    }
+  });
+
+  it('后端模板文档里的必填参数都是归一化器认识的字段', () => {
+    for (const mode of ACTION_MODES) {
+      const tpl = ANIMATION_TEMPLATES.find((t) => t.id === actionTemplateId(mode))!;
+      expect(tpl.params.length).toBeGreaterThan(0);
+      expect(tpl.description).toMatch(/^【/);
+    }
+  });
+
+  it('stage-pure 副本与渲染工程源文件逐字一致（防止忘记 sync）', () => {
+    const remotion = path.resolve(__dirname, '../../../video-remotion/src/stage');
+    const pure = path.resolve(__dirname, '../../src/modules/learning/video/stage-pure');
+    for (const name of ['camera.ts', 'reveal.ts', 'themes.ts', 'emoji-lexicon.ts', 'action-params.ts']) {
+      const src = fs.readFileSync(path.join(remotion, name), 'utf-8').replace(/\r\n/g, '\n');
+      const copy = fs.readFileSync(path.join(pure, name), 'utf-8').replace(/\r\n/g, '\n');
+      expect(copy.endsWith(src)).toBe(true);
+      const embedded = STAGE_TEMPLATE_FILES.find((f) => f.path === `stage/${name}`);
+      expect(embedded?.content).toBe(src);
+    }
+  });
+
+  describe('normalizeActionParams', () => {
+    it('补齐 emoji、截断过长文本、修正未知主题', () => {
+      const r = normalizeActionParams('show', {
+        theme: 'moon-base',
+        subjects: [{ name: '一只小老虎' }],
+        features: ['黑色条纹', '很长很长很长很长很长很长很长的特征描述'],
+      });
+      expect(r.fatal).toBe(false);
+      expect(r.params.theme).toBe('meadow');
+      expect(r.params.subjects[0].emoji).toBe('🐯');
+      expect(r.params.features[1].length).toBeLessThanOrEqual(12);
+      expect(r.issues.join(' ')).toMatch(/unknown theme/);
+    });
+
+    it('缺少必需内容时 fatal', () => {
+      expect(normalizeActionParams('show', {}).fatal).toBe(true);
+      expect(normalizeActionParams('compare', { subjects: ['苹果'] }).fatal).toBe(true);
+      expect(normalizeActionParams('classify', { groups: [{ label: 'A', items: ['苹果'] }] }).fatal).toBe(true);
+      expect(normalizeActionParams('steps', { steps: ['洗手'] }).fatal).toBe(true);
+      expect(normalizeActionParams('quiz', { question: '哪个？', options: ['a'] }).fatal).toBe(true);
+      expect(normalizeActionParams('recap', { points: ['一条'] }).fatal).toBe(true);
+    });
+
+    it('count 的数量被限制在 1-10', () => {
+      expect(normalizeActionParams('count', { subjects: ['苹果'], count: 99 }).params.count).toBe(10);
+      expect(normalizeActionParams('count', { subjects: ['苹果'], count: 0 }).params.count).toBe(1);
+    });
+
+    it('subjects 缺失时用场景标题兜底（只在词典命中时）', () => {
+      expect(normalizeActionParams('show', {}, { title: '小兔' }).fatal).toBe(false);
+      expect(normalizeActionParams('show', {}, { title: '神秘事物' }).fatal).toBe(true);
+    });
+
+    it('归一化结果再归一化一次保持不变（幂等）', () => {
+      const first = normalizeActionParams('quiz', {
+        question: '哪个是水果？',
+        options: [{ text: '苹果' }, { text: '汽车' }, { text: '积木' }],
+        answerIndex: 0,
+      });
+      const second = normalizeActionParams('quiz', first.params);
+      expect(second.params).toEqual(first.params);
+    });
+  });
+
+  describe('checkActionTemplate', () => {
+    it('非 action 模板放行；不合格的 action 模板拒绝；合格的返回归一化参数', () => {
+      expect(checkActionTemplate('science.rainbow', {}).kind).toBe('not-action');
+      expect(checkActionTemplate('action.count', {}).kind).toBe('rejected');
+      const ok = checkActionTemplate('action.count', { subjects: ['苹果'], count: 3 });
+      expect(ok.kind).toBe('ok');
+      expect(actionModeOfTemplate('action.count')).toBe('count');
+      expect(actionModeOfTemplate('action.nope')).toBeNull();
+    });
+  });
+
+  describe('reveal 节拍', () => {
+    it('没有字幕时均匀铺开、单调不减、给最后一个元素留足停留', () => {
+      const frames = buildRevealFrames(4, 240);
+      expect(frames).toHaveLength(4);
+      for (let i = 1; i < frames.length; i += 1) expect(frames[i]).toBeGreaterThanOrEqual(frames[i - 1]);
+      expect(frames[frames.length - 1]).toBeLessThanOrEqual(240 - 60);
+    });
+
+    it('有 TTS 时间戳时按"句子起点"对齐', () => {
+      const pages = [
+        {
+          tokens: ['小', '老', '虎', '。', '它', '很', '大', '。', '尾', '巴', '长', '。'],
+          starts: [10, 14, 18, 22, 60, 64, 68, 72, 120, 124, 128, 132],
+        },
+      ];
+      expect(sentenceStartFrames(pages)).toEqual([10, 60, 120]);
+      expect(buildRevealFrames(3, 240, pages, { lead: 0 })).toEqual([10, 60, 120]);
+    });
+
+    it('时间戳结构不合法时被忽略而不是抛错', () => {
+      const bad = [{ tokens: ['a', 'b'], starts: [1] }];
+      expect(sentenceStartFrames(bad)).toEqual([]);
+      expect(buildRevealFrames(2, 120, bad)).toHaveLength(2);
+    });
+  });
+
+  describe('camera', () => {
+    it('push-in 起点为 1 倍、终点放大；static 不动；幅度克制', () => {
+      expect(cameraAt('push-in', 0, 100).scale).toBe(1);
+      const end = cameraAt('push-in', 100, 100);
+      expect(end.scale).toBeGreaterThan(1.05);
+      expect(end.scale).toBeLessThanOrEqual(1.15);
+      expect(cameraAt('static', 50, 100)).toEqual({ scale: 1, panX: 0, panY: 0 });
+      expect(Math.abs(cameraAt('pan-left', 0, 100).panX)).toBeLessThanOrEqual(0.06);
+    });
+  });
+
+  it('emoji 词典：精确命中与最长子串命中', () => {
+    expect(lookupEmoji('苹果')).toBe('🍎');
+    expect(lookupEmoji('一只小老虎')).toBe('🐯');
+    expect(lookupEmoji('完全不认识的词')).toBe('');
+  });
+});

@@ -6,6 +6,7 @@ import {
   buildTemplatePromptContext,
   KNOWN_TEMPLATE_IDS,
 } from '../../../../animations/animation-templates';
+import { checkActionTemplate } from '../../../learning/video/action-scene-dsl';
 import {
   derivePracticeSceneDocument,
   deriveWatchSceneDocument,
@@ -487,6 +488,8 @@ ${this.outputModuleSchemaBlock(args.domain)}
       'Animation templates:',
       buildTemplatePromptContext(),
       `MANDATORY: Every visualStory scene MUST have an "animationTemplate" field. Domain-specific defaults: ${args.domain}→${this.getDefaultTemplate(args.domain)}. Choose the MOST specific template matching the scene content. Always provide appropriate animationParams.`,
+      'Generic teaching-action templates (action.*) work for ANY topic. Prefer one when no domain template matches what the narration actually does: action.show (introduce one thing + its features), action.compare (two things side by side), action.count (count N things), action.classify (sort into 2 groups), action.steps (ordered steps), action.cause-effect (because → so), action.change (stages of change), action.quiz (ask a question, reveal answer), action.recap (summary points).',
+      'For action.* templates, animationParams MUST use concrete, pointable nouns with a matching emoji, e.g. {"subjects":[{"name":"老虎","emoji":"🐯"}],"features":["黑色条纹","长长尾巴"],"theme":"forest"}. Never use vague words like "小动物" or "这个东西" as a subject. Use at most one action.recap scene, and only as the LAST scene.',
       'JSON schema:',
       schema,
     ]
@@ -1115,13 +1118,21 @@ ${this.outputModuleSchemaBlock(args.domain)}
       templateId !== ART_WHITEBOARD_TEMPLATE_ID &&
       KNOWN_TEMPLATE_IDS.has(templateId)
     ) {
-      return {
-        animationTemplate: templateId,
-        animationParams:
-          scene?.animationParams && typeof scene.animationParams === 'object'
-            ? scene.animationParams
-            : {},
-      };
+      // action.* 模板：参数经归一化；补不齐就当作没选，落到下面的领域推断
+      const check = checkActionTemplate(templateId, scene?.animationParams, {
+        title: String(scene?.scene || scene?.onScreenText || ''),
+      });
+      if (check.kind !== 'rejected') {
+        return {
+          animationTemplate: templateId,
+          animationParams:
+            check.kind === 'ok'
+              ? (check.params as unknown as Record<string, any>)
+              : scene?.animationParams && typeof scene.animationParams === 'object'
+                ? scene.animationParams
+                : {},
+        };
+      }
     }
     // Teaching whiteboards are injected once with complete params by ensureTeachingWhiteboards.
     const hint = inferWatchTemplateHint(scene, args.domain);

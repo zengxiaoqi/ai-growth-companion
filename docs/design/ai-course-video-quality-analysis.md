@@ -303,7 +303,51 @@ agent-remotion 的方向没有错，问题是它目前投入产出比最差，�
 
 ---
 
-## 七、建议落地顺序
+## 七、实施进展（持续更新）
+
+### 已完成
+
+**P0**（commit `03ed320`）：引擎链收敛（agent-remotion 与 hyperframes 退出默认链，`VIDEO_AGENT_REMOTION=on` 才启用）、course-designer agent 默认绕过（`COURSE_DESIGNER_AGENT=on` 恢复）、gpt-image 透明背景、ffprobe 真实音频时长、所有场景取 TTS 词边界、TTS 失败不再静默出无声片（`VIDEO_TTS_ALLOW_SILENT=on` 恢复）。
+
+**P1 第一批**：教学动作通用模板 + 2.5D 舞台 + 场景 DSL 校验。
+
+- 9 个 `action.*` 模板：show / compare / count / classify / steps / cause-effect / change / quiz / recap。按教学动作而不是按主题划分，任何主题都能套用。
+- `src/video-remotion/src/stage/`：
+  - `camera.ts`：镜头（推拉、平移、漂移），幅度克制。
+  - `themes.ts` + `ParallaxBackground.tsx`：7 个程序化背景主题（草地、森林、室内、海边、夜晚、教室、素色），5 层以不同速度跟随镜头，形成视差。这部分取代了"只有 4 张背景 PNG"的限制，背景不再受素材数量限制。
+  - `reveal.ts`：元素出现时刻优先对齐 TTS 词边界里的句子起点，没有时间戳时均匀铺开。
+  - `emoji-lexicon.ts`：LLM 漏给 emoji 时按名词兜底，查不到画首字徽章。
+  - `action-params.ts`：参数契约与归一化，是渲染端与后端校验共用的唯一来源。
+- 后端校验：`sync-three-stage` 把上述纯 TS 文件拷到 `video/stage-pure/`；分镜里的 `action.*` 参数先归一化，补不齐就丢弃该模板、回退旧路径，不会渲染空画面。单测断言副本与源文件一致，防止忘记同步。
+- 课程包 prompt 增加了何时选用 `action.*` 的指引。
+- 验收：9 个模板在 1080p（`ActionPreview` 合成）逐一抽帧目检；`TopicVideo` 的 720p 路径抽帧验证；后端全量测试通过（2 个无关的既有失败：`tool-risk`、`ai.controller`）；`check:lesson-template` 通过。
+
+### 未验证
+
+- 没有跑过完整的"课程 → 分镜 → 渲染成片"流水线，没有验证 LLM 是否会如预期选用 `action.*` 模板（取决于模型对新增 prompt 的遵循程度）。
+- 动态引擎（dynamic-remotion）路径只做了类型检查与单测，没有实际渲染。
+- 字幕：`TopicVideo` 与动态课程各自已有字幕层，`action.*` 不再重复绘制。
+
+### 暂缓项（以及原因）
+
+| 项 | 原因 | 建议 |
+| --- | --- | --- |
+| 固定 IP 角色（分层 rig、多姿态表情） | 需要美术资产，代码无法凭空产出 | 先确定角色形象与版权来源 |
+| 3D 资产化（GLB 角色 + 动作库） | 同上，且需要选型与授权 | 在 IP 角色确定后一并做 |
+| 渲染 worker 独立进程、按场景缓存渲染 | 架构改动大，需要先量出实际瓶颈 | 先用真实任务的分阶段耗时数据决定 |
+| TTS 并行 | 原代码注释记录过并行会耗尽 TLS 连接池 | 需要在目标网络环境实测后再放开 |
+| 背景音乐 | `public/bg-music.mp3` 只有 4KB，不是真正的音乐 | 需要一份可商用配乐 |
+| 1080p 统一 | 模板路径 720p，需逐个核对场景里的硬编码尺寸 | 单独做 |
+
+### 建议的下一步
+
+1. 用真实 LLM 跑 3 到 5 个不同主题的课程，统计 `action.*` 的选用率和被丢弃率（归一化日志里已有 `issues`），据此调整 prompt。
+2. 渲染一条完整成片，目检节奏、转场和字幕。
+3. 确定 IP 角色和配乐来源，再进入素材库和 3D 阶段。
+
+---
+
+## 八、建议落地顺序
 
 1. P0-1 收敛引擎 + P0-3 音画对齐：改动面小，稳定性和观感立刻提升。
 2. P0-2 开启透明背景文生图 + P0-4 preflight：画面"讲的就是那个东西"。

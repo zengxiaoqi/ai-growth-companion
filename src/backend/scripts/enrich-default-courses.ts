@@ -223,6 +223,7 @@ async function enrichCourse(
   const built = buildStructuredLessonFromCourseJson(course.data, meta);
   const rich = validateStructuredLesson(built.lesson, 'rich', {
     mediaPolicy: readMediaPolicy(course.data),
+    topic: meta.topic,
   });
   const assetIssues = rich.ok ? verifyLessonMediaAssets(built.lesson, assetsDir) : [];
 

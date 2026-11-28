@@ -111,6 +111,7 @@ function loadRows(contentDir: string, tier: LessonQualityTier): Row[] {
         const report = validateStructuredLesson(built.lesson, tier, {
           mediaPolicy: readMediaPolicy(data),
           procedure: isProcedureCourse(data, domain) ? 'required' : 'none',
+          topic,
         });
         if (assetsDir) {
           const assetIssues = verifyLessonMediaAssets(built.lesson, assetsDir);

@@ -126,3 +126,107 @@ describe('lesson source adapter procedure steps', () => {
     expect(scenes.some((scene: any) => Array.isArray(scene?.visual?.steps))).toBe(false);
   });
 });
+
+function lessonCopy(lesson: Record<string, any>): string[] {
+  const out: string[] = [];
+  const walk = (value: unknown) => {
+    if (typeof value === 'string') out.push(value);
+    else if (Array.isArray(value)) value.forEach(walk);
+    else if (value && typeof value === 'object') Object.values(value).forEach(walk);
+  };
+  walk(lesson.steps);
+  return out;
+}
+
+function buildLesson(relativePath: string) {
+  const data = readCourse(relativePath);
+  const topic = path
+    .basename(relativePath)
+    .replace(/^\d+-/, '')
+    .replace(/\.json$/, '');
+  const built = buildStructuredLessonFromCourseJson(data, {
+    ageGroup: data.ageRange,
+    domain: data.domain,
+    topic,
+    title: data.name,
+  });
+  return { data, topic, lesson: built.lesson };
+}
+
+describe('lesson source adapter domain output modules', () => {
+  it('derives the 演 step from the social story question instead of the topic slug', () => {
+    const { lesson, topic } = buildLesson('5-6-years/20-character.json');
+    const roleplay = lesson.steps.find((step: any) => step.id === 'write').module.roleplay;
+
+    expect(lesson.topic).toBe(topic);
+    expect(roleplay.title).toBe('诚实勇敢 情景表演');
+    expect(roleplay.turns[0].text).toBe('华盛顿为什么被爸爸表扬？');
+    expect(roleplay.turns[0].options).toEqual(['承认错误', '砍树', '跑得快']);
+    expect(roleplay.turns.length).toBeGreaterThanOrEqual(3);
+
+    const copy = lessonCopy(lesson);
+    expect(copy.some((text) => /[\u4e00-\u9fa5]/.test(text) && /\bcharacter\b/i.test(text))).toBe(
+      false,
+    );
+  });
+
+  it('derives scene lines from social.skill scenarios', () => {
+    const { lesson } = buildLesson('5-6-years/16-social.json');
+    const roleplay = lesson.steps.find((step: any) => step.id === 'write').module.roleplay;
+
+    expect(roleplay.scenario).toBe('《社交技能》小剧场：见到新朋友');
+    expect(roleplay.turns[0].text).toBe('如果遇到“见到新朋友”，你会怎么说？');
+    expect(roleplay.turns[0].childLine).toBe('你好，我叫XXX，很高兴认识你！');
+  });
+
+  it('derives the 画 step from art content hints and examples', () => {
+    const craft = buildLesson('5-6-years/14-craft.json');
+    const craftDrawing = craft.lesson.steps.find((step: any) => step.id === 'write').module.drawing;
+    expect(craftDrawing.prompt).toBe('画一画：折纸飞机、剪星星、做灯笼');
+    expect(
+      lessonCopy(craft.lesson).some((text) => /[\u4e00-\u9fa5]/.test(text) && /\bcraft\b/i.test(text)),
+    ).toBe(false);
+
+    const drawing = buildLesson('5-6-years/15-drawing.json');
+    const homeDrawing = drawing.lesson.steps.find((step: any) => step.id === 'write').module.drawing;
+    expect(homeDrawing.prompt).toBe('画一画你的家');
+    expect(homeDrawing.checklist).toEqual(['要有房子、窗户、门', '还可以画家人']);
+  });
+
+  it('derives the 做 step from experiment materials, steps and result', () => {
+    const { lesson } = buildLesson('5-6-years/14-experiment.json');
+    const experiment = lesson.steps.find((step: any) => step.id === 'write').module.experiment;
+
+    expect(experiment.title).toBe('小实验');
+    expect(experiment.materials).toEqual(['水盆', '木块', '铁钉', '塑料玩具']);
+    expect(experiment.steps[0].instruction).toBe('把物品放入水中');
+    expect(experiment.conclusion).toBe('木块和塑料会浮，铁钉会沉');
+  });
+
+  it('derives the 写 step tracing glyphs from language and math content', () => {
+    const language = buildLesson('5-6-years/01-chinese-char.json');
+    const writing = language.lesson.steps.find((step: any) => step.id === 'write').module.writing;
+    expect(writing.tracingItems).toEqual(['日', '月', '水', '火']);
+
+    const math = buildLesson('5-6-years/02-addition.json');
+    const mathWriting = math.lesson.steps.find((step: any) => step.id === 'write').module.writing;
+    expect(mathWriting.tracingItems).toEqual(['1', '2', '3']);
+  });
+
+  it('keeps falling back to the Chinese title when content cannot derive a module', () => {
+    const adapted = adaptLegacyCourse(
+      { name: '颜色宝宝', domain: 'art', content: [] },
+      { ageGroup: '3-4', domain: 'art', topic: 'colors', title: '颜色宝宝' },
+    );
+    const drawing = adapted.coursePack.modules.drawing;
+
+    expect(drawing).toBeUndefined();
+    const built = buildStructuredLessonFromCourseJson(
+      { name: '颜色宝宝', domain: 'art', content: [] },
+      { ageGroup: '3-4', domain: 'art', topic: 'colors', title: '颜色宝宝' },
+    );
+    const scene = built.lesson.steps.find((step: any) => step.id === 'write').module;
+    expect(JSON.stringify(scene)).toContain('颜色宝宝');
+    expect(JSON.stringify(scene)).not.toContain('colors');
+  });
+});

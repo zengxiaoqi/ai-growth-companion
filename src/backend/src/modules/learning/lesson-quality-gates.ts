@@ -1,5 +1,6 @@
 import { ACTIVITY_TYPE_SET } from '../../agent-framework/core/types/tool-metadata';
 import { isGenericQuizQuestion } from './deterministic-activity';
+import { isAsciiSlug } from './topic-label';
 
 export type LessonQualityTier = 'structural' | 'rich' | 'generated';
 
@@ -33,6 +34,8 @@ export interface ValidateLessonOptions {
   allowedExternalUrls?: string[];
   /** Marks hands-on courses whose watch step should carry procedure cards. */
   procedure?: 'required' | 'none';
+  /** Source topic; flags copy that still interpolates a raw filename slug. */
+  topic?: string;
 }
 
 const REQUIRED_STEP_IDS = ['watch', 'read', 'write', 'practice'] as const;
@@ -187,6 +190,26 @@ export function validateStructuredLesson(
       message: `操作类课程缺少步骤卡：看步骤最多只有 ${procedureStepCount} 步（需要 ≥3）`,
       stepId: 'watch',
     });
+  }
+
+  if (isAsciiSlug(options.topic)) {
+    const slug = String(options.topic).trim();
+    const slugPattern = new RegExp(
+      `(^|[^a-z0-9])${slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`,
+      'i',
+    );
+    // Only Chinese sentences count: identifiers, URLs and template ids are
+    // ASCII-only, so a slug inside CJK copy is the leak we care about.
+    const leaked = collectStrings(steps).find((value) => {
+      if (!/[\u4e00-\u9fa5]/.test(value)) return false;
+      return value.trim().toLowerCase() !== slug.toLowerCase() && slugPattern.test(value);
+    });
+    if (leaked) {
+      warnings.push({
+        code: 'TOPIC_SLUG_IN_COPY',
+        message: `课程文案仍出现主题 slug "${slug}"：${leaked.trim().slice(0, 60)}`,
+      });
+    }
   }
 
   const read = stepById.get('read');

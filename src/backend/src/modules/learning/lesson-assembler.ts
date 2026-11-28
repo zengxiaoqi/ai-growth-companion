@@ -17,6 +17,7 @@ import {
 } from './lesson-scene';
 import { getDomainStepPlan, type LessonDomain, type OutputModuleType } from './domain-step-plan';
 import { resolveDeterministicGameType } from './deterministic-activity';
+import { resolveTopicLabel } from './topic-label';
 
 export type LessonAssembleAgeGroup = '3-4' | '5-6';
 
@@ -64,6 +65,8 @@ export interface StructuredLessonContent {
 
 export interface AssembleLessonMeta {
   topic: string;
+  /** Human-readable course title; keeps template copy free of topic slugs. */
+  title?: string;
   ageGroup: LessonAssembleAgeGroup;
   domain?: LessonDomain;
   summary: string;
@@ -81,13 +84,14 @@ export function assembleStructuredLesson(
     meta.domain ||
     'language') as LessonDomain;
   const plan = getDomainStepPlan(domain);
-  const watchScene = resolveWatchScene(coursePack, meta.topic, domain);
+  const topicLabel = resolveTopicLabel(meta.topic, meta.title);
+  const watchScene = resolveWatchScene(coursePack, topicLabel, domain);
   // 外层 activityType 必须跟随实际题型数据，否则渲染端按外层类型取题会拿到空题
   const dataType = practiceData?.type;
   const practiceType = isActivityType(dataType)
     ? dataType
     : resolveDeterministicGameType(domain);
-  const practiceScene = resolvePracticeScene(coursePack, practiceData, practiceType, meta.topic);
+  const practiceScene = resolvePracticeScene(coursePack, practiceData, practiceType, topicLabel);
 
   const steps: LessonStep[] = [
     {
@@ -112,7 +116,7 @@ export function assembleStructuredLesson(
         reading: modules.reading || {},
       },
     },
-    buildOutputStep(coursePack, plan.step3, meta.topic),
+    buildOutputStep(coursePack, plan.step3, topicLabel),
     {
       id: 'practice',
       label: '练',
@@ -135,7 +139,7 @@ export function assembleStructuredLesson(
     topic: meta.topic,
     ageGroup: meta.ageGroup,
     domain,
-    summary: meta.summary || `围绕${meta.topic}的四步综合课程`,
+    summary: meta.summary || `围绕${topicLabel}的四步综合课程`,
     outcomes: meta.outcomes || [],
     sourceCoursePackId: null,
     steps,

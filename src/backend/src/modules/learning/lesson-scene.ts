@@ -1,6 +1,7 @@
 import type { ActivityType } from '../ai/agent/tools/generate-activity';
 import { suggestTemplateByDomain } from '../../animations/animation-templates';
 import { isValidGlyphText, TRACE_PATH_LIMITS } from '../../common/activity/trace-path';
+import { resolveTopicLabel } from './topic-label';
 
 export type ActivityData = Record<string, any> & {
   type?: ActivityType;
@@ -1085,7 +1086,10 @@ export function inferWatchTemplateHint(
       return normalizeDynamicStoryTemplate(scene, source, explicitTemplate.templateParams, domain);
     }
     return explicitTemplate.templateId === 'math.number-line'
-      ? normalizeNumberLineTemplate(`${source} ${toText(topic)}`, explicitTemplate.templateParams)
+      ? normalizeNumberLineTemplate(
+          `${source} ${toText(topic) ? resolveTopicLabel(topic) : ''}`,
+          explicitTemplate.templateParams,
+        )
       : explicitTemplate;
   }
 
@@ -1227,7 +1231,9 @@ export function inferWatchTemplateHint(
   }
 
   if (/(数轴|排序|顺序|相邻|倒数|单数|双数|规律)/.test(source)) {
-    const normalized = normalizeNumberLineTemplate(`${source} ${toText(topic)}`);
+    const normalized = normalizeNumberLineTemplate(
+      `${source} ${toText(topic) ? resolveTopicLabel(topic) : ''}`,
+    );
     return {
       templateId: 'math.number-line',
       templateParams: {
@@ -1358,6 +1364,7 @@ export function deriveWatchSceneDocument(
       : Array.isArray(module?.videoLesson?.shots)
         ? module.videoLesson.shots
         : [];
+  const label = resolveTopicLabel(topic);
 
   const scenes = sourceScenes.slice(0, 12).map((entry: AnyRecord, index: number) => {
     const source = [
@@ -1371,12 +1378,12 @@ export function deriveWatchSceneDocument(
     return {
       id: `watch-scene-${index + 1}`,
       title: toText(entry?.title || entry?.scene || entry?.shot, `场景 ${index + 1}`),
-      narration: toText(entry?.narration, `请跟着老师一起观察${topic}。`),
+      narration: toText(entry?.narration, `请跟着老师一起观察${label}。`),
       onScreenText: toText(entry?.onScreenText || entry?.caption) || undefined,
       durationSec: toSafeInt(entry?.durationSec, 12, 3, 120),
       sceneRole: toText(entry?.sceneRole) || undefined,
       visual: {
-        ...buildWatchTemplateHint(source, entry, domain, topic),
+        ...buildWatchTemplateHint(source, entry, domain, label),
         ...(sceneMedia ? { media: sceneMedia } : {}),
       },
       timeline: [
@@ -1399,13 +1406,13 @@ export function deriveWatchSceneDocument(
         : [
             {
               id: 'watch-scene-1',
-              title: `认识${topic}`,
-              narration: `请跟着老师一起认识${topic}。`,
-              onScreenText: `认识${topic}`,
+              title: `认识${label}`,
+              narration: `请跟着老师一起认识${label}。`,
+              onScreenText: `认识${label}`,
               durationSec: 12,
               visual: {
                 background: { type: 'day' },
-                caption: `认识${topic}`,
+                caption: `认识${label}`,
                 characters: [
                   { id: 'teacher', label: '老师' },
                   { id: 'child', label: '小朋友' },
@@ -1419,6 +1426,7 @@ export function deriveWatchSceneDocument(
 
 export function normalizeTracingItems(items: unknown, topic: string): string[] {
   const glyphs: string[] = [];
+  const label = resolveTopicLabel(topic);
   const push = (text: string) => {
     if (
       glyphs.length >= TRACE_PATH_LIMITS.maxTargets ||
@@ -1440,7 +1448,7 @@ export function normalizeTracingItems(items: unknown, topic: string): string[] {
     }
   }
   if (glyphs.length === 0) {
-    for (const ch of Array.from(toText(topic))) push(ch);
+    for (const ch of Array.from(label)) push(ch);
   }
   return glyphs.length > 0 ? glyphs : ['一', '二'];
 }
@@ -1452,7 +1460,7 @@ export function deriveWriteSceneDocument(writing: AnyRecord, topic: string): Les
   const targets = normalizeTracingItems(tracingItems, topic);
 
   const scenes = targets.slice(0, 6).map((item: any, index: number) => {
-    const text = toText(item, topic);
+    const text = toText(item, resolveTopicLabel(topic));
     return {
       id: `write-scene-${index + 1}`,
       title: `描一描 ${text}`,
@@ -1503,6 +1511,7 @@ export function derivePracticeSceneDocument(
   activityData: ActivityData,
   topic: string,
 ): LessonSceneDocument {
+  const label = resolveTopicLabel(topic);
   return {
     version: 1,
     stepType: 'practice',
@@ -1510,13 +1519,13 @@ export function derivePracticeSceneDocument(
     scenes: [
       {
         id: 'practice-intro',
-        title: `${topic} 互动练习`,
+        title: `${label} 互动练习`,
         narration: `我们先看清楚练习规则，再开始动手挑战。`,
-        onScreenText: `${topic} 互动练习`,
+        onScreenText: `${label} 互动练习`,
         durationSec: 10,
         visual: {
           background: { type: 'indoor' },
-          caption: toText(activityData?.title, `${topic} 互动练习`),
+          caption: toText(activityData?.title, `${label} 互动练习`),
           characters: [
             { id: 'teacher', label: '老师' },
             { id: 'child', label: '小朋友' },
@@ -1579,15 +1588,16 @@ export interface DrawingModuleData {
 }
 
 export function sanitizeDrawingModule(raw: any, topic: string): DrawingModuleData {
-  const prompt = toText(raw?.prompt || raw?.task || raw?.goal, `画一画你心中的${topic}`);
+  const label = resolveTopicLabel(topic);
+  const prompt = toText(raw?.prompt || raw?.task || raw?.goal, `画一画你心中的${label}`);
   const checklist = toStringArray(raw?.checklist, 4);
   return {
-    title: toText(raw?.title, `${topic} 创意画`),
+    title: toText(raw?.title, `${label} 创意画`),
     prompt,
     reference: toText(raw?.reference || raw?.hint) || undefined,
     suggestedColors: sanitizeHexColors(raw?.suggestedColors),
     minStrokes: toSafeInt(raw?.minStrokes, 6, 1, 30),
-    checklist: checklist.length > 0 ? checklist : [`画出了${topic}的样子`, '用到了自己喜欢的颜色'],
+    checklist: checklist.length > 0 ? checklist : [`画出了${label}的样子`, '用到了自己喜欢的颜色'],
   };
 }
 
@@ -1607,21 +1617,22 @@ export interface RoleplayModuleData {
   minTurns: number;
 }
 
-function fallbackRoleplayTurns(topic: string): RoleplayTurn[] {
+export function buildFallbackRoleplayTurns(topic: string): RoleplayTurn[] {
+  const label = resolveTopicLabel(topic);
   return [
     {
       speaker: '小伙伴',
-      text: `你好！我们一起聊聊${topic}吧！`,
+      text: `你好！我们一起聊聊${label}吧！`,
       childLine: '你好！',
       keywords: ['你好'],
       options: ['你好！', '再听一次'],
     },
     {
       speaker: '小伙伴',
-      text: `你最喜欢${topic}的什么呀？`,
-      childLine: `我最喜欢${topic}啦！`,
+      text: `你最喜欢${label}的什么呀？`,
+      childLine: `我最喜欢${label}啦！`,
       keywords: ['喜欢'],
-      options: [`我最喜欢${topic}啦！`, '再听一次'],
+      options: [`我最喜欢${label}啦！`, '再听一次'],
     },
     {
       speaker: '小伙伴',
@@ -1634,6 +1645,7 @@ function fallbackRoleplayTurns(topic: string): RoleplayTurn[] {
 }
 
 export function sanitizeRoleplayModule(raw: any, topic: string): RoleplayModuleData {
+  const label = resolveTopicLabel(topic);
   const roles = (Array.isArray(raw?.roles) ? raw.roles : [])
     .map((entry: any, index: number) => ({
       id: toText(entry?.id, `role-${index + 1}`),
@@ -1659,10 +1671,10 @@ export function sanitizeRoleplayModule(raw: any, topic: string): RoleplayModuleD
     .filter(Boolean)
     .slice(0, 8) as RoleplayTurn[];
 
-  const finalTurns = turns.length > 0 ? turns : fallbackRoleplayTurns(topic);
+  const finalTurns = turns.length > 0 ? turns : buildFallbackRoleplayTurns(label);
   return {
-    title: toText(raw?.title, `${topic} 情景表演`),
-    scenario: toText(raw?.scenario || raw?.setting, `一起来演一演关于${topic}的小故事`),
+    title: toText(raw?.title, `${label} 情景表演`),
+    scenario: toText(raw?.scenario || raw?.setting, `一起来演一演关于${label}的小故事`),
     roles: roles.length > 0 ? roles : [{ id: 'partner', name: '小伙伴' }],
     turns: finalTurns,
     minTurns: Math.min(finalTurns.length, toSafeInt(raw?.minTurns, 3, 1, 8)),
@@ -1706,6 +1718,7 @@ export function toActivityImageUrl(label: unknown): string | null {
 }
 
 export function sanitizeExperimentModule(raw: any, topic: string): ExperimentModuleData {
+  const label = resolveTopicLabel(topic);
   const steps = (Array.isArray(raw?.steps) ? raw.steps : [])
     .map((entry: any, index: number): ExperimentStepData | null => {
       const instruction = toText(entry?.instruction || entry?.text || entry?.prompt);
@@ -1729,11 +1742,11 @@ export function sanitizeExperimentModule(raw: any, topic: string): ExperimentMod
       ? steps
       : [
           {
-            instruction: `点一点，看看${topic}会发生什么`,
+            instruction: `点一点，看看${label}会发生什么`,
             action: 'tap_target',
-            targets: [topic],
-            targetImageUrls: [toActivityImageUrl(topic)],
-            reveal: `${topic}真有趣，你发现了吗？`,
+            targets: [label],
+            targetImageUrls: [toActivityImageUrl(label)],
+            reveal: `${label}真有趣，你发现了吗？`,
             observe: {
               question: '你看到了什么？',
               options: ['有新发现', '没有变化'],
@@ -1745,12 +1758,12 @@ export function sanitizeExperimentModule(raw: any, topic: string): ExperimentMod
   const materials = toStringArray(raw?.materials, 6);
 
   return {
-    title: toText(raw?.title, `${topic} 小实验`),
-    question: toText(raw?.question, `关于${topic}，你想知道什么？`),
+    title: toText(raw?.title, `${label} 小实验`),
+    question: toText(raw?.question, `关于${label}，你想知道什么？`),
     materials,
     materialImageUrls: materials.map((material) => toActivityImageUrl(material)),
     steps: finalSteps,
-    conclusion: toText(raw?.conclusion, `今天我们通过小实验发现了${topic}的秘密`),
+    conclusion: toText(raw?.conclusion, `今天我们通过小实验发现了${label}的秘密`),
   };
 }
 
@@ -1777,7 +1790,7 @@ export function deriveDrawingSceneDocument(
       },
       {
         id: 'draw-canvas',
-        title: `画一画${topic}`,
+        title: `画一画${resolveTopicLabel(topic)}`,
         narration: '拿起画笔，画出你自己的想法吧。',
         onScreenText: drawing.prompt,
         durationSec: 60,
@@ -1867,7 +1880,7 @@ export function deriveRoleplaySceneDocument(
       {
         id: 'roleplay-outro',
         title: '表演结束',
-        narration: `演得真好！${topic}的小故事演完啦。`,
+        narration: `演得真好！${resolveTopicLabel(topic)}的小故事演完啦。`,
         onScreenText: '表演结束',
         durationSec: 8,
         visual: {

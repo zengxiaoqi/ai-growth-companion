@@ -3,6 +3,7 @@ import {
   type ActivityType,
 } from '../../agent-framework/core/types/tool-metadata';
 import { getCoursePackCurriculumSeed } from './course-curriculum-fallback';
+import { resolveTopicLabel } from './topic-label';
 
 type AgeGroup = '3-4' | '5-6';
 
@@ -137,7 +138,7 @@ function buildMetaQuestions(
   existing: QuizQuestion[],
 ): QuizQuestion[] {
   const questions: QuizQuestion[] = [];
-  const displayTitle = toText(input.title) || input.topic;
+  const displayTitle = toText(input.title) || resolveTopicLabel(input.topic);
   const domainLabel = DOMAIN_LABELS[input.domain || ''] || DOMAIN_LABELS.language;
 
   const domainOptions = [domainLabel, ...Object.values(DOMAIN_LABELS).filter((label) => label !== domainLabel)].slice(0, 4);
@@ -356,7 +357,7 @@ export function buildDeterministicActivity(
 
   return {
     type: 'quiz',
-    title: `${toText(input.title) || input.topic} 小挑战`,
+    title: `${toText(input.title) || resolveTopicLabel(input.topic)} 小挑战`,
     topic: input.topic,
     ageGroup: input.ageGroup,
     questions: deduped,
@@ -368,7 +369,9 @@ export function buildFallbackActivity(
   topic: string,
   ageGroup: string,
   domain?: string,
+  label?: string,
 ): Record<string, any> {
+  const displayLabel = resolveTopicLabel(topic, label);
   const curriculumSeed =
     ageGroup === '3-4' || ageGroup === '5-6'
       ? getCoursePackCurriculumSeed({ topic, ageGroup, domain: domain as any })
@@ -387,7 +390,7 @@ export function buildFallbackActivity(
 
     return {
       type: 'quiz',
-      title: `${topic} 测评`,
+      title: `${displayLabel} 测评`,
       topic,
       ageGroup,
       questions:
@@ -399,23 +402,23 @@ export function buildFallbackActivity(
                 0,
                 item.options.findIndex((option) => option === item.answer),
               ),
-              explanation: curriculumSeed?.outcomes?.[index] || `${topic}包含很多有趣的内容`,
+              explanation: curriculumSeed?.outcomes?.[index] || `${displayLabel}包含很多有趣的内容`,
             }))
           : [
               {
-                question: `关于${topic}，你学到了什么？`,
+                question: `关于${displayLabel}，你学到了什么？`,
                 options: ['新知识', '新技能', '新发现', '全部都是'],
                 correctIndex: 3,
-                explanation: `${topic}包含很多有趣的内容`,
+                explanation: `${displayLabel}包含很多有趣的内容`,
               },
               {
-                question: `你觉得${topic}最有趣的地方是？`,
+                question: `你觉得${displayLabel}最有趣的地方是？`,
                 options: ['观察', '动手', '思考', '分享'],
                 correctIndex: 0,
                 explanation: '每个人都可以有自己的发现',
               },
               {
-                question: `今天学习${topic}后，你记住了什么？`,
+                question: `今天学习${displayLabel}后，你记住了什么？`,
                 options: ['一个关键词', '一个故事', '一个游戏', '以上都有'],
                 correctIndex: 3,
                 explanation: '学习可以有很多收获',
@@ -435,7 +438,7 @@ export function buildFallbackActivity(
 
     return {
       type: 'matching',
-      title: `${topic} 配对游戏`,
+      title: `${displayLabel} 配对游戏`,
       topic,
       ageGroup,
       leftTitle: '概念',
@@ -444,9 +447,9 @@ export function buildFallbackActivity(
         pairs.length > 0
           ? pairs
           : [
-              { id: 'p1', left: `${topic} 概念1`, right: '对应内容1' },
-              { id: 'p2', left: `${topic} 概念2`, right: '对应内容2' },
-              { id: 'p3', left: `${topic} 概念3`, right: '对应内容3' },
+              { id: 'p1', left: '概念1', right: '对应内容1' },
+              { id: 'p2', left: '概念2', right: '对应内容2' },
+              { id: 'p3', left: '概念3', right: '对应内容3' },
             ],
     };
   }
@@ -471,7 +474,7 @@ export function buildFallbackActivity(
     if (pairs.length > 0) {
       return {
         type: 'connection',
-        title: `${topic} 连线练习`,
+        title: `${displayLabel} 连线练习`,
         topic,
         ageGroup,
         leftTitle: '概念',
@@ -496,7 +499,7 @@ export function buildFallbackActivity(
           text: item.question.replace(answer, '___'),
           answer,
           options: item.options,
-          hint: curriculumSeed?.outcomes?.[index] || `${topic}小提示`,
+          hint: curriculumSeed?.outcomes?.[index] || `${displayLabel}小提示`,
         };
       })
       .filter(Boolean);
@@ -504,7 +507,7 @@ export function buildFallbackActivity(
     if (sentences.length > 0) {
       return {
         type: 'fill_blank',
-        title: `${topic} 填空练习`,
+        title: `${displayLabel} 填空练习`,
         topic,
         ageGroup,
         sentences,
@@ -512,7 +515,7 @@ export function buildFallbackActivity(
     }
   }
 
-  return buildFallbackActivity('quiz', topic, ageGroup, domain);
+  return buildFallbackActivity('quiz', topic, ageGroup, domain, label);
 }
 
 export function resolveDeterministicGameType(domain?: string): ActivityType {

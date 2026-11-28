@@ -159,3 +159,52 @@ describe('lesson quality gates procedure coverage', () => {
     );
   });
 });
+
+describe('lesson quality gates topic slug copy', () => {
+  function lessonFrom(
+    relativePath: string,
+    options: { ageGroup: '3-4' | '5-6'; domain: string; topic: string; title: string },
+  ): Record<string, any> {
+    const data = JSON.parse(fs.readFileSync(path.join(contentDir, relativePath), 'utf-8'));
+    return buildStructuredLessonFromCourseJson(data, options).lesson;
+  }
+
+  it('does not flag assembled default courses that keep the slug as an identifier', () => {
+    const lesson = lessonFrom('5-6-years/20-character.json', {
+      ageGroup: '5-6',
+      domain: 'social',
+      topic: 'character',
+      title: '诚实勇敢',
+    });
+
+    const report = validateStructuredLesson(lesson, 'structural', { topic: 'character' });
+    expect(report.warnings.map((warning) => warning.code)).not.toContain('TOPIC_SLUG_IN_COPY');
+  });
+
+  it('does not treat ASCII template ids or asset paths as learner copy', () => {
+    const lesson = lessonFrom('5-6-years/15-drawing.json', {
+      ageGroup: '5-6',
+      domain: 'art',
+      topic: 'drawing',
+      title: '绘画创作',
+    });
+
+    const report = validateStructuredLesson(lesson, 'structural', { topic: 'drawing' });
+    expect(report.warnings.map((warning) => warning.code)).not.toContain('TOPIC_SLUG_IN_COPY');
+  });
+
+  it('warns when a learner-facing sentence still embeds the topic slug', () => {
+    const lesson = lessonFrom('5-6-years/20-character.json', {
+      ageGroup: '5-6',
+      domain: 'social',
+      topic: 'character',
+      title: '诚实勇敢',
+    });
+    const write = lesson.steps.find((step: any) => step.id === 'write');
+    write.module.roleplay.scenario = '一起来演一演关于character的小故事';
+
+    const report = validateStructuredLesson(lesson, 'structural', { topic: 'character' });
+    expect(report.warnings.map((warning) => warning.code)).toContain('TOPIC_SLUG_IN_COPY');
+    expect(report.ok).toBe(true);
+  });
+});

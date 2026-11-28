@@ -138,6 +138,7 @@ export class DatabaseSeederService implements OnModuleInit {
         });
         const gate = validateStructuredLesson(structuredLesson, 'structural', {
           procedure: isProcedureCourse(data, domain) ? 'required' : 'none',
+          topic,
         });
         if (!gate.ok) {
           // Keep the course visible instead of dropping it from a fresh DB; the

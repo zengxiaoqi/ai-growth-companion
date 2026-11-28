@@ -41,6 +41,7 @@ import {
 import type { LessonDomain } from './domain-step-plan';
 import { pickPracticeActivityType } from '../../common/learning/practice-type-pool';
 import { buildFallbackActivity as buildFallbackActivityPayload } from './deterministic-activity';
+import { resolveTopicLabel } from './topic-label';
 import {
   assembleStructuredLesson,
   type LessonQualityInfo,
@@ -1408,6 +1409,9 @@ export class LessonContentService implements OnModuleInit {
     };
 
     const topic = this.toText(merged.topic, originalLesson.topic);
+    // Rebuilt scene copy must never interpolate the topic slug ("character")
+    // into Chinese sentences; stored lesson.topic keeps its identifier value.
+    const topicLabel = resolveTopicLabel(topic);
     const stepsById = new Map<string, Record<string, any>>(
       (Array.isArray(updatedLesson?.steps) ? updatedLesson.steps : [])
         .filter((step: any) => step && typeof step === 'object' && step.id)
@@ -1444,7 +1448,7 @@ export class LessonContentService implements OnModuleInit {
 
       // Sync module sources first (may rebuild module.scene), THEN overlay the
       // explicit scene-beat text edits so they are never overwritten.
-      const synced = this.syncModifiedStepScene(mergedStep, originalStep, topic);
+      const synced = this.syncModifiedStepScene(mergedStep, originalStep, topicLabel);
       return sceneBeats
         ? this.applySceneBeatEdits(synced, sceneBeats)
         : synced;

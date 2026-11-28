@@ -4,10 +4,17 @@ import {
 } from './deterministic-activity';
 import { assembleStructuredLesson } from './lesson-assembler';
 import {
+  deriveDrawingModuleFromContent,
+  deriveExperimentModuleFromContent,
+  deriveRoleplayModuleFromContent,
+  deriveWritingModuleFromContent,
+} from './content-derived-modules';
+import {
   buildProcedurePlan,
   MIN_PROCEDURE_STEPS,
   type ProcedurePlan,
 } from './procedure-plan';
+import { getDomainStepPlan, type OutputModuleType } from './domain-step-plan';
 
 export type AdaptAgeGroup = '3-4' | '5-6';
 
@@ -23,6 +30,7 @@ export interface AdaptedCourseInput {
   practiceData: Record<string, any>;
   meta: {
     topic: string;
+    title: string;
     ageGroup: AdaptAgeGroup;
     domain: string;
     summary: string;
@@ -189,6 +197,27 @@ function applyProcedureSteps(
   return scenes;
 }
 
+/**
+ * Builds the domain-specific output module (roleplay / drawing / experiment /
+ * writing) from the course JSON's own `content` blocks so the 演/画/做/写 step
+ * talks about the actual lesson instead of a generic skeleton.
+ */
+function buildOutputModule(
+  data: Record<string, any>,
+  options: AdaptLegacyCourseOptions,
+): { type: OutputModuleType; module: Record<string, any> } | null {
+  const content = Array.isArray(data.content) ? data.content.filter(Boolean) : [];
+  const moduleType = getDomainStepPlan(options.domain).step3.moduleType;
+  const derive = {
+    roleplay: deriveRoleplayModuleFromContent,
+    drawing: deriveDrawingModuleFromContent,
+    experiment: deriveExperimentModuleFromContent,
+    writing: deriveWritingModuleFromContent,
+  }[moduleType];
+  const module = derive({ title: options.title, content });
+  return module ? { type: moduleType, module } : null;
+}
+
 function buildVisualStory(
   data: Record<string, any>,
   options: AdaptLegacyCourseOptions,
@@ -286,6 +315,7 @@ export function adaptLegacyCourse(
     options.topic,
     options.ageGroup,
     options.domain,
+    options.title,
   );
 
   const summary = objectives.length > 0
@@ -294,19 +324,26 @@ export function adaptLegacyCourse(
 
   const reading = buildReadingModule(data, options);
   const visualStory = buildVisualStory(data, options);
+  const outputModule = buildOutputModule(data, options);
 
   return {
     coursePack: {
       domain: options.domain,
       summary,
       outcomes: objectives,
-      modules: { reading },
+      modules: {
+        reading,
+        ...(outputModule
+          ? { [outputModule.type]: outputModule.module }
+          : {}),
+      },
       visualStory,
       ...(data.videoLesson ? { videoLesson: data.videoLesson } : {}),
     },
     practiceData,
     meta: {
       topic: options.topic,
+      title: options.title,
       ageGroup: options.ageGroup,
       domain: options.domain,
       summary,

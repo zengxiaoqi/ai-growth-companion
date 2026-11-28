@@ -1,0 +1,519 @@
+# Blender 高质量 3D 视频生成方案
+
+> 状态：方案稿，尚未实施
+> 日期：2026-11-28
+> 适用代码：当前工作区。文中“现有”均对应已读取代码，“拟新增”均为后续改造建议。
+
+## 1. 结论
+
+可以在现有课程视频链路中引入 Blender，但不建议用 Blender 替换 Remotion，也不建议让 LLM 直接生成 Blender 场景或 Python 脚本。
+
+推荐采用混合渲染架构：
+
+1. 后端继续负责分镜、课程计划、TTS、字幕时间轴、任务状态和质量门禁。
+2. Blender 作为独立离线渲染 worker，只负责受支持的 3D 场景，输出无声、固定帧数的视频片段。
+3. Remotion 把 Blender 片段与现有 2D 场景、旁白、字幕、标题和转场合成为最终 MP4。
+4. 未注册的模型、动作和主题不自动建模，而是明确拒绝或按既有规则走 Remotion，不静默伪造 3D 效果。
+
+第一版优先验证“小熊滑滑梯”和“小熊拍球”两个已有动作，复用当前 `action3d` 语义与角色注册表，避免另建一套与课程计划脱节的 DSL。
+
+## 2. 现状与依据
+
+### 2.1 已实现的能力
+
+| 能力 | 当前实现 | 对 Blender 方案的意义 |
+| --- | --- | --- |
+| 异步视频任务 | `LessonVideoQueueService` 负责任务认领、重试、缓存、引擎降级和发布 | 新引擎应接入现有任务生命周期，不另建前端入口 |
+| 多渲染引擎 | `VideoRenderEngine` 当前包含 `auto / hyperframes / remotion / dynamic-remotion / dsh / agent-remotion` | 可新增显式 `blender-3d`，但不应改变 `auto` 的既有默认顺序 |
+| 场景计划 | `video/scene-plan.ts` 将分镜编译为 `mode / entities / beats / actions / cautions / degradations` | 可作为 Blender 场景编译的上游输入，但需保留现有 Remotion 计划 |
+| 3D 动作语义 | `video/action3d-registry.ts` 已登记角色、道具、动作、轨迹和接触帧 | Blender 只消费注册后的动作意图，坐标和模型由模板决定 |
+| 实时程序化 3D | `src/video-remotion/src/three/ThreeActionStage.tsx` 使用 Three.js 几何体按帧演出 | 是低成本的快速预览和降级路径，不等同于离线高质量渲染 |
+| 旁白与字幕 | `RemotionRenderService.prepareGeneratedPropsWithAudio()` 生成 TTS，并由 `subtitle-timing.ts` 对齐逐字字幕 | Blender 不生成音频和字幕，避免出现第二套时间轴 |
+| 视觉 QA | `VisualQaService` 支持抽帧、分镜评审、分数和 blocker 门禁 | Blender 成片继续进入同一 QA 流程，并补充 3D 专项检查 |
+| 状态与预算 | 当前工作区已有 `VideoBudget`、阶段状态、`attemptToken`、取消信号和最终输出预留 | Blender 必须复用预算、取消和过期写回保护 |
+
+主要代码位置：
+
+- `src/backend/src/modules/learning/lesson-video-queue.service.ts`
+- `src/backend/src/modules/learning/remotion-render.service.ts`
+- `src/backend/src/modules/learning/video-generation-agent.service.ts`
+- `src/backend/src/modules/learning/video/scene-plan.ts`
+- `src/backend/src/modules/learning/video/action3d-registry.ts`
+- `src/backend/src/modules/learning/video-reliability.ts`
+- `src/backend/src/database/entities/video-generation-task.entity.ts`
+- `src/video-remotion/src/three/ThreeActionStage.tsx`
+
+### 2.2 当前缺口
+
+1. 仓库没有 Blender 渲染脚本、场景模板、渲染 worker 或 Blender 引擎枚举。
+2. 旧文档 `docs/video/3D动画效果实现设计.md` 只在“方案 B 的资产生产管线”中提到用 Blender 修网格和导出 GLB，没有实现 Blender 出片。
+3. 现有 Three.js 3D 舞台面向快速、确定性、低面数演出，不能直接提供离线路径追踪、高质量材质和复杂灯光。
+4. 当前生产 Compose 中后端容器只有 1 GB 内存限制，不适合把 Blender 塞进后端容器。
+5. 当前队列是单 worker 串行处理，Blender 渲染可能明显长于 Remotion，必须先验证耗时，不能直接放大全局超时。
+
+## 3. 目标与非目标
+
+### 3.1 目标
+
+- 为受支持的科学、数学和动作类课程提供稳定的高质量 3D 画面。
+- 复用现有分镜、动作 DSL、旁白、字幕、审批、缓存和 QA，不改变儿童端使用方式。
+- 同一场景模板、动作参数、资产版本和渲染配置可以重复出片。
+- 3D 渲染失败、超时或资源不足时，任务状态真实可查，不把失败标成成功。
+- 控制 GPU、磁盘和任务预算，避免一个 Blender 任务长期阻塞所有课程。
+- 支持“3D 场景 + 2D 课程卡片”的混合成片，逐步替换重点场景，而不是一次性重做全部内容。
+
+### 3.2 非目标
+
+- 不让 LLM 直接生成 `.blend`、Python、材质节点图或任意模型。
+- 第一版不支持任意主题自动建模、任意角色自动绑骨和影视级写实人物。
+- 不把 Blender 当作实时渲染器接入 App 页面。
+- 不取代现有 TTS、字幕、白板、关系图和课程步骤卡。
+- 不在第一版承诺 4K、电影级毛发、流体或大规模人群模拟。
+- 不为了“看起来更高级”而牺牲教学内容准确性和儿童界面可读性。
+
+## 4. 方案选型
+
+| 方案 | 优点 | 缺点 | 结论 |
+| --- | --- | --- | --- |
+| 只用 Blender 加工 GLB，仍由 Three.js 实时渲染 | 改动小，能提升模型质量 | 最终画面仍受无头 WebGL、灯光和性能限制 | 可单独作为资产优化，不作为本方案主线 |
+| Blender 渲染整节课，再做 FFmpeg 后期 | 3D 质量上限高 | 标题、字幕、TTS 和课程 UI 需要重复实现，回归面大 | 不推荐 |
+| Blender 按场景渲染，Remotion 负责合成 | 兼顾 3D 质量与现有课程能力，支持混合场景 | 需要 worker、片段管理和额外预算 | **推荐** |
+| 在 NestJS 进程内直接启动 Blender | 初期链路最短 | 内存争用、容器部署困难、取消和故障隔离差 | 仅允许本机 POC，不作为生产形态 |
+
+### 4.1 渲染器选择
+
+- P0 样片：使用 Eevee 验证构图、动作、材质和合成链路。
+- P1 默认质量：仍以 Eevee 为稳定基线，避免首版被不可控的 Cycles 耗时拖垮。
+- P2 精品课程：对少量英雄场景启用 Cycles，比较实际耗时和视觉收益后决定默认值。
+- Blender 具体版本在 P0 锁定，worker 镜像和场景模板记录版本；不在生产环境自动升级 Blender。
+
+## 5. 目标架构
+
+```text
+儿童/家长创建教学视频任务
+  └─ LessonVideoQueueService
+      ├─ 复用分镜、scenePlan、action3d 和现有预检
+      ├─ 生成 TTS 与字幕时间轴
+      └─ engine = blender-3d
+          ├─ BlenderEligibilityPlanner
+          │    ├─ 3D 必需场景 → 已注册 Blender 模板
+          │    └─ 普通课程场景 → Remotion
+          ├─ BlenderRenderService
+          │    └─ 私有 Render Worker
+          │        ├─ 校验受限 Job JSON
+          │        ├─ 加载受信任的 .blend 模板和资产
+          │        ├─ 按固定帧范围渲染无声 MP4
+          │        └─ 返回片段、manifest、hash 和耗时
+          ├─ RemotionRenderService
+          │    ├─ 播放 Blender 片段
+          │    ├─ 合成现有 2D 场景、TTS、字幕、标题和转场
+          │    └─ 输出浏览器兼容 MP4
+          ├─ VisualQaService + 3D 专项检查
+          └─ 现有缓存发布、审批和下载链路
+```
+
+### 5.1 为什么使用独立 worker
+
+- Blender 与后端分离，避免 GPU/CPU 峰值直接影响 API、数据库和聊天服务。
+- worker 可以独立重启、限流、升级和扩容。
+- 后端只处理结构化任务，不直接执行模型生成的脚本。
+- 生产环境可以把 worker 部署在独立 GPU 主机，后端容器保持不变。
+
+P1 建议采用“同机独立服务 + 共享产物目录”的最小部署；P2 再按规模决定是否改为对象存储和异步任务队列。
+
+## 6. Blender 场景与资产生成
+
+### 6.1 模板优先，不自由建模
+
+每个 Blender 场景必须来自受版本控制的模板，例如：
+
+- `bear-slide`：小熊沿滑梯下滑。
+- `bear-dribble`：小熊拍球。
+- `plant-growth`：植物发芽、生长和开花。
+- `magnet-attract`：磁铁吸引铁制物体。
+- `water-cycle`：水循环示意。
+
+模板包含模型、材质、灯光、相机、动作关键帧和可覆盖参数。业务层只能传模板 ID 和白名单参数，不能传任意文件路径、Python 代码或节点图。
+
+### 6.2 资产来源
+
+- 第一版优先使用项目自制或可证明授权的低多边形卡通资产。
+- AI 生成模型只能作为候选，必须经过人工/自动检查拓扑、比例、朝向、原点和许可证后才能入库。
+- Blender 中统一完成 remesh、减面、UV、材质和原点整理，再发布带版本号的资产包。
+- 角色、道具和动画片段登记到现有注册表或新的 Blender 资产注册表，名称与 `action3d` 保持一致。
+
+### 6.3 动作与接触关系
+
+- 滑梯接触点、球的反弹轨迹、手球接触帧必须来自同一份确定性动作数据。
+- 不在渲染过程中实时运行物理模拟；需要物理时先离线烘焙并纳入资产版本。
+- LLM 只描述“谁对什么做什么”，不提供世界坐标、关键帧或模型路径。
+- Blender 模板对动作参数做范围校验，超范围值拒绝执行，不做静默钳制后继续出片。
+
+## 7. 数据契约
+
+### 7.1 渲染 Job
+
+拟新增 `src/backend/src/modules/learning/video/blender-job.ts`，使用 Zod 定义并输出 TypeScript 类型。
+
+```ts
+{
+  schemaVersion: 1,
+  jobId: "task-123-attempt-token-scene-2",
+  sceneId: "scene-2",
+  templateId: "bear-slide",
+  assetSetVersion: "bear-v1",
+  action: {
+    kind: "slide",
+    actorId: "bear",
+    propId: "slide",
+    startFrame: 1,
+    endFrame: 120
+  },
+  output: {
+    width: 1920,
+    height: 1080,
+    fps: 30,
+    durationFrames: 120,
+    codec: "h264",
+    pixelFormat: "yuv420p",
+    colorSpace: "rec709"
+  },
+  render: {
+    quality: "standard",
+    engine: "eevee",
+    seed: 20261128,
+    samples: 64
+  }
+}
+```
+
+约束：
+
+- `jobId` 由后端生成，worker 用它做幂等，不接受调用方指定输出路径。
+- 时间统一使用帧号，场景内从 1 开始，避免秒数换算造成累积误差。
+- `fps / width / height / durationFrames` 必须与 Remotion composition 完全一致。
+- 第一版只输出不透明背景的无声片段，不处理透明通道和 HDR。
+- `templateId / actorId / propId / assetSetVersion` 必须在白名单中。
+
+### 7.2 渲染 manifest
+
+每个片段旁生成 `manifest.json`，至少记录：
+
+- `jobId / sceneId / templateId / assetSetVersion`。
+- Blender 版本、渲染器、采样数、随机种子和质量档位。
+- 模板、资产和 Job 的 hash。
+- 实际输出宽高、帧率、帧数和时长。
+- 输出文件 hash、字节数和渲染耗时。
+- 警告、降级和失败原因。
+
+manifest 与 MP4 一起进入任务证据，便于复现和审计。
+
+## 8. 后端接入设计
+
+### 8.1 引擎与 API
+
+- 在 `VideoRenderEngine` 中新增 `blender-3d`。
+- `CreateVideoTaskDto.engine` 从任意字符串改为现有引擎枚举校验。
+- `engine=blender-3d` 为显式入口；`auto` 在试点稳定前不自动选择 Blender。
+- 响应和任务记录继续使用现有 `provider / actualEngine / stage / progress / errorCode`。
+- `actualEngine=blender-3d` 表示该任务使用 Blender 混合管线，不代表每一幕都由 Blender 渲染；每幕实际来源写入 QA evidence。
+
+### 8.2 场景资格判定
+
+拟新增 `BlenderEligibilityPlanner`，输入现有分镜、`ScenePlan` 和 `action3d`，输出：
+
+```ts
+type BlenderSceneDecision =
+  | { sceneId: string; source: "blender"; templateId: string; job: BlenderJobInput }
+  | { sceneId: string; source: "remotion"; reason: string };
+```
+
+规则：
+
+- 只有注册表明确支持的动作才能进入 Blender。
+- 3D 必需但无模板的场景属于 preflight 失败，不能用 2D 卡片冒充完成。
+- 普通文字、关系图、白板等场景继续由 Remotion 渲染，这是设计内的混合成片，不算静默降级。
+- 所有选择都记录 reason，不能在渲染器内重新猜测主题。
+
+### 8.3 队列与预算
+
+- 在 `generateVideoBufferWithEngines()` 增加 `blender-3d` 分支。
+- 新增 `generateByBlender3D()`，顺序为：资格判定 → Job 校验 → worker 渲染 → 片段校验 → Remotion 合成 → 现有 QA。
+- 在 `engineBudgetEstimate()` 中登记 Blender 的保守预算；P0 实测前不给出性能承诺。
+- 保留 `FINAL_OUTPUT_RESERVE_MS`，先为 Remotion 合成、终检 QA 和入库留出时间，再决定是否启动 Blender。
+- P1 只接受短课程和有限 3D 场景。若实测超出当前 30 分钟总预算，P2 将 Blender 改为可持久化的异步 worker job，不直接放宽所有任务的全局超时。
+- worker 超时、取消和失败必须映射为稳定错误码，例如 `blender_unavailable / blender_render_failed / blender_budget_exhausted`。
+
+### 8.4 失败与回退
+
+- `engine=blender-3d` 时，worker 不可用默认直接失败，不静默回退 2D。
+- 如需回退，必须显式配置 `BLENDER_FALLBACK=remotion`，并在任务结果和 QA evidence 中记录 `degradedTo` 与原因。
+- 回退前仍检查剩余预算和 Remotion 自身预检，不能因为 Blender 耗尽预算后无条件启动另一个重渲染。
+- 显式 3D 任务的失败不得自动审批，也不得用低质兜底片冒充 Blender 成功。
+
+### 8.5 缓存
+
+缓存 key 必须新增以下维度：
+
+- `blender-v1` 渲染 schema 版本。
+- `templateId + assetSetVersion`。
+- 动作参数和帧范围。
+- Blender worker 版本、渲染器和质量档位。
+- 输出分辨率、帧率、采样数和色彩空间。
+
+修改模板、资产、材质、灯光或动作后必须整体失效相关缓存。`force=true` 继续绕过已有任务，避免用户看到旧 MP4。
+
+## 9. Remotion 合成设计
+
+- Blender 只输出无声场景片段，音频仍由现有 `prepareGeneratedPropsWithAudio()` 生成。
+- 在动态 Remotion 场景 props 中增加可选的 `blenderClipSrc`。
+- `GeneratedLesson` 对含该字段的场景使用 Remotion 视频轨播放片段，其他场景保持现有模板。
+- 片段按场景帧范围精确裁剪，不使用墙上时钟或实时播放速度。
+- 标题、字幕、安全区、转场和 TTS 继续复用现有组件，不复制到 Blender 中。
+- 合成后的 MP4 继续经过浏览器兼容转码，确保 `yuv420p` 和音频流符合现有播放要求。
+
+实施时应基于当前 Remotion `4.0.261` API 增加视频轨组件和预览用例，验证片段首帧、末帧、音画同步和字幕遮挡。
+
+## 10. 渲染确定性与输出规格
+
+### 10.1 确定性要求
+
+- 固定帧范围、帧率、采样数、种子和渲染器版本。
+- 禁止依赖 `Date.now()`、未固定随机种子或渲染机本地时间。
+- 物理、粒子和复杂动画必须预先烘焙。
+- 相机、灯光和材质参数全部来自 Job 与模板，不使用交互式操作。
+- P0 在同一 worker 环境中对同一 Job 重复渲染，比较关键帧 hash；跨 GPU 的逐字节一致不作为首版硬承诺。
+
+### 10.2 质量档位
+
+以下是 P0 的起始配置，不是最终性能承诺：
+
+| 档位 | 分辨率 | 渲染器 | 起始采样 | 用途 |
+| --- | --- | --- | --- | --- |
+| `draft` | 1280×720 | Eevee | 16 | 构图、动作和快速内部检查 |
+| `standard` | 1920×1080 | Eevee | 64 | 第一阶段正式课程 |
+| `hero` | 1920×1080 | Cycles | 128 + denoise | 少量重点场景，需单独预算 |
+
+统一要求：
+
+- 30 fps，帧数与分镜一致。
+- H.264、`yuv420p`、Rec.709 SDR。
+- 不输出 HDR、可变帧率或带 Alpha 的视频。
+- 第一版不启用 4K；3D 细节优先来自模型、材质、灯光和构图，而不是单纯提高分辨率。
+
+## 11. Worker 设计
+
+### 11.1 目录建议
+
+拟新增独立目录，不放入后端容器：
+
+```text
+src/blender-renderer/
+  package.json
+  worker/
+    server.ts
+    job-store.ts
+    process-runner.ts
+  blender/
+    render_scene.py
+    validate_scene.py
+    scene_registry.py
+  templates/
+    bear-slide.blend
+    bear-dribble.blend
+  assets/
+  test/
+    fixtures/
+```
+
+`.blend` 是受信任的二进制模板，必须和代码一起评审。Job JSON 与渲染脚本分离，业务输入不能改变脚本逻辑。
+
+### 11.2 内部 API
+
+- `POST /v1/render-jobs`：创建渲染任务，返回 `jobId`。
+- `GET /v1/render-jobs/:jobId`：查询状态、进度、manifest 或错误。
+- `DELETE /v1/render-jobs/:jobId`：取消任务。
+- 使用共享密钥认证，只绑定内网或本机地址，不暴露公网。
+- 单 worker 初始并发为 1，限制请求体大小、渲染时长、内存和磁盘使用。
+- Blender 进度写入受控进度文件，由 worker 转发，避免解析任意日志作为状态。
+
+### 11.3 产物管理
+
+- P1 使用共享产物根目录，worker 只能返回根目录内的相对路径。
+- 后端再次校验路径，拒绝 `..`、绝对路径和符号链接逃逸。
+- 每个 `attemptToken` 使用独立目录，取消或失败后清理未采用产物。
+- 成功 manifest 和 MP4 原子发布，避免后端读到半写入文件。
+- P2 如需对象存储，只替换 ArtifactStore 实现，不改变 Job 契约。
+
+## 12. 安全与资源约束
+
+1. **脚本安全**：worker 启动 Blender 时禁用自动执行不受信任脚本，只运行仓库内固定入口脚本。
+2. **输入安全**：Job 严格 schema 校验；模型、模板、动作和资产全部走白名单。
+3. **路径安全**：输入和输出路径由 worker 生成，不接受 LLM 或用户提供的任意路径。
+4. **资源隔离**：限制 GPU、内存、磁盘、渲染时长和并发；超限终止整个 Blender 进程树。
+5. **取消语义**：取消必须传到真实子进程，清理临时文件，并阻止过期结果写回任务。
+6. **内容安全**：模型和贴图许可证可追溯，禁止未经授权下载外部资产。
+7. **儿童内容**：3D 场景仍受现有安全规则、家长审批和视觉 QA 约束。
+8. **密钥管理**：worker token 只放服务端环境变量，不写入 Job、manifest 或日志。
+
+## 13. 质量与验收
+
+### 13.1 渲染前
+
+- Job schema、模板、资产、动作和帧范围全部有效。
+- 3D 必需场景均有受支持模板。
+- 剩余预算足够完成 Blender、Remotion 合成、QA 和入库。
+- 标题、字幕和主体处于共享安全区。
+
+### 13.2 渲染后技术检查
+
+使用 `ffprobe` 和文件校验确认：
+
+- MP4 存在且非空，文件 hash 已记录。
+- 宽高、帧率、帧数和时长符合 Job。
+- 视频编码为 H.264，像素格式为 `yuv420p`，色彩空间符合浏览器要求。
+- 片段不含意外音轨。
+- 首帧、末帧和动作关键帧可解码，无黑帧、花屏或 NaN 导致的缺图。
+
+### 13.3 3D 专项检查
+
+- 滑梯：角色沿斜面移动，接触帧可见，末帧不穿模。
+- 拍球：球的最低点与熊掌接触帧对齐，轨迹连续。
+- 通用：模型完整、比例正确、材质无异常、灯光不过曝、字幕不遮挡主体。
+- 图文一致：画面主体与当前旁白对应，不能只展示漂亮但无关的 3D 装饰。
+
+### 13.4 端到端验收
+
+- 实际生成 MP4 并播放，不以接口返回 `completed` 或存在文件作为成功依据。
+- 最终成片继续通过现有 `VisualQaService`，无 blocker 且达到当前质量阈值。
+- 音画同步、字幕分页、转场和课程步骤卡不回归。
+- 失败任务真实展示原因，重试不会复用过期产物。
+- 未启用 Blender 的课程输出与改造前一致。
+
+## 14. 分阶段实施
+
+### P0：单场景样片，不改生产链路
+
+工作：
+
+1. 锁定 Blender 版本和一台渲染机。
+2. 制作 `bear-slide.blend` 模板和受限 CLI 渲染脚本。
+3. 生成 3–5 秒、1080p、30 fps 无声样片。
+4. 在 Remotion 预览工程中与真实 TTS、字幕合成。
+5. 测量渲染耗时、显存、磁盘和关键帧质量。
+
+退出条件：
+
+- 实际得到可播放 MP4，首帧、接触帧和末帧均通过人工检查。
+- 同一 Job 在相同环境重复渲染，关键帧一致。
+- 证明合成链路不需要重写现有 TTS 和字幕逻辑。
+- 形成 Eevee/Cycles 的耗时与质量对比，决定 P1 默认档位。
+
+估算：2–3 个工作日，不含资产精修。
+
+### P1：最小可用引擎
+
+工作：
+
+1. 新增 Job schema、manifest 和白名单校验。
+2. 实现独立 worker、私有 API、共享产物目录和取消。
+3. 新增 `blender-3d` 引擎、资格判定、队列分支、预算和错误码。
+4. 增加 Remotion 视频轨合成。
+5. 接入缓存版本、技术校验、现有 QA 和显式回退开关。
+6. 支持 `bear-slide`、`bear-dribble` 两个模板。
+
+退出条件：
+
+- API 可显式创建 `blender-3d` 任务，实际引擎和每幕来源可追踪。
+- 两个动作的接触关系通过关键帧检查。
+- worker 不可用、超时、取消和非法 Job 均有稳定失败语义。
+- 缓存能随模板、资产和质量档位失效。
+- 现有 2D/Three.js 课程回归通过。
+
+估算：4–6 个工作日，需要 1 名后端和 1 名 Blender/技术美术协作。
+
+### P2：模板扩展与生产化
+
+工作：
+
+1. 增加植物生长、磁铁、水循环等 3–5 个高频模板。
+2. 完善混合场景编排和每幕来源标记。
+3. 增加长期任务支持、监控、队列指标和失败证据保留。
+4. 对 Cycles 英雄场景做成本门禁。
+5. 建立资产授权、模板版本和回归样片库。
+
+退出条件：
+
+- 至少三类课程完成真实 E2E，最终成片通过质量门禁。
+- Blender 故障不影响后端 API 和其他渲染任务。
+- 有可查询的渲染耗时 p50/p75/p95、失败率和降级率。
+- 单任务成本可估算，超预算任务有明确策略。
+
+估算：1–2 周，主要取决于资产数量与美术质量。
+
+### P3：灰度上线
+
+- 先对内部家长账号和指定课程开放。
+- 观察真实任务成功率、耗时、QA 分数和人工退回原因。
+- 稳定后扩大模板和课程范围。
+- 回滚时关闭 `VIDEO_BLENDER_ENABLED`，旧任务与已有 MP4 不受影响。
+
+## 15. 配置建议
+
+拟新增环境变量：
+
+```dotenv
+VIDEO_BLENDER_ENABLED=false
+BLENDER_WORKER_URL=http://127.0.0.1:3101
+BLENDER_WORKER_TOKEN=
+BLENDER_ARTIFACT_ROOT=./storage/blender-renders
+BLENDER_JOB_TIMEOUT_MS=900000
+BLENDER_RENDER_QUALITY=standard
+BLENDER_FALLBACK=off
+```
+
+说明：
+
+- 默认关闭，部署完成并通过 P0/P1 验收后再开启。
+- worker URL 只允许内网或本机地址，防止 SSRF 和未授权调用。
+- `BLENDER_FALLBACK=off` 是显式高质量任务的默认值。
+- 配置变更必须体现在缓存 key 或触发缓存失效。
+
+## 16. 主要风险与对策
+
+| 风险 | 影响 | 对策 |
+| --- | --- | --- |
+| Blender 渲染远超当前任务预算 | 队列积压、用户等待过长 | 先短样片；限制场景数；P2 改异步 job，不盲目放大全局超时 |
+| GPU 不可用或驱动不稳定 | 渲染失败、花屏 | 启动自检、固定版本、清晰错误码、显式回退策略 |
+| LLM 生成不可控场景参数 | 穿模、图文不符、安全风险 | LLM 只给动作意图，模板和注册表决定模型与坐标 |
+| 字幕和 TTS 与片段不同步 | 教学质量下降 | Blender 不碰音频；统一帧时间轴；Remotion 负责合成 |
+| 素材版权不清晰 | 上线风险 | 资产许可证和来源登记，未授权资产不得入库 |
+| 缓存复用旧画面 | 用户看到过期模型或动作 | 模板、资产、worker、质量档位全部进入缓存 key |
+| worker 半写入产物 | 后端读取损坏 MP4 | attempt 隔离、临时文件、原子发布和 hash 校验 |
+| 3D 漂亮但教学内容错误 | QA 无法发现全部问题 | 保留图文一致 blocker，并加入学科动作专项检查 |
+| 后端容器内存不足 | API 与渲染互相拖垮 | Blender 独立 worker，不放入 1 GB 后端容器 |
+| 静默回退 | 用户误以为得到高质量 3D | 默认不回退，记录降级来源和原因 |
+
+## 17. 待 P0 决策项
+
+1. 生产 Blender 版本与 GPU 型号。
+2. `bear-slide` 和 `bear-dribble` 的最终美术风格。
+3. Eevee 与 Cycles 在标准质量下的实际耗时和视觉差异。
+4. worker 采用同机共享目录还是对象存储。
+5. 首批模板清单和资产授权来源。
+6. 长渲染任务是否在 P1 就引入持久化异步 job。
+
+## 18. 最终验收清单
+
+- [ ] Blender 版本、worker 版本和资产版本可追踪。
+- [ ] 至少两个现有 `action3d` 动作由 Blender 正确演出。
+- [ ] Blender 片段与真实 TTS、字幕、标题和转场成功合成。
+- [ ] 输出规格、帧数、编码和音轨符合现有播放要求。
+- [ ] 关键帧无穿模、黑帧、主体缺失和字幕遮挡。
+- [ ] 同一环境重复渲染结果稳定。
+- [ ] 显式 3D 任务失败时不会静默变成 2D 成功。
+- [ ] 取消、超时、重试和过期写回保护真实生效。
+- [ ] 模板、资产、质量和 worker 版本变化会使旧缓存失效。
+- [ ] 未启用 Blender 的既有课程无回归。
+- [ ] 至少三类课程完成真实 E2E 并通过最终 QA。
+- [ ] 上线开关可立即关闭 Blender，已有视频仍可播放。

@@ -2,7 +2,12 @@ import { Injectable, Logger } from '@nestjs/common';
 import { LlmClientService } from '../../agent-framework/llm/llm-client.service';
 import { extractJsonObject } from '../../agent-framework/core';
 import { normalizeSceneGraph } from './video/scene-graph';
-import { describeChoreographyGrammar, sanitizeBeats, splitSentences, type Beat } from './video/choreography';
+import {
+  describeChoreographyGrammar,
+  sanitizeBeats,
+  splitSentences,
+  type Beat,
+} from './video/choreography';
 import type { VisualQaVerdict } from './visual-qa.service';
 
 type RepairableScene = {
@@ -46,9 +51,14 @@ export class VideoParamRepairService {
     const scenes = storyboard?.scenes;
     if (!Array.isArray(scenes) || scenes.length === 0) return null;
 
-    // code 类问题留给创作引擎的代码修复轮；参数轮只接 dsl/asset
+    // 参数轮只能改 beats / backgroundStyle / accentColor；asset/code 问题必须交给
+    // 创作引擎。主体缺失、模板错误、图文不符和布局问题也无法靠这三类参数修复，
+    // 若放行会消耗一次完整渲染预算却注定仍然过不了门禁。
     const actionable = verdict.issues.filter(
-      (i) => (i.severity === 'blocker' || i.severity === 'major') && i.fixTarget !== 'code',
+      (i) =>
+        (i.severity === 'blocker' || i.severity === 'major') &&
+        i.fixTarget === 'dsl' &&
+        this.isParamRepairable(i),
     );
     if (actionable.length === 0) return null;
 
@@ -86,7 +96,8 @@ export class VideoParamRepairService {
         // plain 等于把画面里的天空、草地、树全删掉。质检抱怨"背景不合适"时
         // 这样"修"只会让画面更空——实测一轮修参后整片视频变白底，比修之前差。
         // 素材对不上应该换 neutral（有主题柔光）或保留环境，不能一删了之。
-        const isDowngrade = scene.backgroundStyle === 'environment' && patch.backgroundStyle === 'plain';
+        const isDowngrade =
+          scene.backgroundStyle === 'environment' && patch.backgroundStyle === 'plain';
         if (!isDowngrade && scene.backgroundStyle !== patch.backgroundStyle) {
           scene.backgroundStyle = patch.backgroundStyle;
           changed = true;
@@ -158,6 +169,14 @@ export class VideoParamRepairService {
     return { scenes: next };
   }
 
+  private isParamRepairable(issue: VisualQaVerdict['issues'][number]): boolean {
+    if (issue.fixTarget !== 'dsl') return false;
+    const text = `${issue.issue} ${issue.fixHint}`.toLowerCase();
+    return !/(主体.{0,8}(?:缺失|缺席|未出现|没有|不见了)|(?:没有|无|缺少).{0,8}(?:任何|所需|对应)?(?:主体|角色|图标|图形示意)|(?:替换|重排|增加).{0,4}分镜|(?:纯|通用).{0,6}(?:装饰|流程|图标|卡片)|(?:标题|文字|字幕).{0,6}(?:溢出|截断|裁切|不完整)|主体缺失|缺少主体|没有主体|主体未出现|角色缺失|缺少角色|图标缺失|模板错误|模板不兼容|模板选错|图文不符|图文严重|布局问题|布局错误|文字溢出|元素溢出|遮挡|重叠|错位|代码|组件|missing\s+(subject|character|icon)|no\s+(subject|renderable)|(layout|text|element)\s+(overflow|overlap|occlusion)|(occlusion|occluded|overlapping|overlap|misaligned)|template\s+(error|mismatch|incompatible)|(code|component)\s+(error|issue|fix))/i.test(
+      text,
+    );
+  }
+
   private async llmPatch(
     scenes: RepairableScene[],
     issues: VisualQaVerdict['issues'],
@@ -183,7 +202,8 @@ export class VideoParamRepairService {
       '',
       '## 质检问题（blocker/major）',
       ...issues.map(
-        (i) => `- [${i.severity}] ${i.sceneId}: ${i.issue} | 修复建议: ${i.fixHint} (${i.fixTarget})`,
+        (i) =>
+          `- [${i.severity}] ${i.sceneId}: ${i.issue} | 修复建议: ${i.fixHint} (${i.fixTarget})`,
       ),
       '',
       '## 当前分镜 DSL',

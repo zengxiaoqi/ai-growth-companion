@@ -1,7 +1,8 @@
 import { Logger } from '@nestjs/common';
-import { spawn } from 'child_process';
+import { spawn, type ChildProcess } from 'child_process';
 import { promises as fs, existsSync } from 'fs';
 import * as path from 'path';
+import { throwIfVideoAborted } from './video-reliability';
 
 const logger = new Logger('RemotionTsValidator');
 
@@ -23,22 +24,64 @@ const TSC_TIMEOUT_MS = 60_000;
 
 const TSC_ERROR_RE = /^(.+?)\((\d+),(\d+)\):\s+error\s+(TS\d+):\s+(.+)$/gm;
 
+/** Kill the shell/npx wrapper and every compiler descendant, not just the wrapper. */
+function killCompilerProcessTree(proc: ChildProcess): void {
+  if (!proc.pid) return;
+
+  if (process.platform === 'win32') {
+    const killer = spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    killer.on('error', () => proc.kill('SIGKILL'));
+    return;
+  }
+
+  try {
+    // detached spawn creates a process group containing npx and its children.
+    process.kill(-proc.pid, 'SIGKILL');
+  } catch {
+    proc.kill('SIGKILL');
+  }
+}
+
 async function runTsc(
   cwd: string,
   project?: string,
+  signal?: AbortSignal,
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  throwIfVideoAborted(signal);
   const args = ['tsc', '--noEmit', '--pretty', 'false'];
   if (project) args.push('--project', project);
 
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const proc = spawn('npx', args, {
       cwd,
       shell: true,
+      detached: process.platform !== 'win32',
+      signal,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
     let stdout = '';
     let stderr = '';
+    let settled = false;
+
+    const finish = (callback: () => void): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      callback();
+    };
+    const onAbort = () => {
+      killCompilerProcessTree(proc);
+      try {
+        throwIfVideoAborted(signal);
+      } catch (error) {
+        finish(() => reject(error));
+      }
+    };
 
     proc.stdout.on('data', (d: Buffer) => {
       stdout += d.toString();
@@ -48,22 +91,37 @@ async function runTsc(
     });
 
     const timer = setTimeout(() => {
-      proc.kill('SIGKILL');
-      resolve({ stdout, stderr: stderr + '\n[tsc timed out]', exitCode: 1 });
+      killCompilerProcessTree(proc);
+      finish(() => resolve({ stdout, stderr: stderr + '\n[tsc timed out]', exitCode: 1 }));
     }, TSC_TIMEOUT_MS);
 
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+
     proc.on('close', (code) => {
-      clearTimeout(timer);
-      resolve({ stdout, stderr, exitCode: code ?? 1 });
+      try {
+        throwIfVideoAborted(signal);
+      } catch (error) {
+        finish(() => reject(error));
+        return;
+      }
+      finish(() => resolve({ stdout, stderr, exitCode: code ?? 1 }));
     });
 
     proc.on('error', (err) => {
-      clearTimeout(timer);
-      resolve({
-        stdout,
-        stderr: stderr + `\n[tsc spawn failed: ${err.message}]`,
-        exitCode: 1,
-      });
+      try {
+        throwIfVideoAborted(signal);
+      } catch (error) {
+        finish(() => reject(error));
+        return;
+      }
+      finish(() =>
+        resolve({
+          stdout,
+          stderr: stderr + `\n[tsc spawn failed: ${err.message}]`,
+          exitCode: 1,
+        }),
+      );
     });
   });
 }
@@ -85,14 +143,19 @@ function parseErrors(output: string): TsError[] {
   return errors;
 }
 
-export async function checkStaticFiles(remotionDir: string): Promise<TsValidationResult> {
+export async function checkStaticFiles(
+  remotionDir: string,
+  signal?: AbortSignal,
+): Promise<TsValidationResult> {
+  throwIfVideoAborted(signal);
   const tscPath = path.join(remotionDir, 'node_modules', '.bin', 'tsc');
   if (!existsSync(tscPath) && !existsSync(tscPath + '.cmd')) {
     logger.warn('tsc not found in remotion devDependencies — skipping static TS check');
     return { passed: true, errors: [], rawOutput: '' };
   }
 
-  const { stdout, stderr, exitCode } = await runTsc(remotionDir);
+  const { stdout, stderr, exitCode } = await runTsc(remotionDir, undefined, signal);
+  throwIfVideoAborted(signal);
   const rawOutput = (stdout + '\n' + stderr).trim();
 
   if (exitCode === 0) {
@@ -115,7 +178,9 @@ export async function checkStaticFiles(remotionDir: string): Promise<TsValidatio
 export async function checkGeneratedFiles(
   taskDir: string,
   remotionDir: string,
+  signal?: AbortSignal,
 ): Promise<TsValidationResult> {
+  throwIfVideoAborted(signal);
   const tsconfigPath = path.join(taskDir, 'tsconfig.json');
 
   const baseTsconfig = path.resolve(remotionDir, 'tsconfig.json');
@@ -125,11 +190,14 @@ export async function checkGeneratedFiles(
       rootDir: taskDir.replace(/\\/g, '/'),
     },
     include: ['**/*.ts', '**/*.tsx'],
+    exclude: ['candidates/**', 'stills/**', 'node_modules/**'],
   });
 
   await fs.writeFile(tsconfigPath, tsconfigContent, 'utf-8');
+  throwIfVideoAborted(signal);
 
-  const { stdout, stderr, exitCode } = await runTsc(taskDir, tsconfigPath);
+  const { stdout, stderr, exitCode } = await runTsc(taskDir, tsconfigPath, signal);
+  throwIfVideoAborted(signal);
   const rawOutput = (stdout + '\n' + stderr).trim();
 
   if (exitCode === 0) {

@@ -35,7 +35,44 @@ export type SceneTimelineEntry = {
   narration: string;
   onScreenText?: string;
   durationSec: number;
+  /**
+   * 分镜每拍中点（秒，相对本幕起点，按 focus 去重、最多 4 个）。
+   * 终检在均匀三帧之外再加这些点，否则 1 秒级的短拍永远落在两帧之间，
+   * QA 会把"没抽到"判成"旁白主体没被强调"（task 48 实测）。
+   */
+  beatSamplesSec?: number[];
 };
+
+const TIMELINE_FPS = 30;
+
+/**
+ * 成片终检抽帧/评分口径版本。改抽帧策略（均匀帧→计划拍点中点、场景时间轴来源等）
+ * 或 rubric 后必须递增：checkpoint 里的 finalVerdict 只对生成它的那版口径有效，
+ * 否则旧成片的失败结论会跟同一份代码永久绑定，重试在作者闸门短路（task 48 attempt 20 实测）。
+ */
+export const RENDERED_QA_VERSION = 2;
+
+function planBeatSamples(
+  scenePlan: unknown,
+): number[] | undefined {
+  const beats = (scenePlan as { beats?: unknown })?.beats;
+  if (!Array.isArray(beats)) return undefined;
+  const samples: number[] = [];
+  const seenFocus = new Set<string>();
+  for (const beat of beats) {
+    const span = (beat as { frameSpan?: unknown })?.frameSpan;
+    if (!Array.isArray(span) || span.length < 2) continue;
+    const start = Number(span[0]);
+    const end = Number(span[1]);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+    const focus = String((beat as { focus?: unknown })?.focus ?? '');
+    if (focus && seenFocus.has(focus)) continue;
+    if (focus) seenFocus.add(focus);
+    samples.push((start + end) / 2 / TIMELINE_FPS);
+    if (samples.length >= 4) break;
+  }
+  return samples.length ? samples : undefined;
+}
 
 /** 从渲染 props 的场景数组提取真实时间轴（durationFrames 已是 TTS 调整后的值）。 */
 export function buildSceneTimeline(
@@ -44,6 +81,7 @@ export function buildSceneTimeline(
     narration?: unknown;
     onScreenText?: unknown;
     durationFrames?: unknown;
+    scenePlan?: unknown;
   }>,
 ): SceneTimelineEntry[] {
   return (Array.isArray(scenes) ? scenes : []).map((s) => ({
@@ -51,6 +89,7 @@ export function buildSceneTimeline(
     narration: String(s?.narration || s?.title || ''),
     onScreenText: s?.onScreenText ? String(s.onScreenText) : s?.title ? String(s.title) : undefined,
     durationSec: Math.max(1, (Number(s?.durationFrames) || 180) / 30),
+    beatSamplesSec: planBeatSamples(s?.scenePlan),
   }));
 }
 
@@ -94,12 +133,14 @@ export class VisualQaService {
   }
 
   /** 从 mp4 按给定秒数抽帧，返回 png 绝对路径（与入参同序）。 */
-  async extractFrames(videoPath: string, timesSec: number[], outDir: string): Promise<string[]> {
+  async extractFrames(videoPath: string, timesSec: number[], outDir: string, signal?: AbortSignal): Promise<string[]> {
+    signal?.throwIfAborted();
     const ffmpeg = this.ffmpegPath();
     if (!ffmpeg) throw new Error('ffmpeg not available (ffmpeg-static / FFMPEG_PATH)');
     await fs.mkdir(outDir, { recursive: true });
     const out: string[] = [];
     for (let i = 0; i < timesSec.length; i += 1) {
+      signal?.throwIfAborted();
       const file = path.join(outDir, `frame-${String(i).padStart(2, '0')}.png`);
       await this.runFfmpeg(ffmpeg, [
         '-y',
@@ -112,7 +153,8 @@ export class VisualQaService {
         '-q:v',
         '2',
         file,
-      ]);
+      ], signal);
+      signal?.throwIfAborted();
       out.push(file);
     }
     return out;
@@ -135,19 +177,23 @@ export class VisualQaService {
     ageGroup?: string;
     scenes: SceneQaInput[];
     persistDir?: string;
+    signal?: AbortSignal;
   }): Promise<VisualQaVerdict> {
+    input.signal?.throwIfAborted();
     if (!this.isConfigured) {
       throw new Error('vision model not configured (set LLM_VISION_MODEL)');
     }
     const model = this.llmClient.visionModel as string;
-    const perScene: SceneQaResult[] = [];
-    let framesReviewed = 0;
-
-    for (const scene of input.scenes) {
-      const result = await this.reviewScene(scene, input, model);
-      perScene.push(result);
-      framesReviewed += scene.frames.length;
-    }
+    const configuredConcurrency = Number(process.env.VIDEO_QA_CONCURRENCY);
+    const concurrency =
+      Number.isFinite(configuredConcurrency) && configuredConcurrency >= 1
+        ? Math.min(8, Math.floor(configuredConcurrency))
+        : 3;
+    const perScene = await this.mapWithConcurrency(input.scenes, concurrency, (scene) =>
+      this.reviewScene(scene, input, model, input.signal),
+    );
+    input.signal?.throwIfAborted();
+    const framesReviewed = input.scenes.reduce((sum, scene) => sum + scene.frames.length, 0);
 
     const issues = perScene.flatMap((s) => s.issues);
     const score = perScene.length
@@ -164,12 +210,9 @@ export class VisualQaService {
     };
 
     if (input.persistDir) {
+      input.signal?.throwIfAborted();
       await fs.mkdir(input.persistDir, { recursive: true });
-      await fs.writeFile(
-        path.join(input.persistDir, 'verdict.json'),
-        JSON.stringify(verdict, null, 2),
-        'utf-8',
-      );
+      await this.persistVerdict(input.persistDir, verdict, input.signal);
     }
     this.logger.log(
       `[VisualQa] topic="${input.topic}" score=${score} passed=${verdict.passed} issues=${issues.length} frames=${framesReviewed} model=${model}`,
@@ -182,17 +225,42 @@ export class VisualQaService {
     return path.join(this.repoRoot, 'storage', 'qa', String(taskId));
   }
 
+  private async mapWithConcurrency<T, R>(
+    items: T[],
+    concurrency: number,
+    mapper: (item: T, index: number) => Promise<R>,
+    signal?: AbortSignal,
+  ): Promise<R[]> {
+    const results = new Array<R>(items.length);
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+      while (cursor < items.length) {
+        signal?.throwIfAborted();
+        const index = cursor;
+        cursor += 1;
+        results[index] = await mapper(items[index], index);
+      }
+    });
+    await Promise.all(workers);
+    return results;
+  }
+
   private async reviewScene(
     scene: SceneQaInput,
     ctx: { topic: string; domain?: string; ageGroup?: string },
     model: string,
+    signal?: AbortSignal,
   ): Promise<SceneQaResult> {
+    signal?.throwIfAborted();
     const images = await Promise.all(
-      scene.frames.map(async (f) => ({
-        data: (await fs.readFile(f)).toString('base64'),
-        mimeType: 'image/png',
-      })),
+      scene.frames.map(async (f) => {
+        signal?.throwIfAborted();
+        const data = await fs.readFile(f);
+        signal?.throwIfAborted();
+        return { data: data.toString('base64'), mimeType: 'image/png' };
+      }),
     );
+    signal?.throwIfAborted();
 
     const prompt = [
       `课程主题：${ctx.topic}${ctx.domain ? `（domain=${ctx.domain}）` : ''}`,
@@ -215,14 +283,34 @@ export class VisualQaService {
       4096,
       undefined,
       model,
-      { temperature: 0.2 },
+      { temperature: 0.2, signal },
     );
+    signal?.throwIfAborted();
 
     const parsed = extractJsonObject<Record<string, any>>(response.content ?? '');
     if (!parsed) {
       throw new Error(`VisualQa scene ${scene.sceneId}: vision returned no JSON`);
     }
+    signal?.throwIfAborted();
     return this.sanitizeSceneResult(parsed, scene.sceneId);
+  }
+
+  private async persistVerdict(
+    persistDir: string,
+    verdict: VisualQaVerdict,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const finalPath = path.join(persistDir, 'verdict.json');
+    const tempPath = `${finalPath}.${process.pid}.tmp`;
+    try {
+      signal?.throwIfAborted();
+      await fs.writeFile(tempPath, JSON.stringify(verdict, null, 2), 'utf-8');
+      signal?.throwIfAborted();
+      await fs.rename(tempPath, finalPath);
+    } catch (error) {
+      await fs.rm(tempPath, { force: true }).catch(() => {});
+      throw error;
+    }
   }
 
   private rubricPrompt(): string {
@@ -277,17 +365,34 @@ export class VisualQaService {
     return fromEnv || null;
   }
 
-  private runFfmpeg(bin: string, args: string[]): Promise<void> {
+  private runFfmpeg(bin: string, args: string[], signal?: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
+      signal?.throwIfAborted();
       const child = spawn(bin, args, { windowsHide: true });
+      let settled = false;
+      let killTimer: NodeJS.Timeout | undefined;
+      const finish = (error?: Error) => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener('abort', onAbort);
+        clearTimeout(killTimer);
+        if (error) reject(error);
+        else resolve();
+      };
+      const onAbort = () => {
+        child.kill('SIGTERM');
+        killTimer = setTimeout(() => child.kill('SIGKILL'), 2000);
+        finish(signal?.reason instanceof Error ? signal.reason : new Error('ffmpeg cancelled'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
       let stderr = '';
       child.stderr?.on('data', (c: Buffer | string) => {
         stderr += String(c);
       });
-      child.on('error', reject);
+      child.on('error', (error) => finish(error));
       child.on('close', (code) => {
-        if (code === 0) resolve();
-        else reject(new Error(stderr.trim() || `ffmpeg exited with code ${code}`));
+        if (code === 0) finish();
+        else finish(new Error(stderr.trim() || `ffmpeg exited with code ${code}`));
       });
     });
   }

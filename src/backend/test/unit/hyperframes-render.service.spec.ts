@@ -1,5 +1,12 @@
 import { HyperframesRenderService } from '../../src/modules/learning/hyperframes-render.service';
 import type { VideoGenerationTask } from '../../src/database/entities/video-generation-task.entity';
+import * as childProcess from 'child_process';
+import { EventEmitter } from 'events';
+
+jest.mock('child_process', () => ({
+  ...jest.requireActual('child_process'),
+  spawn: jest.fn(),
+}));
 
 const createTask = (
   overrides?: Partial<Pick<VideoGenerationTask, 'id' | 'cacheKey'>>,
@@ -16,6 +23,36 @@ describe('HyperframesRenderService', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     service = new HyperframesRenderService();
+  });
+
+  it('terminates the render process when its attempt is aborted', async () => {
+    jest.useFakeTimers();
+    const proc: any = new EventEmitter();
+    proc.stdout = new EventEmitter();
+    proc.stderr = new EventEmitter();
+    proc.pid = 1234;
+    proc.killed = false;
+    proc.kill = jest.fn();
+    const spawnMock = childProcess.spawn as jest.Mock;
+    spawnMock.mockReturnValue(proc);
+    const controller = new AbortController();
+
+    try {
+      const render = (service as any).runHyperframesRender(
+        'project-dir',
+        'out.mp4',
+        controller.signal,
+      );
+      const rejected = expect(render).rejects.toThrow('cancelled after deadline');
+      controller.abort();
+      await rejected;
+      expect(spawnMock).toHaveBeenCalled();
+      expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
+      jest.advanceTimersByTime(2000);
+      expect(proc.kill).toHaveBeenCalledWith('SIGKILL');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   // ---------------------------------------------------------------------------

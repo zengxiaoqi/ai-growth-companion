@@ -9,6 +9,7 @@ import {
   inferAnimalFromText,
   inferAnimalVariant,
 } from './animal-subjects.config';
+import { LESSON_NODE_ASSET_FAMILIES } from './lesson-node-assets.config';
 import type { SceneGraph } from './video/scene-graph';
 import type { FigureSpec } from './video/figure-spec';
 import { AssetGenService, stripSvgOuter, type SvgContentBox } from './asset-gen.service';
@@ -146,6 +147,10 @@ export type SceneVisualAssetPlan = {
   qualityScore: number;
 };
 
+export type VisualAssetResolutionOptions = {
+  allowExternalAssets?: boolean;
+};
+
 type ResolveSceneInput = {
   id?: string;
   title?: string;
@@ -234,9 +239,13 @@ export class VisualAssetService {
   async resolveSceneVisualAssets(
     scene: ResolveSceneInput,
     topic: string,
+    signal?: AbortSignal,
+    options: VisualAssetResolutionOptions = {},
   ): Promise<SceneVisualAssetPlan> {
+    signal?.throwIfAborted();
     const requests = this.buildAssetRequests(scene, topic);
-    const resolved = await Promise.all(requests.map((request) => this.resolveAsset(request)));
+    const resolved = await Promise.all(requests.map((request) => this.resolveAsset(request, signal, options)));
+    signal?.throwIfAborted();
     const assets = resolved.filter(Boolean) as VisualAsset[];
     const mainCharacter = assets.find((asset) => asset.kind === 'character');
     const background = assets.find((asset) => asset.kind === 'background');
@@ -336,7 +345,12 @@ export class VisualAssetService {
     return requests;
   }
 
-  private async resolveAsset(request: AssetRequest): Promise<VisualAsset | null> {
+  private async resolveAsset(
+    request: AssetRequest,
+    signal?: AbortSignal,
+    options: VisualAssetResolutionOptions = {},
+  ): Promise<VisualAsset | null> {
+    signal?.throwIfAborted();
     // 明确的外观变体先于模糊别名匹配：白玉蜗牛、条纹蜗牛、缩壳状态都必须
     // 命中各自的本课 SVG，不能因为都含 "snail" 又退回同一张 generic 素材。
     if (request.kind === 'character') {
@@ -367,12 +381,21 @@ export class VisualAssetService {
       if (vector) return vector;
     }
 
+    if (options.allowExternalAssets === false) {
+      const kenney = await this.resolveKenneyAsset(request);
+      if (kenney) return kenney;
+      this.logger.warn(
+        `[resolveAsset] role="${request.role}" unresolved locally — external asset lookup disabled`,
+      );
+      return null;
+    }
+
     this.logger.debug(`[resolveAsset] role="${request.role}" not found locally, trying Openverse`);
 
-    const openverse = await this.resolveOpenverseAsset(request);
+    const openverse = await this.resolveOpenverseAsset(request, signal);
     if (openverse) return openverse;
 
-    const wikimedia = await this.resolveWikimediaAsset(request);
+    const wikimedia = await this.resolveWikimediaAsset(request, signal);
     if (wikimedia) return wikimedia;
 
     const kenney = await this.resolveKenneyAsset(request);
@@ -411,7 +434,7 @@ export class VisualAssetService {
    */
   private resolveExplicitAnimalVariant(subject: string, contextText?: string): string | null {
     const animal = inferAnimalFromText(subject);
-    if (animal?.id !== 'snail') return null;
+    if (!animal) return null;
     const ownVariant = inferAnimalVariant(subject, animal.id);
     const variant =
       ownVariant === 'generic' ? inferAnimalVariant(contextText || '', animal.id) : ownVariant;
@@ -477,61 +500,28 @@ export class VisualAssetService {
   }
 
   /**
-   * 在本地矢量库里按语义找主体。
-   *
-   * 只接受长度 >= 2 的别名，避免「一」「心」这类单字在任意句子里误命中；
-   * 打分用别名长度加权，长别名更具体，因此「大老虎」会赢过「老虎」。
-   * 匹配不到返回 null，由调用方决定回落策略，不做「最相近」的强行兜底。
-   */
-  /**
    * 关系图节点先按“这一张卡在讲什么”选图，再按动物外观选图。
    * 同一个 subject="蜗牛壳" 在“长大 / 花纹 / 缩壳 / 啄裂”四张卡里必须不同；
-   * 只认 subject 会让总结幕四张卡共用一张插画，视觉上无法表达概念差异。
+   * 规则本身在 lesson-node-assets.config.ts 里，加概念只加数据。
    */
   private resolveNodeTeachingAsset(node: SceneGraph['nodes'][number], contextText = ''): string | null {
     const subject = String(node.subject || node.label || '').trim();
     const label = String(node.label || '').trim();
     const nodeSemantics = `${label} ${subject}`;
-    const semantics = `${nodeSemantics} ${contextText}`;
-    const isSnailShellConcept =
-      inferAnimalFromText(subject)?.id === 'snail' ||
-      inferAnimalFromText(label)?.id === 'snail' ||
-      /蜗牛|壳口|壳纹|缩进壳里|snail/i.test(nodeSemantics);
-    if (isSnailShellConcept) {
-      const ownVariant = inferAnimalVariant(nodeSemantics, 'snail');
-      if (ownVariant !== 'generic') return animalVariantAssetPath('snail', ownVariant);
-      // 正在爬行/背负的节点不能被同幕“缩进壳里”的上下文染成缩壳状态。
-      if (/爬|走|背|探头|伸头|crawl|walk|carry/i.test(label)) {
-        return 'assets/lesson/animals/snail-generic.svg';
-      }
-      if (/缩|躲|休息|retract|hide|rest/i.test(label)) {
-        return 'assets/lesson/animals/snail-retracted.svg';
-      }
-      if (/啄裂|裂纹|不安全|crack/i.test(label)) {
-        return 'assets/lesson/animals/snail-shell-cracked.svg';
-      }
-      if (/长大|新壳|一圈比一圈|壳口.*(?:长|大)|grow|new\s+shell/i.test(label)) {
-        return 'assets/lesson/animals/snail-shell-growth.svg';
-      }
-      if (/花纹|螺旋|生长线|spiral|growth\s+line/i.test(label)) {
-        return 'assets/lesson/animals/snail-shell-pattern.svg';
-      }
+    const family = LESSON_NODE_ASSET_FAMILIES.find((item) => item.subject.test(nodeSemantics));
+    if (!family) return null;
+    if (family.variantAnimal) {
+      const ownVariant = inferAnimalVariant(nodeSemantics, family.variantAnimal);
+      if (ownVariant !== 'generic') return animalVariantAssetPath(family.variantAnimal, ownVariant);
     }
-    if (/牵牛花|晨光花|morning\s+glory/i.test(subject)) {
-      const nodeDescribesBud = /花苞|未开|卷曲|螺旋|bud|spiral/i.test(nodeSemantics);
-      const nodeDescribesOpen =
-        /盛开|开放|open\s+flower/i.test(nodeSemantics) && !nodeDescribesBud;
-      const contextDescribesBud = /花苞|未开|卷曲|螺旋|bud|spiral/i.test(contextText);
-      const contextDescribesOpen = /盛开|开放|open\s+flower/i.test(contextText);
-      if (nodeDescribesOpen) return null;
-      if (nodeDescribesBud || (contextDescribesBud && !contextDescribesOpen)) {
-        return 'assets/lesson/objects/morning-glory-bud.svg';
-      }
+    if (family.skipNode && family.skipNode.test(nodeSemantics)) return null;
+    const nodeHit = family.node?.find((rule) => rule.pattern.test(nodeSemantics));
+    if (nodeHit) return nodeHit.asset;
+    if (family.context && !(family.skipContext && family.skipContext.test(contextText))) {
+      const contextHit = family.context.find((rule) => rule.pattern.test(contextText));
+      if (contextHit) return contextHit.asset;
     }
-    if (/羊角|ram(?:'s)?\s+horn/i.test(subject)) {
-      return 'assets/lesson/objects/ram-horn-spiral.svg';
-    }
-    return null;
+    return family.defaultAsset || null;
   }
 
   /**
@@ -543,7 +533,10 @@ export class VisualAssetService {
     graph: SceneGraph,
     topic: string,
     contextText?: string,
+    signal?: AbortSignal,
+    options: VisualAssetResolutionOptions = {},
   ): Promise<Record<string, string>> {
+    signal?.throwIfAborted();
     const icons: Record<string, string> = {};
     const budget = { left: MAX_GEN_PER_CALL };
     await Promise.all(
@@ -576,7 +569,8 @@ export class VisualAssetService {
           icons[node.id] = variant.staticPath;
           return;
         }
-        const resolved = await this.resolveSubjectIcon(node.subject, topic, budget);
+        const resolved = await this.resolveSubjectIcon(node.subject, topic, budget, signal, options);
+        signal?.throwIfAborted();
         if (resolved) {
           icons[node.id] = resolved.src;
           // 生成救回的 miss 仍记一笔（带 rescued 标记）：这是素材库该往哪儿扩的依据
@@ -594,7 +588,14 @@ export class VisualAssetService {
    * （矢量库精确命中 → 生成层），解析结果写回 shape.iconSrc。
    * 解析不到不报错——渲染器画占位圆，几何结构依然成立。
    */
-  async resolveFigureIcons(figure: FigureSpec, topic: string, contextText?: string): Promise<void> {
+  async resolveFigureIcons(
+    figure: FigureSpec,
+    topic: string,
+    contextText?: string,
+    signal?: AbortSignal,
+    options: VisualAssetResolutionOptions = {},
+  ): Promise<void> {
+    signal?.throwIfAborted();
     const icons = figure.shapes.filter((s) => s.kind === 'subjectIcon');
     if (icons.length === 0) return;
     const budget = { left: MAX_GEN_PER_CALL };
@@ -621,7 +622,8 @@ export class VisualAssetService {
           resolved.set(subject, variant.staticPath);
           return;
         }
-        const hit = await this.resolveSubjectIcon(subject, topic, budget);
+        const hit = await this.resolveSubjectIcon(subject, topic, budget, signal, options);
+        signal?.throwIfAborted();
         if (hit) {
           resolved.set(subject, hit.src);
           if (hit.generated) await this.recordAssetMiss(subject, topic, true);
@@ -652,7 +654,10 @@ export class VisualAssetService {
    */
   async loadPropSvg(
     subject: string,
+    signal?: AbortSignal,
+    options: VisualAssetResolutionOptions = {},
   ): Promise<{ markup: string; canvas: number; box?: SvgContentBox } | null> {
+    signal?.throwIfAborted();
     const request: AssetRequest = {
       kind: 'character',
       role: 'graph-node',
@@ -673,8 +678,12 @@ export class VisualAssetService {
       const inline = await this.inlineLocalSvg(local.staticPath);
       if (inline) return inline;
     }
-    if (!this.assetGen?.isEnabled) return null;
-    return this.assetGen.loadSubjectSvg(subject);
+    if (!this.assetGen?.isEnabled || options.allowExternalAssets === false) return null;
+    const generatedSvg = signal
+      ? await this.assetGen.loadSubjectSvg(subject, signal)
+      : await this.assetGen.loadSubjectSvg(subject);
+    signal?.throwIfAborted();
+    return generatedSvg;
   }
 
   private async inlineLocalSvg(
@@ -707,7 +716,10 @@ export class VisualAssetService {
     subject: string,
     topic: string,
     budget: { left: number },
+    signal?: AbortSignal,
+    options: VisualAssetResolutionOptions = {},
   ): Promise<{ src: string; generated: boolean } | null> {
+    signal?.throwIfAborted();
     const base: AssetRequest = {
       kind: 'character',
       role: 'graph-node',
@@ -723,9 +735,13 @@ export class VisualAssetService {
       (await this.resolveVectorAsset({ ...base, kind: 'overlay' }));
     if (hit) return { src: hit.staticPath, generated: false };
 
+    if (options.allowExternalAssets === false) return null;
+
     if (this.assetGen?.isEnabled && budget.left > 0) {
       budget.left -= 1;
-      const generated = await this.assetGen.generateSubjectIcon(subject);
+      const generated = signal
+        ? await this.assetGen.generateSubjectIcon(subject, { signal })
+        : await this.assetGen.generateSubjectIcon(subject);
       if (generated) return { src: generated.staticPath, generated: true };
     } else if (this.assetGen?.isEnabled && budget.left <= 0) {
       this.logger.warn(
@@ -859,7 +875,7 @@ export class VisualAssetService {
     }
   }
 
-  private async resolveOpenverseAsset(request: AssetRequest): Promise<VisualAsset | null> {
+  private async resolveOpenverseAsset(request: AssetRequest, signal?: AbortSignal): Promise<VisualAsset | null> {
     const endpoint =
       process.env.OPENVERSE_IMAGE_API_URL || 'https://api.openverse.engineering/v1/images/';
     const url = new URL(endpoint);
@@ -871,7 +887,7 @@ export class VisualAssetService {
     try {
       let response: Response;
       try {
-        response = await fetch(url);
+        response = await fetch(url, { signal });
       } catch (fetchError: any) {
         throw new Error(
           `network request failed: ${fetchError?.message || 'unknown'}${
@@ -904,8 +920,9 @@ export class VisualAssetService {
         creator: candidate.creator,
         width: Number(candidate.width),
         height: Number(candidate.height),
-      });
+      }, signal);
     } catch (error: any) {
+      signal?.throwIfAborted();
       this.logger.warn(
         `[VisualAssetService] Openverse lookup failed for ${request.role}: ${
           error?.message || 'unknown'
@@ -915,7 +932,7 @@ export class VisualAssetService {
     }
   }
 
-  private async resolveWikimediaAsset(request: AssetRequest): Promise<VisualAsset | null> {
+  private async resolveWikimediaAsset(request: AssetRequest, signal?: AbortSignal): Promise<VisualAsset | null> {
     const url = new URL('https://commons.wikimedia.org/w/api.php');
     url.searchParams.set('action', 'query');
     url.searchParams.set('format', 'json');
@@ -930,7 +947,7 @@ export class VisualAssetService {
     try {
       let response: Response;
       try {
-        response = await fetch(url);
+        response = await fetch(url, { signal });
       } catch (fetchError: any) {
         throw new Error(
           `network request failed: ${fetchError?.message || 'unknown'}${
@@ -962,10 +979,11 @@ export class VisualAssetService {
           creator: metadata?.Artist?.value,
           width,
           height,
-        });
+        }, signal);
       }
       return null;
     } catch (error: any) {
+      signal?.throwIfAborted();
       this.logger.warn(
         `[VisualAssetService] Wikimedia lookup failed for ${request.role}: ${
           error?.message || 'unknown'
@@ -988,7 +1006,9 @@ export class VisualAssetService {
       width?: number;
       height?: number;
     },
+    signal?: AbortSignal,
   ): Promise<VisualAsset | null> {
+    signal?.throwIfAborted();
     if (!this.isAllowedLicense(source.license)) return null;
 
     // Guard against missing/invalid URL early to avoid TypeError in inferExtension
@@ -1026,7 +1046,10 @@ export class VisualAssetService {
     try {
       await fs.access(outputPath);
       const existing = await this.readGeneratedManifestEntry(relativePath);
-      if (existing) return existing;
+      if (existing) {
+        signal?.throwIfAborted();
+        return existing;
+      }
     } catch {
       // download below
     }
@@ -1034,7 +1057,7 @@ export class VisualAssetService {
     try {
       let response: Response;
       try {
-        response = await fetch(source.url);
+        response = await fetch(source.url, { signal });
       } catch (fetchError: any) {
         // Network errors (ECONNREFUSED, ENOTFOUND, DNS failures, etc.)
         // often surface as TypeError from undici/fetch
@@ -1063,7 +1086,9 @@ export class VisualAssetService {
       if (buffer.length < 512) throw new Error('image payload too small');
 
       await fs.mkdir(outputDir, { recursive: true });
+      signal?.throwIfAborted();
       await fs.writeFile(outputPath, buffer);
+      signal?.throwIfAborted();
 
       const asset: VisualAsset = {
         id: `${source.provider}-${key}`,
@@ -1086,6 +1111,7 @@ export class VisualAssetService {
       );
       return asset;
     } catch (error: any) {
+      signal?.throwIfAborted();
       this.logger.warn(
         `[VisualAssetService] asset download failed for ${request.role} (${source.url}): ${
           error?.message || 'unknown'

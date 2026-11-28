@@ -45,10 +45,14 @@ export class CourseGenerationAgentService {
       metadata: {
         contentId: args.contentId,
         domain: args.domain,
+        allowedSkillIds: courseDesignerDefinition.allowedSkills || [],
       },
     };
 
-    const systemPrompt = this.buildSystemPrompt(context);
+    const systemPrompt = this.buildSystemPrompt(
+      context,
+      `生成课程包 ${args.topic} ${args.parentPrompt || ''}`,
+    );
     const messages: LlmMessage[] = [
       {
         role: 'user',
@@ -87,12 +91,19 @@ export class CourseGenerationAgentService {
     return coursePack;
   }
 
-  private buildSystemPrompt(context: AgentContext): string {
+  private buildSystemPrompt(context: AgentContext, input = ''): string {
     let prompt = courseDesignerDefinition.buildSystemPrompt(context);
-    const skills = this.skillRegistry.getSkillsForAgent(courseDesignerDefinition.allowedSkills);
+    const skills = this.skillRegistry.findByIntent(
+      input,
+      courseDesignerDefinition.allowedSkills,
+      context.ageGroup,
+    );
     if (skills.length > 0) {
       prompt = `${prompt}\n\n## Skills\n\n${skills
-        .map((skill) => this.skillExecutor.renderSkillForPrompt(skill.definition))
+        .map((skill) => {
+          skill.ensureContentLoaded?.();
+          return this.skillExecutor.renderSkillForPrompt(skill.definition);
+        })
         .join('\n\n')}`;
     }
     return prompt;

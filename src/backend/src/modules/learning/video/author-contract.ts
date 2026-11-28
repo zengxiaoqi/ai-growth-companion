@@ -327,10 +327,10 @@ const wrap = (text: string, width: number, maxLines = 2): string[] => {
 
 const ScienceBackdrop: React.FC<{ scene: AuthorScene }> = ({ scene }) => scene.backgroundSrc && scene.backgroundSrc.includes("/") ? <image href={staticFile(scene.backgroundSrc)} width="1920" height="1080" preserveAspectRatio="xMidYMid slice" opacity={0.24} /> : null;
 
-type GlyphProps = { shape: string; label: string; tint?: string; sign?: string; accent: string; x: number; y: number; size: number };
+type GlyphProps = { shape: string; label: string; tint?: string; sign?: string; accent: string; x: number; y: number; size: number; baseShape?: string; baseTint?: string; trend?: "expand" | "contract" };
 
 /** 形状家族渲染：只按 plan 给出的 shape 键分派，不从文本里判断主题。 */
-const ShapeGlyph: React.FC<GlyphProps> = ({ shape, label, tint, sign, accent, x, y, size }) => {
+const ShapeGlyph: React.FC<GlyphProps> = ({ shape, label, tint, sign, accent, x, y, size, baseShape, baseTint, trend }) => {
   const s = size;
   const cx = x + s / 2;
   const cy = y + s / 2;
@@ -343,8 +343,22 @@ const ShapeGlyph: React.FC<GlyphProps> = ({ shape, label, tint, sign, accent, x,
     }
     case "ball":
       return <g><circle cx={cx} cy={cy} r={s * 0.4} fill={fill} stroke={stroke} strokeWidth={s * 0.05} /><path d={"M" + (cx - s * 0.4) + " " + cy + " Q" + cx + " " + (cy - s * 0.16) + " " + (cx + s * 0.4) + " " + cy + " M" + (cx - s * 0.34) + " " + (cy + s * 0.18) + " Q" + cx + " " + (cy + s * 0.34) + " " + (cx + s * 0.34) + " " + (cy + s * 0.18)} fill="none" stroke="#FFF" strokeWidth={s * 0.05} /></g>;
-    case "elastic":
-      return <g><rect x={x + s * 0.08} y={cy - s * 0.14} width={s * 0.84} height={s * 0.28} rx={s * 0.14} fill={fill} opacity={0.4} stroke={stroke} strokeWidth={s * 0.045} /><path d={"M" + (x + s * 0.2) + " " + (cy - s * 0.26) + " L" + (x + s * 0.06) + " " + cy + " L" + (x + s * 0.2) + " " + (cy + s * 0.26) + " M" + (x + s * 0.8) + " " + (cy - s * 0.26) + " L" + (x + s * 0.94) + " " + cy + " L" + (x + s * 0.8) + " " + (cy + s * 0.26)} fill="none" stroke={stroke} strokeWidth={s * 0.05} strokeLinecap="round" strokeLinejoin="round" /></g>;
+    case "elastic": {
+      // 动作形必须带着作用对象出现：只有箭头时儿童不知道"什么在被拉长"。
+      // 基线几何按形变方向区分：拉长态更长更细、缩回态更短更粗；不依赖动画进度，
+      // 任意抽帧都能分辨两个状态（连续三轮只靠箭头区分被 QA 拦下）。
+      const squeeze = trend === "contract" ? "scale(0.7 1.12)" : trend === "expand" ? "scale(1.18 0.86)" : "";
+      const baseInner = baseShape && baseShape !== "elastic"
+        ? <ShapeGlyph shape={baseShape} label={label} tint={baseTint || tint} sign={sign} accent={accent} x={x + s * 0.06} y={y + s * 0.1} size={s * 0.88} />
+        : <rect x={x + s * 0.06} y={cy - s * (trend === "contract" ? 0.18 : trend === "expand" ? 0.1 : 0.14)} width={s * (trend === "contract" ? 0.56 : trend === "expand" ? 1 : 0.84)} height={s * (trend === "contract" ? 0.36 : trend === "expand" ? 0.2 : 0.28)} rx={s * 0.14} fill={fill} opacity={0.6} stroke={stroke} strokeWidth={s * 0.045} />;
+      const base = squeeze
+        ? <g transform={"translate(" + cx + " " + cy + ") " + squeeze + " translate(" + (-cx) + " " + (-cy) + ")"}>{baseInner}</g>
+        : baseInner;
+      const arrows = trend === "contract"
+        ? <path d={"M" + (x + s * 0.12) + " " + (cy - s * 0.24) + " L" + (x + s * 0.3) + " " + cy + " L" + (x + s * 0.12) + " " + (cy + s * 0.24) + " M" + (x + s * 0.7) + " " + (cy - s * 0.24) + " L" + (x + s * 0.88) + " " + cy + " L" + (x + s * 0.7) + " " + (cy + s * 0.24)} fill="none" stroke={stroke} strokeWidth={s * 0.05} strokeLinecap="round" strokeLinejoin="round" />
+        : <path d={"M" + (x + s * 0.2) + " " + (cy - s * 0.26) + " L" + (x + s * 0.06) + " " + cy + " L" + (x + s * 0.2) + " " + (cy + s * 0.26) + " M" + (x + s * 0.8) + " " + (cy - s * 0.26) + " L" + (x + s * 0.94) + " " + cy + " L" + (x + s * 0.8) + " " + (cy + s * 0.26)} fill="none" stroke={stroke} strokeWidth={s * 0.05} strokeLinecap="round" strokeLinejoin="round" />;
+      return <g>{base}{arrows}</g>;
+    }
     case "block":
       return <g><rect x={x + s * 0.08} y={y + s * 0.3} width={s * 0.84} height={s * 0.42} rx={s * 0.14} fill={fill} /><path d={"M" + (x + s * 0.26) + " " + (y + s * 0.32) + " L" + (x + s * 0.18) + " " + (y + s * 0.7) + " M" + (x + s * 0.5) + " " + (y + s * 0.32) + " L" + (x + s * 0.42) + " " + (y + s * 0.7) + " M" + (x + s * 0.74) + " " + (y + s * 0.32) + " L" + (x + s * 0.66) + " " + (y + s * 0.7)} stroke="#FFF" strokeWidth={s * 0.05} opacity={0.7} strokeLinecap="round" /></g>;
     case "granules":
@@ -388,12 +402,14 @@ const ShapeGlyph: React.FC<GlyphProps> = ({ shape, label, tint, sign, accent, x,
     case "warning":
       return <g><path d={"M" + cx + " " + (y + s * 0.12) + " L" + (x + s * 0.88) + " " + (y + s * 0.82) + " H" + (x + s * 0.12) + " Z"} fill="#FFF1C7" stroke="#D97706" strokeWidth={s * 0.05} strokeLinejoin="round" /><path d={"M" + cx + " " + (y + s * 0.34) + " V" + (y + s * 0.56)} stroke="#B45309" strokeWidth={s * 0.07} strokeLinecap="round" /><circle cx={cx} cy={y + s * 0.68} r={s * 0.045} fill="#B45309" /></g>;
     case "no-swallow":
-      return <g><path d={"M" + (x + s * 0.12) + " " + cy + " Q" + cx + " " + (y + s * 0.76) + " " + (x + s * 0.88) + " " + cy + " Q" + cx + " " + (y + s * 0.34) + " " + (x + s * 0.12) + " " + cy} fill="#FFD7DF" stroke={stroke} strokeWidth={s * 0.04} /><path d={"M" + (x + s * 0.16) + " " + (y + s * 0.18) + " L" + (x + s * 0.84) + " " + (y + s * 0.82)} stroke={stroke} strokeWidth={s * 0.07} strokeLinecap="round" /></g>;
+      return <g><path d={"M" + (x + s * 0.16) + " " + cy + " Q" + cx + " " + (y + s * 0.72) + " " + (x + s * 0.84) + " " + cy + " Q" + cx + " " + (y + s * 0.38) + " " + (x + s * 0.16) + " " + cy} fill="#FFD7DF" stroke={stroke} strokeWidth={s * 0.05} /><circle cx={cx} cy={cy} r={s * 0.44} fill="none" stroke={stroke} strokeWidth={s * 0.1} /><path d={"M" + (x + s * 0.16) + " " + (y + s * 0.16) + " L" + (x + s * 0.84) + " " + (y + s * 0.84)} stroke={stroke} strokeWidth={s * 0.1} strokeLinecap="round" /></g>;
     case "bin":
       return <g><rect x={x + s * 0.18} y={y + s * 0.24} width={s * 0.64} height={s * 0.62} rx={s * 0.07} fill="#EAF3F5" stroke={stroke} strokeWidth={s * 0.05} /><path d={"M" + (x + s * 0.1) + " " + (y + s * 0.2) + " H" + (x + s * 0.9) + " M" + (x + s * 0.3) + " " + (y + s * 0.34) + " V" + (y + s * 0.75) + " M" + (x + s * 0.5) + " " + (y + s * 0.34) + " V" + (y + s * 0.75) + " M" + (x + s * 0.7) + " " + (y + s * 0.34) + " V" + (y + s * 0.75)} stroke={stroke} strokeWidth={s * 0.06} strokeLinecap="round" /></g>;
     case "label-card":
     default:
-      return <g><rect x={x + s * 0.1} y={y + s * 0.1} width={s * 0.8} height={s * 0.8} rx={s * 0.2} fill={fill} opacity={0.18} /><rect x={x + s * 0.1} y={y + s * 0.1} width={s * 0.8} height={s * 0.8} rx={s * 0.2} fill="none" stroke={fill} strokeWidth={s * 0.045} /><text x={cx} y={cy + s * 0.12} textAnchor="middle" fontSize={s * 0.34} fontWeight={800} fill={fill}>{wrap(label, 1, 1)[0] || "知"}</text></g>;
+      // 词卡是"要读的字"，不是色块：底必须是实底浅色，字必须是深色。
+      // 以前用 tint 半透明底 + 同色文字，叠在背景上等于没写。
+      return <g><rect x={x + s * 0.1} y={y + s * 0.1} width={s * 0.8} height={s * 0.8} rx={s * 0.2} fill="#FFFFFF" opacity={0.92} /><rect x={x + s * 0.1} y={y + s * 0.1} width={s * 0.8} height={s * 0.8} rx={s * 0.2} fill="none" stroke={fill} strokeWidth={s * 0.045} /><text x={cx} y={cy + s * 0.1} textAnchor="middle" fontSize={s * 0.26} fontWeight={800} fill="#203040">{wrap(label, 2, 1)[0] || "知"}</text></g>;
   }
 };
 
@@ -421,7 +437,7 @@ const SignBadge: React.FC<{ sign?: string; x: number; y: number; size: number; a
   return null;
 };
 
-const AssetIcon: React.FC<{ src?: string; label: string; shape: string; tint?: string; sign?: string; accent: string; x: number; y: number; size: number }> = ({ src, label, shape, tint, sign, accent, x, y, size }) => {
+const AssetIcon: React.FC<{ src?: string; label: string; shape: string; tint?: string; sign?: string; accent: string; x: number; y: number; size: number; baseShape?: string; baseTint?: string; trend?: "expand" | "contract" }> = ({ src, label, shape, tint, sign, accent, x, y, size, baseShape, baseTint, trend }) => {
   const [failed, setFailed] = useState(false);
   if (src && src.includes("/") && !failed) {
     return <image href={staticFile(src)} x={x} y={y} width={size} height={size} preserveAspectRatio="xMidYMid meet" onError={() => setFailed(true)} />;
@@ -429,13 +445,29 @@ const AssetIcon: React.FC<{ src?: string; label: string; shape: string; tint?: s
   if (src && !src.includes("/") && /\\p{Extended_Pictographic}/u.test(src)) {
     return <text x={x + size / 2} y={y + size * 0.8} textAnchor="middle" fontSize={size * 0.7}>{src}</text>;
   }
-  return <ShapeGlyph shape={shape} label={label} tint={tint} sign={sign} accent={accent} x={x} y={y} size={size} />;
+  return <ShapeGlyph shape={shape} label={label} tint={tint} sign={sign} accent={accent} x={x} y={y} size={size} baseShape={baseShape} baseTint={baseTint} trend={trend} />;
 };
 
-const EntityLabel: React.FC<{ text: string; x: number; y: number; size: number; color?: string }> = ({ text, x, y, size, color }) => {
-  const lines = wrap(text, size >= 220 ? 6 : 5, 2);
-  const fontSize = Math.max(22, Math.min(40, size * 0.15));
-  return <g>{lines.map((line, index) => <text key={index} x={x} y={y + index * (fontSize + 8)} textAnchor="middle" fontSize={fontSize} fontWeight={800} fill={color || "#203040"} stroke="#FFFFFF" strokeWidth={6} paintOrder="stroke">{line}</text>)}</g>;
+/** 标签排版按可用像素宽度折行，而不是按字形大小猜字数：卡片里 7 个字的
+ * "粉红色·草莓味"应该一行放下，猜字数会把"莓味"折到第二行并溢出卡片。 */
+const labelMetrics = (text: string, size: number, maxWidth?: number): { fontSize: number; lines: string[]; lineHeight: number } => {
+  const fontSize = Math.max(24, Math.min(40, size * 0.155));
+  const maxChars = maxWidth ? Math.max(3, Math.floor(maxWidth / (fontSize * 1.04))) : (size >= 220 ? 6 : 5);
+  return { fontSize, lines: wrap(text, maxChars, 2), lineHeight: fontSize + 8 };
+};
+
+const EntityLabel: React.FC<{ text: string; x: number; y: number; size: number; color?: string; maxWidth?: number }> = ({ text, x, y, size, color, maxWidth }) => {
+  const { fontSize, lines, lineHeight } = labelMetrics(text, size, maxWidth);
+  const widest = lines.reduce((width, line) => Math.max(width, line.length * fontSize * 1.02), 0);
+  const pillW = widest + fontSize * 1.2;
+  const pillTop = y - fontSize * 1.28;
+  const pillH = fontSize * 1.56 + (lines.length - 1) * lineHeight;
+  // 步骤标签会压在树冠、天空等有纹理的背景上，描边字在 22px 仍不够读：
+  // 所有标签统一垫白色圆角底托（底托尺寸按最长行实测，而非猜字数）。
+  return <g>
+    <rect x={x - pillW / 2} y={pillTop} width={pillW} height={pillH} rx={pillH * 0.3} fill="#FFFFFF" opacity={0.94} />
+    {lines.map((line, index) => <text key={index} x={x} y={y + index * lineHeight} textAnchor="middle" fontSize={fontSize} fontWeight={800} fill={color || "#203040"} stroke="#FFFFFF" strokeWidth={6} paintOrder="stroke">{line}</text>)}
+  </g>;
 };
 
 const FocusRing: React.FC<{ cx: number; cy: number; r: number; accent: string; frame: number }> = ({ cx, cy, r, accent, frame }) => {
@@ -472,10 +504,9 @@ const beatTouches = (beat: ScenePlanBeat, entity: ScenePlanEntity): boolean => {
     || (!!entity.label && focus.indexOf(entity.label) >= 0);
 };
 
-const revealFrame = (plan: ScenePlan, entity: ScenePlanEntity): number => {
-  const frames = plan.beats.filter((beat) => beatTouches(beat, entity)).map((beat) => beat.frameSpan[0]);
-  return frames.length ? Math.min.apply(null, frames) : 8;
-};
+const revealFrame = (plan: ScenePlan, entity: ScenePlanEntity): number => (
+  typeof entity.enter === "number" ? entity.enter : 8
+);
 
 const focusEntity = (plan: ScenePlan, frame: number): ScenePlanEntity | undefined => {
   const index = beatIndexAt(plan, frame);
@@ -562,7 +593,7 @@ const EntityView: React.FC<EntityViewProps> = ({ plan, scene, entity, frame, fps
   const focus = focusEntity(plan, frame);
   const state = focus && focus.nodeId === entity.nodeId ? "active" : visitedIds(plan, frame).indexOf(entity.nodeId) >= 0 ? "visited" : "pending";
   const pop = beat && beat.motion === "spring-pop" && state === "active" ? popScale(frame, enter, fps) : 1;
-  const scale = focusScale(frame, state, ageAmplitude("5-6")) * (0.88 + 0.12 * enterK) * pop;
+  const scale = focusScale(frame, state, ageAmplitude("5-6")) * (0.88 + 0.12 * enterK) * pop * (entity.scale || 1);
   const action = actionOf(plan, entity);
   const t = transformFor(action ? action.primitive : undefined, actionProgress(plan, entity, frame));
   const cx = x + size / 2;
@@ -570,7 +601,7 @@ const EntityView: React.FC<EntityViewProps> = ({ plan, scene, entity, frame, fps
   const transform = "translate(" + (cx + t.dx) + " " + (cy + t.dy) + ") scale(" + (scale * t.sx) + " " + (scale * t.sy) + ") rotate(" + t.rot + ") translate(" + (-cx) + " " + (-cy) + ")";
   return <g opacity={enterK * t.alpha}>
     <g transform={transform}>
-      <AssetIcon src={scene.graphIcons ? scene.graphIcons[entity.nodeId] : undefined} label={entity.label} shape={entity.shape} tint={entity.tint} sign={entity.sign} accent={accent} x={x} y={y} size={size} />
+      <AssetIcon src={scene.graphIcons ? scene.graphIcons[entity.nodeId] : undefined} label={entity.label} shape={entity.shape} tint={entity.tint} sign={entity.sign} accent={accent} x={x} y={y} size={size} baseShape={entity.subjectShape} baseTint={entity.subjectTint} trend={entity.trend} />
       <SignBadge sign={entity.sign} x={x} y={y} size={size} accent={accent} />
     </g>
     {state === "active" ? <FocusRing cx={cx} cy={cy} r={size * 0.6} accent={accent} frame={frame} /> : null}
@@ -687,10 +718,13 @@ const GroupStage: React.FC<{ scene: AuthorScene; plan: ScenePlan; frame: number;
         return entities.map((entity, index) => {
           const x = left + cellW * (index % columns) + (cellW - cardW) / 2;
           const y = top + cellH * Math.floor(index / columns) + (cellH - cardH) / 2;
+          const display = entity.detail ? entity.label + "·" + entity.detail : entity.label;
+          const metrics = labelMetrics(display, size, cardW - 48);
+          const labelY = y + cardH - 24 - metrics.lineHeight * (metrics.lines.length - 1);
           return <g key={entity.nodeId}>
             <rect x={x} y={y} width={cardW} height={cardH} rx="36" fill="#FFFFFF" opacity={0.86} />
             <EntityView plan={plan} scene={scene} entity={entity} frame={frame} fps={fps} x={x + (cardW - size) / 2} y={y + (cardH - size) / 2 - 20} size={size} accent={scene.accentColor} showLabel={false} />
-            <EntityLabel text={entity.label} x={x + cardW / 2} y={y + cardH - 26} size={size} />
+            <EntityLabel text={display} x={x + cardW / 2} y={labelY} size={size} maxWidth={cardW - 48} />
           </g>;
         });
       })()}
@@ -713,7 +747,7 @@ const FlowStage: React.FC<{ scene: AuthorScene; plan: ScenePlan; frame: number; 
         const rad = (deg * Math.PI) / 180;
         return { x: center.x + Math.cos(rad) * radius - size / 2, y: center.y + Math.sin(rad) * radius - size / 2 };
       })
-    : entities.map((_entity, index) => ({ x: 210 + (1500 / Math.max(1, entities.length - 1)) * index, y: 400 }));
+    : entities.map((_entity, index) => ({ x: 160 + (1480 / Math.max(1, entities.length - 1)) * index, y: 400 }));
   return <svg width="1920" height="1080" viewBox="0 0 1920 1080" style={{ position: "absolute", inset: 0 }}>
     <ScienceBackdrop scene={scene} />
     <defs><marker id="science-arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path d="M0 0 L12 6 L0 12 Z" fill={scene.accentColor} /></marker></defs>
@@ -730,7 +764,7 @@ const FlowStage: React.FC<{ scene: AuthorScene; plan: ScenePlan; frame: number; 
         const reveal = Math.max(0, Math.min(1, springEnter(frame, revealFrame(plan, entity), fps)));
         return <path key={"edge-" + index} d={"M" + startX + " " + startY + " L" + endX + " " + endY} fill="none" stroke={scene.accentColor} strokeWidth="8" strokeLinecap="round" opacity={reveal * 0.6} markerEnd="url(#science-arrow)" />;
       })}
-      {entities.map((entity, index) => <EntityView key={entity.nodeId} plan={plan} scene={scene} entity={entity} frame={frame} fps={fps} x={points[index].x} y={points[index].y} size={size} accent={scene.accentColor} />)}
+      {entities.map((entity, index) => <EntityView key={entity.nodeId} plan={plan} scene={scene} entity={entity} frame={frame} fps={fps} x={points[index].x} y={points[index].y} size={size} accent={scene.accentColor} showLabel />)}
     </g>
     <CautionChips plan={plan} frame={frame} fps={fps} />
   </svg>;
@@ -797,31 +831,40 @@ const ProcessStage: React.FC<{ scene: AuthorScene; plan: ScenePlan; frame: numbe
   if (!subject) return <HeroStage scene={scene} plan={plan} frame={frame} fps={fps} />;
   const progressValue = actionProgress(plan, subject, frame);
   const t = transformFor(action ? action.primitive : undefined, progressValue);
-  const size = 400;
+  // 单焦点：中央动作光晕只在「焦点就是中央主体」时出现。分步图标被高亮时，
+  // 中央仍挂同心虚线圈会造成双焦点（5-6 岁步骤幕实测）。
+  const subjectFocused = !focus || focus.nodeId === subject.nodeId ? 1 : 0;
+  // 底部 842 起是提示条带（CautionChips），过程轴与分步标签必须收在它上方
+  const size = 360;
   const sx = 760 - size / 2;
-  const sy = 300;
+  const sy = 200;
   const cx = sx + size / 2;
   const cy = sy + size / 2;
-  const axisY = 878;
+  const axisY = 760;
   const others = entities.filter((entity) => entity.nodeId !== subject.nodeId);
   return <svg width="1920" height="1080" viewBox="0 0 1920 1080" style={{ position: "absolute", inset: 0 }}>
     <ScienceBackdrop scene={scene} />
     <defs><marker id="science-arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path d="M0 0 L12 6 L0 12 Z" fill={scene.accentColor} /></marker></defs>
     <g transform={cameraTransform(plan, frame)}>
-      <circle cx={cx} cy={cy} r={size * 0.34} fill="none" stroke={scene.accentColor} strokeWidth="6" strokeDasharray="14 12" opacity={0.45 * (1 - progressValue)} />
-      <circle cx={cx} cy={cy} r={size * 0.62} fill="none" stroke={scene.accentColor} strokeWidth="6" strokeDasharray="14 12" opacity={0.35 + 0.45 * progressValue} />
+      <circle cx={cx} cy={cy} r={size * 0.34} fill="none" stroke={scene.accentColor} strokeWidth="6" strokeDasharray="14 12" opacity={0.45 * (1 - progressValue) * subjectFocused} />
+      <circle cx={cx} cy={cy} r={size * 0.62} fill="none" stroke={scene.accentColor} strokeWidth="6" strokeDasharray="14 12" opacity={(0.35 + 0.45 * progressValue) * subjectFocused} />
       <g transform={"translate(" + (cx + t.dx) + " " + (cy + t.dy) + ") scale(" + t.sx + " " + t.sy + ") rotate(" + t.rot + ") translate(" + (-cx) + " " + (-cy) + ")"} opacity={t.alpha}>
         <AssetIcon src={scene.graphIcons ? scene.graphIcons[subject.nodeId] : undefined} label={subject.label} shape={subject.shape} tint={subject.tint} sign={subject.sign} accent={scene.accentColor} x={sx} y={sy} size={size} />
       </g>
       <SignBadge sign={subject.sign} x={sx} y={sy} size={size} accent={scene.accentColor} />
       <EntityLabel text={subject.label} x={cx} y={sy + size + 44} size={size} />
       <path d={"M260 " + axisY + " H1620"} stroke={scene.accentColor} strokeWidth="8" strokeLinecap="round" opacity={0.35} markerEnd="url(#science-arrow)" />
-      {others.map((entity, index) => {
-        const step = 1560 / Math.max(1, others.length);
-        const x = 260 + step * index + step / 2 - 55;
+      {others.map((entity) => {
+        // 槽位按实体在 plan 里的固定顺序分配，不随焦点变化重排：
+        // 同一个位置的含义必须整幕不变，孩子才记得住三步顺序。
+        const slot = Math.max(0, entities.findIndex((item) => item.nodeId === entity.nodeId));
+        const step = 1560 / Math.max(1, entities.length);
+        const stepSize = 130;
+        const x = 260 + step * slot + step / 2 - stepSize / 2;
         return <g key={entity.nodeId}>
-          <EntityView plan={plan} scene={scene} entity={entity} frame={frame} fps={fps} x={x} y={axisY - 150} size={110} accent={scene.accentColor} showLabel={false} />
-          <EntityLabel text={entity.label} x={x + 55} y={axisY + 40} size={110} />
+          {/* 分步图标垫白底：场景背景有树丛，粉色主体直接压在绿色上几乎看不清 */}
+          <circle cx={x + stepSize / 2} cy={axisY - 170 + stepSize / 2} r={stepSize * 0.72} fill="#FFFFFF" opacity={0.85} />
+          <EntityView plan={plan} scene={scene} entity={entity} frame={frame} fps={fps} x={x} y={axisY - 170} size={stepSize} accent={scene.accentColor} showLabel />
         </g>;
       })}
     </g>
@@ -865,9 +908,9 @@ export const ScienceStage: React.FC<ScienceStageProps> = ({ scene, frame, fps })
 export type SummaryStageProps = { scene: AuthorScene; frame: number; fps: number };
 export const SummaryStage: React.FC<SummaryStageProps> = ({ scene, frame, fps }) => {
   const plan = scene.scenePlan || fallbackPlan(scene);
-  const source = scene.summaryPoints && scene.summaryPoints.length
-    ? scene.summaryPoints.map((point, index) => ({ title: String(point.title || "知识点"), detail: String(point.detail || ""), entity: entityOf(plan, "summary-" + index) }))
-    : stageEntities(plan).map((entity) => ({ title: entity.label, detail: "", entity }));
+  const cardOf = (entity: ScenePlanEntity) => ({ title: entity.label || "知识点", detail: entity.detail || "", entity });
+  const summaryEntities = plan.entities.filter((entity) => entity.role === "summary");
+  const source = summaryEntities.length ? summaryEntities.map(cardOf) : stageEntities(plan).map(cardOf);
   const items = source.slice(0, 6);
   if (!items.length) return <HeroStage scene={scene} plan={plan} frame={frame} fps={fps} />;
   const columns = items.length > 4 ? 3 : 2;
@@ -895,7 +938,7 @@ export const SummaryStage: React.FC<SummaryStageProps> = ({ scene, frame, fps })
       const detailY = y + 108 + (titleLines.length - 1) * 38;
       return <g key={i} opacity={k} transform={"translate(" + (x + width / 2) + " " + (y + height / 2) + ") scale(" + (active ? 1.02 : 0.98) + ") translate(" + (-x - width / 2) + " " + (-y - height / 2) + ")"}>
         <rect x={x} y={y} width={width} height={height} rx="34" fill={active ? "#FFFFFF" : "#FFFFFF"} stroke={scene.accentColor} strokeWidth={active ? 12 : 5} />
-        <AssetIcon src={scene.graphIcons ? scene.graphIcons[item.entity ? item.entity.nodeId : ""] : undefined} label={item.title} shape={item.entity ? item.entity.shape : "label-card"} tint={item.entity ? item.entity.tint : undefined} sign={item.entity ? item.entity.sign : undefined} accent={scene.accentColor} x={x + 22} y={y + (height - iconSize) / 2} size={iconSize} />
+        <AssetIcon src={scene.graphIcons && item.entity ? scene.graphIcons[item.entity.sourceId || item.entity.nodeId] : undefined} label={item.title} shape={item.entity ? item.entity.shape : "label-card"} tint={item.entity ? item.entity.tint : undefined} sign={item.entity ? item.entity.sign : undefined} accent={scene.accentColor} x={x + 22} y={y + (height - iconSize) / 2} size={iconSize} />
         {titleLines.map((line, rowIndex) => <text key={"title-" + rowIndex} x={textX} y={y + 60 + rowIndex * 38} fontSize={columns === 3 ? 34 : 42} fontWeight="800" fill="#203040">{line}</text>)}
         {(item.detail ? wrap(item.detail, columns === 3 ? 11 : 19, rows > 1 ? 4 : 5) : []).map((line, rowIndex) => <text key={rowIndex} x={textX} y={detailY + rowIndex * (columns === 3 ? 33 : 40)} fontSize={columns === 3 ? 26 : 30} fontWeight="600" fill="#405466">{line}</text>)}
       </g>;
@@ -911,36 +954,6 @@ import { PartFocusStage } from "./part-focus";
 import { SceneChrome } from "./scene-chrome";
 import { ScienceStage, SummaryStage } from "./science-stage";
 
-const withSummaryPoints = (scene: AuthorScene): AuthorScene => {
-  if (scene.summaryPoints?.length) return scene;
-  const clauses = String(scene.narration || "").split(/[，。！？；,.!?;]/).map((part) => part.trim()).filter(Boolean);
-  const nodes = scene.sceneGraph?.nodes || [];
-  const used = new Set<string>();
-  const points = nodes.map((node) => {
-    const label = String(node.label || "").trim();
-    const subject = String(node.subject || "").trim();
-    const title = subject && !/^n\\d+$/i.test(subject) ? subject : label && !/^n\\d+$/i.test(label) ? label : "";
-    const terms = [label, subject].filter(Boolean);
-    const detail = clauses.find((clause) => !used.has(clause) && terms.some((term) => clause.includes(term))) || "";
-    if (detail) used.add(detail);
-    return { title: title || "知识点", detail };
-  }).filter((point) => point.title !== "知识点" || Boolean(point.detail));
-  const remaining = clauses
-    .map((clause, index) => ({ clause, index }))
-    .filter((item) => !used.has(item.clause))
-    .filter((item) => item.clause.length >= 5 && !/^(小朋友|今天|接下来|现在|首先|然后|最后|记住|看一看|听一听)/.test(item.clause));
-  const safety = remaining.filter((item) => /安全|不能|不要|别|记得|必须|小心|危险|帮助/.test(item.clause));
-  const anchor = String(scene.topic || scene.title || "");
-  const basePoints = safety.length && points.length >= 4 && points[0] && anchor.includes(points[0].title)
-    ? points.slice(1)
-    : points;
-  const selected = [...safety, ...remaining.filter((item) => !safety.includes(item))]
-    .slice(0, basePoints.length >= 4 ? 3 : 6)
-    .sort((a, b) => a.index - b.index);
-  const extraPoints = selected.map((item) => ({ title: item.clause.slice(0, 12), detail: item.clause.length > 12 ? item.clause : "" }));
-  return { ...scene, summaryPoints: [...basePoints, ...extraPoints].slice(0, 6) };
-};
-
 export const GeneratedLesson: React.FC<AuthorLessonProps> = (props) => {
   const frame = useCurrentFrame();
   let startFrame = 0;
@@ -954,12 +967,11 @@ export const GeneratedLesson: React.FC<AuthorLessonProps> = (props) => {
     <AbsoluteFill style={{ backgroundColor: props.backgroundColor }}>
       {props.scenes.map((scene, index) => {
         const localFrame = frame - starts[index];
-        const summaryScene = withSummaryPoints(scene);
         return (
           <Sequence key={scene.id} from={starts[index]} durationInFrames={scene.durationFrames}>
             <AbsoluteFill>
               {scene.backgroundSrc ? <img src={staticFile(scene.backgroundSrc)} alt="" style={{ position: "absolute", width: "100%", height: "100%", objectFit: "cover", opacity: 0.22 }} /> : null}
-              {scene.partFocus ? <PartFocusStage frame={localFrame} fps={props.fps} part={scene.partFocus.part} callout={scene.partFocus.callout || scene.onScreenText} accent={scene.accentColor} ageGroup={props.ageGroup === "3-4" ? "3-4" : "5-6"} /> : index === finalIndex ? <SummaryStage scene={summaryScene} frame={localFrame} fps={props.fps} /> : <ScienceStage scene={scene} frame={localFrame} fps={props.fps} />}
+              {scene.partFocus ? <PartFocusStage frame={localFrame} fps={props.fps} part={scene.partFocus.part} callout={scene.partFocus.callout || scene.onScreenText} accent={scene.accentColor} ageGroup={props.ageGroup === "3-4" ? "3-4" : "5-6"} /> : index === finalIndex ? <SummaryStage scene={scene} frame={localFrame} fps={props.fps} /> : <ScienceStage scene={scene} frame={localFrame} fps={props.fps} />}
               <SceneChrome title={scene.title} caption={scene.onScreenText} accent={scene.accentColor} progress={localFrame / scene.durationFrames} />
               {scene.narrationSrc ? <Audio src={staticFile(scene.narrationSrc)} /> : null}
             </AbsoluteFill>

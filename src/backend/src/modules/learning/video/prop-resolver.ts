@@ -113,6 +113,7 @@ export function placeholderArt(): PropArtPayload {
 export async function resolveLessonPropArt(
   scenes: Array<{ props?: ScenePropEntry[] }>,
   source?: PropSvgSource,
+  signal?: AbortSignal,
 ): Promise<Map<string, PropArtPayload>> {
   /** id → 首次出现的展示名（生成时用名字，不用 id） */
   const wanted = new Map<string, string>();
@@ -132,6 +133,7 @@ export async function resolveLessonPropArt(
   // 内置的不在这里出图：渲染层有它们（零调用、零时延、且是风格基线）
   const resolved = await Promise.all(
     pending.map(async (id) => {
+      signal?.throwIfAborted();
       const name = wanted.get(id) || id;
       if (!source) return [id, placeholderArt()] as const;
       try {
@@ -151,7 +153,8 @@ export async function resolveLessonPropArt(
           art.anchorY = box.anchorY;
         }
         return [id, art] as const;
-      } catch {
+      } catch (error) {
+        signal?.throwIfAborted();
         return [id, placeholderArt()] as const;
       }
     }),

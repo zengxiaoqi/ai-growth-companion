@@ -29,6 +29,18 @@ export const TRANSFORM_PRIMITIVES = [
 
 export type TransformPrimitive = (typeof TRANSFORM_PRIMITIVES)[number];
 
+/**
+ * 形变方向：渲染端据此选基线几何，而不是只靠动画进度区分状态。
+ * 「拉长」「缩回」是同一主体的两个状态，若两个占位卡都从同一中性形状起步，
+ * 任意一帧抽出来都可能长得一样（task 48 scene-4 连续三轮 QA 都命中）。
+ */
+export const PRIMITIVE_TRENDS: Partial<Record<TransformPrimitive, 'expand' | 'contract'>> = {
+  grow: 'expand',
+  stretch: 'expand',
+  shrink: 'contract',
+  compress: 'contract',
+};
+
 export type VerbPrimitiveRule = {
   primitive: TransformPrimitive;
   pattern: RegExp;

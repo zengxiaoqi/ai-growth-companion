@@ -16,6 +16,7 @@ import { Repository } from 'typeorm';
 import { Content } from '../../database/entities/content.entity';
 import {
   VideoGenerationTask,
+  type VideoGenerationStage,
   type VideoRenderEngine,
 } from '../../database/entities/video-generation-task.entity';
 import { suggestTemplateByDomain } from '../../animations/animation-templates';
@@ -34,6 +35,15 @@ import {
 } from './visual-qa.service';
 import { VideoParamRepairService } from './video-param-repair.service';
 import { AgentRemotionService } from './agent-remotion.service';
+import {
+  FINAL_OUTPUT_RESERVE_MS,
+  VideoBudget,
+  VideoDeadlineError,
+  VideoStageError,
+  engineBudgetEstimate,
+  isDeadlineError,
+  throwIfVideoAborted,
+} from './video-reliability';
 import { hasThreeMotionCue } from './video/scene-interaction';
 import { assertTopicSpecificScienceFacts, ScienceFactGateError } from './science-fact-guards';
 import { isWorkerActive, markWorkerInactive, onWorkerActivated } from '../../common/instance-guard';
@@ -68,6 +78,25 @@ class VideoQaGateError extends Error {
     this.name = 'VideoQaGateError';
   }
 }
+
+class VideoPreflightError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'VideoPreflightError';
+  }
+}
+
+class VideoAttemptSupersededError extends Error {
+  constructor(taskId: number) {
+    super(`video task ${taskId} attempt was superseded before cache publication`);
+    this.name = 'VideoAttemptSupersededError';
+  }
+}
+
+type PreparedVideoCacheFile = {
+  tempPath: string;
+  targetPath: string;
+};
 
 /**
  * 渲染器语法版本，参与缓存 key 计算。
@@ -117,6 +146,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
   private workerBusy = false;
   private cleanupTick = 0;
   private lastInactiveWarnAt = 0;
+  private readonly attemptSignals = new WeakMap<VideoGenerationTask, AbortController>();
 
   private readonly pollIntervalMs = this.toInt(
     process.env.VIDEO_TASK_POLL_INTERVAL_MS,
@@ -282,11 +312,11 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         .update(VideoGenerationTask)
         .set({
           status: 'pending',
+          stage: 'queued',
+          attemptToken: null,
           progress: 0,
           errorMessage: null,
-          // 被中断的尝试不额外加罚：超预算的计数拉回预算线，保证复活后还有
-          // 一次机会；若再失败则走正常失败路径终结，不会无限重试。
-          attemptCount: () => `MIN(attemptCount, ${this.maxRetries})`,
+          errorCode: null,
         } as any)
         .where(
           "status = 'processing' OR (status = 'failed' AND errorMessage LIKE 'Server restarted during processing%')",
@@ -487,19 +517,33 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Only failed tasks can be retried');
     }
 
-    const content = await this.contentRepo.findOne({
+    const existingPayload = task.requestPayload;
+    const hasPersistedStoryboard = Boolean(
+      existingPayload?.__storyboard?.scenes?.length ||
+      existingPayload?.visualStory?.scenes?.length ||
+      existingPayload?.videoLesson?.shots?.length,
+    );
+    const content = hasPersistedStoryboard ? null : await this.contentRepo.findOne({
       where: { id: task.contentId },
     });
-    if (!content) throw new NotFoundException('Content not found');
-    const payload = this.ensureWhiteboardPayload(
-      this.syncVideoPayloadFromWatchScene(this.buildPackPayloadFromContent(content)),
-    );
+    if (!hasPersistedStoryboard && !content) throw new NotFoundException('Content not found');
+    const payload = hasPersistedStoryboard
+      ? this.ensureWhiteboardPayload(existingPayload)
+      : this.ensureWhiteboardPayload(
+        this.syncVideoPayloadFromWatchScene(this.buildPackPayloadFromContent(content)),
+      );
     task.requestPayload = payload;
-    task.cacheKey = await this.computeCacheKey(content, payload);
+    task.cacheKey = hasPersistedStoryboard && task.cacheKey
+      ? task.cacheKey
+      : await this.computeCacheKey(content, payload);
 
     task.status = 'pending';
+    task.stage = 'queued';
     task.progress = 0;
     task.errorMessage = null;
+    task.errorCode = null;
+    // Preserve attempt history; the next claim allocates a fresh budget and token.
+    task.attemptToken = null;
     task.localVideoPath = null;
     task.sourceVideoUrl = null;
     task.providerTaskId = null;
@@ -508,8 +552,11 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     task.expiresAt = null;
     task.approvalStatus = 'pending_approval';
     task.rejectionReason = null;
-    // Reset attempt count so it gets full retry budget
-    task.attemptCount = 0;
+    task.qaScore = null;
+    task.qaPassed = null;
+    task.qaRounds = 0;
+    task.qaEvidence = null;
+    task.actualEngine = null;
     await this.taskRepo.save(task);
     this.logger.log(`Video task retried: taskId=${taskId}, contentId=${task.contentId}`);
     return task;
@@ -524,6 +571,65 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     }
     const resolvedPath = path.resolve(task.localVideoPath);
     return fs.readFile(resolvedPath);
+  }
+
+  private async updateTaskAttempt(
+    task: VideoGenerationTask,
+    patch: Record<string, any>,
+  ): Promise<boolean> {
+    if (!task.attemptToken) {
+      const result = await this.taskRepo.update(task.id, patch);
+      const updated = result?.affected !== 0;
+      if (updated) Object.assign(task, patch);
+      return updated;
+    }
+    const result = await this.taskRepo
+      .createQueryBuilder()
+      .update(VideoGenerationTask)
+      .set(patch)
+      .where('id = :id AND attemptToken = :attemptToken AND status = :status', {
+        id: task.id,
+        attemptToken: task.attemptToken,
+        status: 'processing',
+      })
+      .execute();
+    const updated = Boolean(result.affected);
+    if (updated) Object.assign(task, patch);
+    return updated;
+  }
+
+  private throwIfAborted(task: VideoGenerationTask): void {
+    throwIfVideoAborted(this.attemptSignals.get(task)?.signal);
+  }
+
+  private logEvent(
+    task: VideoGenerationTask,
+    phase: string,
+    fields: Record<string, unknown> = {},
+  ): void {
+    const startedAt = task.startedAt ? new Date(task.startedAt).getTime() : Date.now();
+    this.logger.log(JSON.stringify({
+      event: 'video_task',
+      taskId: task.id,
+      attemptToken: task.attemptToken || null,
+      engine: task.renderEngine || null,
+      phase,
+      elapsedMs: Date.now() - startedAt,
+      ...fields,
+    }));
+  }
+
+  private videoErrorCode(error: any): string {
+    if (isDeadlineError(error)) return 'deadline_exceeded';
+    if (error instanceof VideoStageError) return error.code;
+    if (error instanceof VideoQaGateError || error instanceof ScienceFactGateError) {
+      return 'qa_failed';
+    }
+    if (error instanceof VideoPreflightError) {
+      return 'preflight_failed';
+    }
+    if (error?.name === 'VideoPreflightError') return 'preflight_failed';
+    return 'render_failed';
   }
 
   /**
@@ -580,14 +686,22 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       `[processQueue] claiming taskId=${pending.id}, contentId=${pending.contentId}, engine=${pending.renderEngine}, attempt=${pending.attemptCount}`,
     );
 
+    const attemptToken = randomUUID();
     const claimResult = await this.taskRepo
       .createQueryBuilder()
       .update(VideoGenerationTask)
       .set({
         status: 'processing',
+        stage: 'storyboard',
+        attemptToken,
         progress: 5,
         startedAt: new Date(),
         attemptCount: () => 'attemptCount + 1',
+        qaScore: null,
+        qaPassed: null,
+        qaRounds: 0,
+        qaEvidence: null,
+        actualEngine: null,
       } as any)
       .where('id = :id AND status = :status', {
         id: pending.id,
@@ -606,6 +720,8 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     this.logger.log(`Video task processing: taskId=${task.id}, attempt=${task.attemptCount}`);
 
     try {
+      const controller = new AbortController();
+      this.attemptSignals.set(task, controller);
       const payload = task.requestPayload || {};
       this.logger.debug(
         `[processQueue] taskId=${task.id} payload: topic="${payload.topic || ''}", visualStory.scenes=${Array.isArray(payload?.visualStory?.scenes) ? payload.visualStory.scenes.length : 0}, videoLesson.shots=${Array.isArray(payload?.videoLesson?.shots) ? payload.videoLesson.shots.length : 0}`,
@@ -613,43 +729,58 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       const { buffer, providerTaskId, sourceVideoUrl } = await this.withTaskDeadline(
         this.generateVideoBuffer(task, payload),
         task,
+        controller,
       );
-      const localPath = await this.writeVideoToCache(task.cacheKey, buffer);
+      this.throwIfAborted(task);
+      const stillOwnsAttempt = await this.updateTaskAttempt(task, {
+        stage: 'finalizing',
+        progress: 99,
+      });
+      if (!stillOwnsAttempt) throw new VideoAttemptSupersededError(task.id);
+      const prepared = await this.prepareVideoToCache(task, buffer);
       const now = new Date();
       const expiresAt = new Date(now.getTime() + this.cacheTtlHours * 3600 * 1000);
-
-      // 用定向 update 而非 save(task)：task 实体是生成前加载的旧快照，生成期间
-      // generateByAgentRemotion/generateByDynamicRemotion 经 .update() 写入的
-      // actualEngine/qaScore/qaPassed/qaRounds 只在 DB 行上，旧实体里仍是 null。
-      // save(task) 会把这些字段一并写回 null，覆盖掉引擎命中与 QA 结果。
-      await this.taskRepo.update(task.id, {
-        status: 'completed',
-        progress: 100,
+      const localPath = await this.publishPreparedVideo(task, prepared, {
         providerTaskId: providerTaskId || task.providerTaskId,
         sourceVideoUrl: sourceVideoUrl || task.sourceVideoUrl,
-        localVideoPath: localPath,
-        errorMessage: null,
         completedAt: now,
         expiresAt,
-        approvalStatus: task.approvalStatus || 'pending_approval',
-      } as any);
+      });
       this.logger.log(
         `Video task completed: taskId=${task.id}, size=${buffer.length} bytes, path=${localPath}, provider=${task.provider}`,
       );
     } catch (error: any) {
-      // 超时任务不自动重排队：底层请求还在跑，立刻重领会造成同一任务两个并发
-      // 渲染写同一个输出文件。交回给用户判定（retryTask 会重置 attemptCount）。
-      const isDeadline = error?.name === 'VideoTaskDeadlineError';
+      this.attemptSignals.get(task)?.abort();
+      // 超时和结构性质量失败不自动重排队：底层请求可能仍在跑，立即重领会造成
+      // 同一任务两个并发渲染。交回给用户判定，重试会生成新的 attemptToken。
+      const isDeadline = isDeadlineError(error);
+      const isSuperseded = error instanceof VideoAttemptSupersededError;
       const isQaGateFailure = error instanceof VideoQaGateError;
+      const isPreflightFailure = error instanceof VideoPreflightError;
+      const isTerminalStageFailure =
+        error instanceof VideoStageError &&
+        (!error.retryable ||
+          ['authoring_no_valid_candidate', 'authoring_timeout_with_candidate', 'authoring_failed', 'budget_exhausted', 'preflight_failed', 'qa_failed'].includes(error.code));
       const canRetry =
-        !isDeadline && !isQaGateFailure && (task.attemptCount || 0) <= this.maxRetries;
-      await this.taskRepo.update(task.id, {
+        !isDeadline &&
+        !isSuperseded &&
+        !isQaGateFailure &&
+        !isPreflightFailure &&
+        !isTerminalStageFailure &&
+        (task.attemptCount || 0) <= this.maxRetries;
+      const errorCode = this.videoErrorCode(error);
+      await this.updateTaskAttempt(task, {
         status: canRetry ? 'pending' : 'failed',
+        stage: canRetry ? 'queued' : 'failed',
+        attemptToken: canRetry ? null : task.attemptToken,
         progress: 0,
-        errorMessage: String(error?.message || 'video generation failed').slice(0, 500),
+        errorMessage: canRetry
+          ? null
+          : String(error?.message || 'video generation failed').slice(0, 500),
+        errorCode: canRetry ? null : errorCode,
       } as any);
       this.logger.warn(
-        `Video task ${canRetry ? 're-queued' : 'failed'}: taskId=${task.id}, attempt=${task.attemptCount}, maxRetries=${this.maxRetries}, message=${error?.message}`,
+        `Video task ${canRetry ? 're-queued' : 'failed'}: taskId=${task.id}, attempt=${task.attemptCount}, maxRetries=${this.maxRetries}, errorCode=${errorCode}, message=${error?.message}`,
       );
       if (error?.stack) {
         this.logger.debug(
@@ -660,25 +791,32 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * 给单个出片任务套总预算，超时抛出可识别的错误。
-   *
-   * 注意：这里不真中断底层工作（Remotion/ffmpeg 子进程不响应 AbortSignal），
-   * 只是让队列不再等它。底层晚些时候可能仍会更新 progress/completed —— 那属于
-   * "其实渲出来了"的正常结果，比让 worker 永久占住好。
+   * 给单个出片任务套总预算，超时抛出可识别的错误并取消当前尝试。
+   * 底层 Promise 可能无法立即退出，但 attemptToken 会阻止它继续写回任务状态。
    */
-  private async withTaskDeadline<T>(work: Promise<T>, task: VideoGenerationTask): Promise<T> {
+  private async withTaskDeadline<T>(
+    work: Promise<T>,
+    task: VideoGenerationTask,
+    controller: AbortController,
+  ): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
+    const budget = VideoBudget.fromTask(task, this.taskDeadlineMs);
+    const remainingMs = budget.remainingMs();
+    if (remainingMs <= 0) {
+      controller.abort(new VideoDeadlineError(`video task ${task.id} deadline already exceeded`));
+      throw new VideoDeadlineError(`video task ${task.id} deadline already exceeded`);
+    }
     try {
       return await Promise.race([
         work,
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
-            const err = new Error(
+            const err = new VideoDeadlineError(
               `video task ${task.id} exceeded ${Math.round(this.taskDeadlineMs / 60000)}min deadline`,
             );
-            err.name = 'VideoTaskDeadlineError';
+            controller.abort(err);
             reject(err);
-          }, this.taskDeadlineMs);
+          }, remainingMs);
         }),
       ]);
     } finally {
@@ -738,7 +876,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         try {
           // Bump progress from 5 to 8 so the frontend knows the agent is running
           try {
-            await this.taskRepo.update(task.id, { progress: 8 });
+            await this.updateTaskAttempt(task, { progress: 8, stage: 'storyboard' });
           } catch {}
 
           const agentResult = await this.videoGenerationAgent.generateViaAgent({
@@ -748,6 +886,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
             contentId: task.contentId,
             childId: task.childId,
             payload,
+            signal: this.attemptSignals.get(task)?.signal,
           });
 
           this.logger.log(
@@ -772,13 +911,19 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
             }
             // storyboard 断点：写回 requestPayload，重启/中断后的重试免跑分镜 agent
             try {
-              await this.taskRepo.update(task.id, { requestPayload: enrichedPayload } as any);
+              await this.updateTaskAttempt(task, { requestPayload: enrichedPayload } as any);
             } catch {}
             // Fall through to render the enriched payload via existing engines
             return this.generateVideoBufferWithEngines(task, enrichedPayload);
           }
         } catch (error: any) {
-          if (error instanceof VideoQaGateError || error instanceof ScienceFactGateError) {
+          if (
+            isDeadlineError(error) ||
+            error instanceof VideoQaGateError ||
+            error instanceof ScienceFactGateError ||
+            error instanceof VideoPreflightError ||
+            (error instanceof VideoStageError && !error.retryable)
+          ) {
             throw error;
           }
           this.logger.warn(
@@ -791,6 +936,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
               topic,
               payload?.domain,
               payload?.ageGroup,
+              this.attemptSignals.get(task)?.signal,
             );
             if (fallbackStoryboard) {
               this.logger.log(
@@ -802,14 +948,16 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
                 { passed: true, score: 70 },
               );
               try {
-                await this.taskRepo.update(task.id, { requestPayload: enrichedPayload } as any);
+                await this.updateTaskAttempt(task, { requestPayload: enrichedPayload } as any);
               } catch {}
               return this.generateVideoBufferWithEngines(task, enrichedPayload);
             }
           } catch (fallbackError: any) {
             if (
+              isDeadlineError(fallbackError) ||
               fallbackError instanceof VideoQaGateError ||
-              fallbackError instanceof ScienceFactGateError
+              fallbackError instanceof ScienceFactGateError ||
+              fallbackError instanceof VideoPreflightError
             ) {
               throw fallbackError;
             }
@@ -840,7 +988,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
 
     const enriched = {
       ...payload,
-      topic: storyboard.topic || payload.topic,
+      topic: payload.topic || storyboard.topic,
       __storyboard: storyboard,
       __storyboardQuality: quality || null,
       visualStory: {
@@ -1070,12 +1218,28 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         generatedStoryboard: storyboard,
       };
 
-      await this.contentRepo.update(contentId, {
+      const patch = {
         content: lessonContent,
         title,
         subtitle: lessonContent.summary,
         domain: lessonContent.domain,
-      });
+      };
+      if (task.attemptToken) {
+        await this.contentRepo
+          .createQueryBuilder()
+          .update(Content)
+          .set(patch)
+          .where('id = :contentId', { contentId })
+          .andWhere(
+            'EXISTS (SELECT 1 FROM video_generation_tasks vt ' +
+              'WHERE vt.id = :taskId AND vt.attemptToken = :attemptToken ' +
+              'AND vt.status = :status)',
+            { taskId: task.id, attemptToken: task.attemptToken, status: 'processing' },
+          )
+          .execute();
+      } else {
+        await this.contentRepo.update(contentId, patch);
+      }
       this.logger.log(
         `[persistStoryboardToContent] contentId=${contentId}, scenes=${scenes.length}`,
       );
@@ -1097,21 +1261,36 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     sourceVideoUrl?: string | null;
   }> {
     payload = this.ensureWhiteboardPayload(this.ensureTopicAlignedVideoPayload(payload));
+    await this.updateTaskAttempt(task, {
+      stage: 'assets',
+      progress: Math.max(8, task.progress || 0),
+    });
     await this.persistStoryboardToContent(task, payload);
     const requestedEngine = this.normalizeRenderEngine(task.renderEngine);
     const engineOrder = this.resolveEngineOrder(requestedEngine, payload);
     const errors: string[] = [];
+    let engineAttempts = 0;
+    const budget = VideoBudget.fromTask(task, this.taskDeadlineMs);
 
     this.logger.log(
       `[generateVideoBuffer] taskId=${task.id}, requestedEngine=${requestedEngine}, engineOrder=[${engineOrder.join(',')}], topic="${payload?.topic || ''}"`,
     );
 
     for (const engine of engineOrder) {
+      this.throwIfAborted(task);
+      if (engine === 'agent-remotion' && !this.agentRemotion?.isAvailable) continue;
+      if (engineAttempts >= 2) {
+        throw new VideoStageError('render_failed', `fallback chain stopped after one fallback: ${errors.join(' | ')}`);
+      }
+      budget.assertRemaining(engineBudgetEstimate(engine) + FINAL_OUTPUT_RESERVE_MS, `engine ${engine}`);
+      engineAttempts += 1;
+      this.logEvent(task, 'engine_start', { engine, remainingMs: budget.remainingMs(), estimateMs: engineBudgetEstimate(engine) });
       this.logger.log(`[generateVideoBuffer] taskId=${task.id} trying engine: ${engine}`);
+      await this.updateTaskAttempt(task, { stage: engine === 'agent-remotion' ? 'authoring' : 'rendering' });
       const engineStart = Date.now();
       try {
         if (engine === 'agent-remotion') {
-          await this.taskRepo.update(task.id, {
+          await this.updateTaskAttempt(task, {
             provider: this.resolveProviderName('agent-remotion'),
             renderEngine: task.renderEngine || requestedEngine,
           } as any);
@@ -1130,7 +1309,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         }
 
         if (engine === 'dynamic-remotion') {
-          await this.taskRepo.update(task.id, {
+          await this.updateTaskAttempt(task, {
             provider: this.resolveProviderName('dynamic-remotion'),
             renderEngine: task.renderEngine || requestedEngine,
           } as any);
@@ -1149,7 +1328,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         }
 
         if (engine === 'hyperframes') {
-          await this.taskRepo.update(task.id, {
+          await this.updateTaskAttempt(task, {
             provider: this.resolveProviderName('hyperframes'),
             renderEngine: task.renderEngine || requestedEngine,
           } as any);
@@ -1168,7 +1347,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         }
 
         if (engine === 'dsh') {
-          await this.taskRepo.update(task.id, {
+          await this.updateTaskAttempt(task, {
             provider: this.resolveProviderName('dsh'),
             renderEngine: task.renderEngine || requestedEngine,
           } as any);
@@ -1198,7 +1377,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         }
 
         if (engine === 'remotion') {
-          await this.taskRepo.update(task.id, {
+          await this.updateTaskAttempt(task, {
             provider: this.resolveProviderName('remotion'),
             renderEngine: task.renderEngine || requestedEngine,
           } as any);
@@ -1220,7 +1399,25 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
           continue;
         }
       } catch (error: any) {
-        if (error instanceof VideoQaGateError || error instanceof ScienceFactGateError) {
+        this.logEvent(task, 'engine_failed', {
+          engine,
+          elapsedMs: Date.now() - engineStart,
+          remainingMs: budget.remainingMs(),
+          errorCode: this.videoErrorCode(error),
+        });
+        if (isDeadlineError(error)) throw error;
+        if (
+          error instanceof VideoStageError &&
+          (!error.retryable ||
+            ['authoring_no_valid_candidate', 'authoring_timeout_with_candidate', 'authoring_failed', 'budget_exhausted', 'preflight_failed', 'qa_failed'].includes(error.code))
+        ) {
+          throw error;
+        }
+        if (
+          error instanceof VideoQaGateError ||
+          error instanceof ScienceFactGateError ||
+          error instanceof VideoPreflightError
+        ) {
           throw error;
         }
         const reason = `${engine}: ${error?.message || 'unknown'}`;
@@ -1232,28 +1429,42 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     }
 
     // Keep previous fallback chain for compatibility.
-    const thirdPartyEnabled = this.isThirdPartyEnabled();
+    const thirdPartyEnabled = this.isThirdPartyEnabled() && engineAttempts < 2;
     if (thirdPartyEnabled) {
+      budget.assertRemaining(engineBudgetEstimate('third-party') + FINAL_OUTPUT_RESERVE_MS, 'third-party');
+      engineAttempts += 1;
       this.logger.log(`[generateVideoBuffer] taskId=${task.id} trying third-party provider`);
       try {
-        await this.taskRepo.update(task.id, {
+        await this.updateTaskAttempt(task, {
           provider: this.resolveProviderName('auto'),
         } as any);
         const thirdParty = await this.generateByThirdParty(task, payload);
         return thirdParty;
       } catch (error: any) {
+        if (isDeadlineError(error)) throw error;
+        if (
+          error instanceof VideoStageError &&
+          (!error.retryable ||
+            ['authoring_no_valid_candidate', 'authoring_timeout_with_candidate', 'authoring_failed', 'budget_exhausted', 'preflight_failed', 'qa_failed'].includes(error.code))
+        ) {
+          throw error;
+        }
         const reason = `third-party: ${error?.message || 'unknown'}`;
         errors.push(reason);
         this.logger.warn(`Third-party video generation failed: ${reason}`);
       }
     }
 
-    this.logger.log(
-      `[generateVideoBuffer] taskId=${task.id} trying local fallback (aiService.renderTeachingVideoFromPack)`,
-    );
+    if (engineAttempts >= 2) {
+      throw new VideoStageError('render_failed', `all allowed engines failed: ${errors.join(' | ')}`);
+    }
+    budget.assertRemaining(5 * 60 * 1000, 'local fallback');
+    engineAttempts += 1;
+    this.logEvent(task, 'engine_start', { engine: 'local-fallback', remainingMs: budget.remainingMs() });
+    this.logger.log(`[generateVideoBuffer] taskId=${task.id} trying local fallback`);
     const localBuffer = await this.aiService.renderTeachingVideoFromPack(payload);
     if (localBuffer) {
-      await this.taskRepo.update(task.id, {
+      await this.updateTaskAttempt(task, {
         provider: this.resolveProviderName('auto'),
       } as any);
       this.logger.log(
@@ -1284,13 +1495,53 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     this.logger.log(
       `[generateByHyperframes] taskId=${task.id} starting render, topic="${topic}", domain="${payload?.domain || 'unknown'}"`,
     );
-    return this.hyperframesRender.renderLessonVideo(task, payload, async (percent: number) => {
-      try {
-        await this.taskRepo.update(task.id, {
-          progress: Math.max(10, Math.min(95, percent)),
-        });
-      } catch {}
-    });
+    return this.hyperframesRender.renderLessonVideo(
+      task,
+      payload,
+      async (percent: number) => {
+        try {
+          await this.updateTaskAttempt(task, {
+            progress: Math.max(10, Math.min(95, percent)),
+          });
+        } catch {}
+      },
+      this.attemptSignals.get(task)?.signal,
+    );
+  }
+
+  private attemptOutputPath(task: VideoGenerationTask, suffix: string): string {
+    const attempt = task.attemptToken || `${task.id}-${task.attemptCount || 0}`;
+    return path.join(this.storageDir, `${task.cacheKey}-${attempt}-${suffix}`);
+  }
+
+  private assertRemainingBudget(task: VideoGenerationTask): void {
+    const startedAt = task.startedAt ? new Date(task.startedAt).getTime() : Date.now();
+    const remainingMs = this.taskDeadlineMs - (Date.now() - startedAt);
+    const minimumMs = this.toInt(
+      process.env.VIDEO_QA_REPAIR_MIN_BUDGET_MS,
+      2 * 60 * 1000,
+      30 * 1000,
+      this.taskDeadlineMs,
+    );
+    if (remainingMs < minimumMs) {
+      throw new VideoQaGateError(
+        `insufficient budget for QA repair: remaining=${Math.max(0, Math.round(remainingMs / 1000))}s required=${Math.round(minimumMs / 1000)}s`,
+      );
+    }
+  }
+
+  private shouldAdoptRepair(original: VisualQaVerdict, repaired: VisualQaVerdict): boolean {
+    if (repaired.passed && !original.passed) return true;
+    if (repaired.score < original.score) return false;
+    const originalBlockers = new Set(
+      original.issues
+        .filter((issue) => issue.severity === 'blocker')
+        .map((issue) => `${issue.sceneId}|${issue.issue}`),
+    );
+    return !repaired.issues.some(
+      (issue) =>
+        issue.severity === 'blocker' && !originalBlockers.has(`${issue.sceneId}|${issue.issue}`),
+    );
   }
 
   private qaGateMode(): 'off' | 'warn' | 'block' {
@@ -1300,14 +1551,23 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     return mode === 'off' || mode === 'warn' ? mode : 'block';
   }
 
+  private isQaVerdictAccepted(verdict: VisualQaVerdict | null, engine: string): boolean {
+    return verdict?.passed === true && (
+      engine !== 'agent-remotion' || !verdict.issues.some((issue) => issue.severity === 'major')
+    );
+  }
+
   private enforceQaGate(verdict: VisualQaVerdict | null, engine: string): void {
     const mode = this.qaGateMode();
     if (mode === 'off') return;
     if (!verdict) {
       throw new VideoQaGateError(`${engine} QA returned no verdict`);
     }
-    if (!verdict.passed) {
-      const message = `${engine} QA failed: score=${verdict.score}, issues=${verdict.issues.length}`;
+    if (!this.isQaVerdictAccepted(verdict, engine)) {
+      const majorCount = engine === 'agent-remotion'
+        ? verdict.issues.filter((issue) => issue.severity === 'major').length
+        : 0;
+      const message = `${engine} QA failed: score=${verdict.score}, issues=${verdict.issues.length}${majorCount ? `, majors=${majorCount}` : ''}`;
       if (mode === 'block') throw new VideoQaGateError(message);
       this.logger.warn(`[QA gate warn] ${message}`);
     }
@@ -1340,6 +1600,13 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       return null;
     }
 
+    const preflightErrors = this.videoGenerationAgent.preflightStoryboard(storyboard, payload);
+    if (preflightErrors.length > 0) {
+      throw new VideoPreflightError(
+        `dynamic-remotion preflight failed: ${preflightErrors.slice(0, 4).join(' | ')}`,
+      );
+    }
+
     this.logger.log(
       `[generateByDynamicRemotion] taskId=${task.id} generating dynamic Remotion composition, topic="${topic}", domain="${payload?.domain || 'unknown'}"`,
     );
@@ -1355,12 +1622,12 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       payload,
       agentFiles,
     );
-    const outputPath = path.join(this.storageDir, `${task.cacheKey}-dynamic-remotion.mp4`);
+    let outputPath = this.attemptOutputPath(task, 'dynamic-remotion.mp4');
     await fs.mkdir(this.storageDir, { recursive: true });
 
     const onProgress = async (percent: number) => {
       try {
-        await this.taskRepo.update(task.id, {
+        await this.updateTaskAttempt(task, {
           progress: Math.max(10, Math.min(95, percent)),
         });
       } catch {}
@@ -1373,6 +1640,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         manifest,
         outputPath,
         onProgress,
+        this.attemptSignals.get(task)?.signal,
       );
     } catch (error: any) {
       const failureKind = this.classifyRemotionFailure(error);
@@ -1400,17 +1668,19 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         rebuiltManifest,
         outputPath,
         onProgress,
+        this.attemptSignals.get(task)?.signal,
       );
       this.logger.log(`[generateByDynamicRemotion] taskId=${task.id} rebuild retry succeeded`);
     }
 
     try {
-      await this.taskRepo.update(task.id, { actualEngine: 'dynamic-remotion' });
+      await this.updateTaskAttempt(task, { actualEngine: 'dynamic-remotion' });
     } catch {}
 
     // 视觉验收：抽帧送 vision 评审；不达标做 ≤1 轮参数修复重渲。
     // 默认拦截未达标成片；显式 VIDEO_QA_GATE=warn 才保留仅记录后放行。
     if (this.visualQa?.isConfigured && this.qaGateMode() !== 'off') {
+      await this.updateTaskAttempt(task, { stage: 'qa' });
       const ageGroup = payload?.ageGroup === '3-4' ? '3-4' : '5-6';
       try {
         let activeStoryboard = storyboard;
@@ -1424,42 +1694,64 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
           sceneTimeline,
         );
         if (verdict && !verdict.passed && this.paramRepair) {
+          this.assertRemainingBudget(task);
+          await this.updateTaskAttempt(task, { stage: 'repair' });
           const repaired = await this.paramRepair.repair(activeStoryboard, verdict, ageGroup);
           if (repaired) {
             qaRounds = 1;
-            activeStoryboard = { ...activeStoryboard, scenes: repaired.scenes };
-            const repairedPayload = this.enrichPayloadWithStoryboard(payload, activeStoryboard, {
+            const repairedStoryboard = { ...activeStoryboard, scenes: repaired.scenes };
+            const repairedPayload = this.enrichPayloadWithStoryboard(payload, repairedStoryboard, {
               passed: false,
               score: verdict.score,
             });
-            await this.taskRepo.update(task.id, { requestPayload: repairedPayload } as any);
-            await this.persistStoryboardToContent(task, repairedPayload);
             this.logger.log(
               `[generateByDynamicRemotion] taskId=${task.id} QA score=${verdict.score} not passed, param-repair round 1 re-render`,
             );
             const repairedManifest = await this.videoGenerationAgent.generateRemotionComposition(
-              activeStoryboard,
+              repairedStoryboard,
               repairedPayload,
               agentFiles,
             );
-            sceneTimeline = await this.remotionRender.renderGeneratedComposition(
+            const repairedOutputPath = this.attemptOutputPath(
+              task,
+              'dynamic-remotion-repaired.mp4',
+            );
+            const repairedTimeline = await this.remotionRender.renderGeneratedComposition(
               task,
               repairedManifest,
-              outputPath,
+              repairedOutputPath,
               onProgress,
+              this.attemptSignals.get(task)?.signal,
             );
-            verdict = await this.reviewRenderedVideo(
+            const repairedVerdict = await this.reviewRenderedVideo(
               task,
-              payload,
-              activeStoryboard,
-              outputPath,
+              repairedPayload,
+              repairedStoryboard,
+              repairedOutputPath,
               1,
-              sceneTimeline,
+              repairedTimeline,
             );
+            if (repairedVerdict && this.shouldAdoptRepair(verdict, repairedVerdict)) {
+              await fs.rm(outputPath, { force: true });
+              await fs.rename(repairedOutputPath, outputPath);
+              activeStoryboard = repairedStoryboard;
+              sceneTimeline = repairedTimeline;
+              verdict = repairedVerdict;
+              await this.updateTaskAttempt(task, { requestPayload: repairedPayload } as any);
+              await this.persistStoryboardToContent(task, repairedPayload);
+              this.logger.log(
+                `[generateByDynamicRemotion] taskId=${task.id} adopted repaired QA score=${verdict.score}`,
+              );
+            } else {
+              await fs.rm(repairedOutputPath, { force: true });
+              this.logger.warn(
+                `[generateByDynamicRemotion] taskId=${task.id} discarded repaired candidate score=${repairedVerdict?.score ?? 'unknown'} original=${verdict.score}`,
+              );
+            }
           }
         }
         if (verdict) {
-          await this.taskRepo.update(task.id, {
+          await this.updateTaskAttempt(task, {
             qaScore: verdict.score,
             qaPassed: verdict.passed,
             qaRounds,
@@ -1487,9 +1779,10 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
 
     // Render finished — bump progress to 98 to reduce the window where frontend sees 95%
     try {
-      await this.taskRepo.update(task.id, { progress: 98 });
+      await this.updateTaskAttempt(task, { progress: 98 });
     } catch {}
 
+    this.throwIfAborted(task);
     const buffer = await fs.readFile(outputPath);
     try {
       await fs.unlink(outputPath);
@@ -1518,30 +1811,49 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       return null;
     }
 
-    const outputPath = path.join(this.storageDir, `${task.cacheKey}-agent-remotion.mp4`);
+    const preflightErrors = this.videoGenerationAgent.preflightStoryboard(storyboard, payload, {
+      requireExplicitVisual: false,
+      validateNativeTemplates: false,
+    });
+    if (preflightErrors.length > 0) {
+      throw new VideoPreflightError(
+        `agent-remotion preflight failed: ${preflightErrors.join(' | ')}`,
+      );
+    }
+
+    const outputPath = this.attemptOutputPath(task, 'agent-remotion.mp4');
     await fs.mkdir(this.storageDir, { recursive: true });
     const onProgress = async (percent: number) => {
       try {
-        await this.taskRepo.update(task.id, {
+        await this.updateTaskAttempt(task, {
+          stage: 'rendering',
           progress: Math.max(10, Math.min(95, percent)),
         });
       } catch {}
     };
 
-    const { stillsRounds, sceneTimeline } = await this.agentRemotion.renderToVideo(
+    const { stillsRounds, sceneTimeline, candidateEvidence } = await this.agentRemotion.renderToVideo(
       task,
       payload,
       outputPath,
       onProgress,
+      this.attemptSignals.get(task)?.signal,
     );
 
     try {
-      await this.taskRepo.update(task.id, { actualEngine: 'agent-remotion' });
+      await this.updateTaskAttempt(task, { actualEngine: 'agent-remotion' });
     } catch {}
 
     // 终检：创作闭环已在 stills 层修过 ≤2 轮，这里只评审记录，不做参数修复
     // （bespoke 代码无法用 beats 参数修复面改）。默认拦截未达标成片。
     if (this.visualQa?.isConfigured && this.qaGateMode() !== 'off') {
+      await this.updateTaskAttempt(task, { stage: 'qa' });
+      const budget = VideoBudget.fromTask(task, this.taskDeadlineMs);
+      budget.assertRemaining(3 * 60 * 1000, 'final QA');
+      const qaSignal = AbortSignal.any([
+        ...(this.attemptSignals.get(task)?.signal ? [this.attemptSignals.get(task)!.signal] : []),
+        AbortSignal.timeout(3 * 60 * 1000),
+      ]);
       try {
         const verdict = await this.reviewRenderedVideo(
           task,
@@ -1550,16 +1862,21 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
           outputPath,
           0,
           sceneTimeline,
+          { startSec: 0, transitionSec: 0 },
+          qaSignal,
         );
         if (verdict) {
-          await this.taskRepo.update(task.id, {
+          await this.agentRemotion.recordFinalVerdict(candidateEvidence, verdict);
+          await this.updateTaskAttempt(task, {
             qaScore: verdict.score,
-            qaPassed: verdict.passed,
+            qaPassed: this.isQaVerdictAccepted(verdict, 'agent-remotion'),
             qaRounds: stillsRounds,
+            qaEvidence: { ...candidateEvidence, verdict },
           });
         }
         this.enforceQaGate(verdict, 'agent-remotion');
       } catch (error: any) {
+        if (isDeadlineError(error)) throw error;
         if (
           error instanceof VideoQaGateError ||
           error instanceof ScienceFactGateError ||
@@ -1577,9 +1894,10 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     }
 
     try {
-      await this.taskRepo.update(task.id, { progress: 98 });
+      await this.updateTaskAttempt(task, { progress: 98 });
     } catch {}
 
+    this.throwIfAborted(task);
     const buffer = await fs.readFile(outputPath);
     try {
       await fs.unlink(outputPath);
@@ -1595,7 +1913,9 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     round: number,
     timeline?: SceneTimelineEntry[],
     timing: { startSec: number; transitionSec: number } = { startSec: 0, transitionSec: 0 },
+    signal?: AbortSignal,
   ): Promise<VisualQaVerdict | null> {
+    throwIfVideoAborted(signal);
     if (!this.visualQa) return null;
     const scenes: Array<Record<string, any>> = Array.isArray(storyboard?.scenes)
       ? storyboard.scenes
@@ -1608,29 +1928,54 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     await fs.rm(qaRoot, { recursive: true, force: true });
     const inputs: SceneQaInput[] = [];
     let cursorSec = timing.startSec;
-    for (let i = 0; i < scenes.length; i += 1) {
-      const scene = scenes[i] || {};
-      // 真实时间轴优先：渲染时长按 TTS 语音调整过，分镜 durationSec 只是估算，
-      // 按估算抽帧会累计漂移到上一场景的画面（假"图文不符"blocker）。
+    const sampledScenes = scenes.map((scene: Record<string, any>, i: number) => {
       const actual = timeline?.[i];
       const durationSec = actual
         ? Math.max(1, actual.durationSec)
         : Math.max(4, Math.min(18, Number(scene.durationSec) || 6));
-      const times = this.visualQa.sceneSampleTimes(cursorSec, durationSec, 2);
+      const agentRemotion = task.actualEngine === 'agent-remotion' || task.renderEngine === 'agent-remotion';
+      const scienceSummary = payload?.domain === 'science' && i === scenes.length - 1;
+      const sampleCount = agentRemotion ? 3 : 2;
+      const baseTimes = this.visualQa!.sceneSampleTimes(cursorSec, durationSec, sampleCount);
+      // 分镜短拍（如 1 秒的"果汁"）落在均匀抽帧之间就会被判成"没被强调"：
+      // 按 plan 的每拍中点补采，focus 去重后最多 4 个。
+      const planTimes = (agentRemotion ? actual?.beatSamplesSec || [] : [])
+        .map((offset: number) => cursorSec + offset)
+        .filter((time: number) => time > cursorSec && time < cursorSec + durationSec);
+      const extraTimes = scienceSummary
+        ? this.narrationClauseSampleTimes(cursorSec, durationSec, String(scene.narration || ''))
+        : [];
+      const times = [...new Set([...baseTimes, ...planTimes, ...extraTimes].map((time) => Math.round(time * 1e6) / 1e6))]
+        .sort((a, b) => a - b);
       cursorSec += Math.max(1, durationSec - timing.transitionSec);
-      const frames = await this.visualQa.extractFrames(
-        videoPath,
+      return {
+        scene,
+        index: i,
+        actual,
+        durationSec,
         times,
-        path.join(qaRoot, `scene-${i + 1}`),
-      );
-      inputs.push({
-        sceneId: `scene-${i + 1}`,
-        title: actual?.title || scene.title,
-        narration: actual?.narration || String(scene.narration || scene.title || ''),
-        onScreenText: actual?.onScreenText || scene.onScreenText,
-        frames,
-      });
-    }
+      };
+    });
+    const reviewedScenes = await this.mapWithConcurrency(
+      sampledScenes,
+      this.toInt(process.env.VIDEO_QA_FRAME_CONCURRENCY, 2, 1, 4),
+      async ({ scene, index, actual, times }) => {
+        const frames = await this.visualQa!.extractFrames(
+          videoPath,
+          times,
+          path.join(qaRoot, `scene-${index + 1}`),
+          signal,
+        );
+        return {
+          sceneId: `scene-${index + 1}`,
+          title: actual?.title || scene.title,
+          narration: actual?.narration || String(scene.narration || scene.title || ''),
+          onScreenText: actual?.onScreenText || scene.onScreenText,
+          frames,
+        };
+      },
+    );
+    inputs.push(...reviewedScenes);
 
     return this.visualQa.reviewVideo({
       topic: payload?.topic || storyboard?.topic || '',
@@ -1638,7 +1983,40 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       ageGroup: payload?.ageGroup,
       scenes: inputs,
       persistDir: qaRoot,
+      signal,
     });
+  }
+
+  private narrationClauseSampleTimes(startSec: number, durationSec: number, narration: string): number[] {
+    const clauses = narration.split(/[，。！？；,.!?;]/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+    const weights = clauses.map((clause) => Math.max(1, clause.length));
+    const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+    let cursorWeight = 0;
+    return weights.map((weight) => {
+      const time = startSec + durationSec * (cursorWeight + weight / 2) / Math.max(1, totalWeight);
+      cursorWeight += weight;
+      return time;
+    });
+  }
+
+  private async mapWithConcurrency<T, R>(
+    items: T[],
+    concurrency: number,
+    mapper: (item: T) => Promise<R>,
+  ): Promise<R[]> {
+    const results = new Array<R>(items.length);
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+      while (cursor < items.length) {
+        const index = cursor;
+        cursor += 1;
+        results[index] = await mapper(items[index]);
+      }
+    });
+    await Promise.all(workers);
+    return results;
   }
 
   private classifyRemotionFailure(error: unknown): RemotionFailureKind {
@@ -1698,14 +2076,19 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       const visualScene = visualScenes[index];
       const visualIsTeachingWhiteboard = this.isTeachingWhiteboardScene(visualScene);
       const storyboardIsTeachingWhiteboard = this.isTeachingWhiteboardScene(storyboardScene);
-      const templateId = (scene: Record<string, any>) => this.toText(
-        scene?.visual?.templateId,
-        this.toText(scene?.animationTemplate?.id, this.toText(scene?.animationTemplate)),
+      const templateId = (scene: Record<string, any>) =>
+        this.toText(
+          scene?.visual?.templateId,
+          this.toText(scene?.animationTemplate?.id, this.toText(scene?.animationTemplate)),
+        );
+      const isStructuredTemplate = [templateId(visualScene), templateId(storyboardScene)].some(
+        (id) =>
+          /^(?:math\.|art\.whiteboard-demo$|science\.(?:concept-card|whiteboard-process)$)/.test(
+            id,
+          ),
       );
-      const isStructuredTemplate = [templateId(visualScene), templateId(storyboardScene)].some((id) =>
-        /^(?:math\.|art\.whiteboard-demo$|science\.(?:concept-card|whiteboard-process)$)/.test(id),
-      );
-      if (!visualIsTeachingWhiteboard && !storyboardIsTeachingWhiteboard && !isStructuredTemplate) return storyboardScene;
+      if (!visualIsTeachingWhiteboard && !storyboardIsTeachingWhiteboard && !isStructuredTemplate)
+        return storyboardScene;
       changed = true;
       const next: Record<string, any> = {
         ...storyboardScene,
@@ -1735,7 +2118,8 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         ...normalized.__storyboard,
         scenes,
         totalDurationSec: scenes.reduce(
-          (sum: number, scene: Record<string, any>) => sum + this.toInt(scene?.durationSec, 12, 4, 30),
+          (sum: number, scene: Record<string, any>) =>
+            sum + this.toInt(scene?.durationSec, 12, 4, 30),
           0,
         ),
       },
@@ -1949,7 +2333,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     );
 
     try {
-      const outputPath = path.join(this.storageDir, `${task.cacheKey}-remotion.mp4`);
+      const outputPath = this.attemptOutputPath(task, 'remotion.mp4');
       await fs.mkdir(this.storageDir, { recursive: true });
 
       this.logger.log(
@@ -1961,20 +2345,23 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         outputPath,
         async (percent: number) => {
           try {
-            await this.taskRepo.update(task.id, {
+            await this.updateTaskAttempt(task, {
               progress: Math.max(10, Math.min(95, percent)),
             });
           } catch {}
         },
+        this.attemptSignals.get(task)?.signal,
       );
 
+      this.throwIfAborted(task);
       const buffer = await fs.readFile(outputPath);
       this.logger.log(
         `[generateByRemotion] taskId=${task.id} render complete, buffer=${buffer.length} bytes`,
       );
 
-      await this.taskRepo.update(task.id, { actualEngine: 'remotion' });
+      await this.updateTaskAttempt(task, { actualEngine: 'remotion' });
       if (this.visualQa?.isConfigured && this.qaGateMode() !== 'off') {
+        await this.updateTaskAttempt(task, { stage: 'qa' });
         try {
           const storyboard = Array.isArray(payload?.__storyboard?.scenes)
             ? payload.__storyboard
@@ -1991,7 +2378,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
               : { startSec: 0, transitionSec: 0 },
           );
           if (verdict) {
-            await this.taskRepo.update(task.id, {
+            await this.updateTaskAttempt(task, {
               qaScore: verdict.score,
               qaPassed: verdict.passed,
               qaRounds: 0,
@@ -2044,6 +2431,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     );
     const createBody = this.buildProviderCreateBody(task, payload);
 
+    const signal = this.attemptSignals.get(task)?.signal;
     const createRes = await this.fetchWithTimeout(
       createUrl,
       {
@@ -2052,6 +2440,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         body: JSON.stringify(createBody),
       },
       this.providerRequestTimeoutMs,
+      signal,
     );
     if (!createRes.ok) {
       throw new Error(`provider create failed: ${createRes.status}`);
@@ -2060,7 +2449,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     const createJson = await this.safeParseJson(createRes);
     const directVideoUrl = this.pickFirstString(createJson, this.createVideoUrlPaths);
     if (directVideoUrl) {
-      const buffer = await this.downloadRemoteVideo(directVideoUrl);
+      const buffer = await this.downloadRemoteVideo(directVideoUrl, signal);
       return { buffer, providerTaskId: null, sourceVideoUrl: directVideoUrl };
     }
 
@@ -2070,11 +2459,12 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     }
 
     task.providerTaskId = providerTaskId;
-    await this.taskRepo.save(task);
+    await this.updateTaskAttempt(task, { providerTaskId });
 
     const statusPathTemplate = process.env.VIDEO_PROVIDER_STATUS_PATH || '/v1/video/tasks/{taskId}';
     for (let i = 0; i < this.providerPollMaxTimes; i++) {
-      await this.sleep(this.providerPollIntervalMs);
+      this.throwIfAborted(task);
+      await this.sleep(this.providerPollIntervalMs, signal);
       const statusPath = statusPathTemplate.replace('{taskId}', encodeURIComponent(providerTaskId));
       const statusUrl = this.resolveProviderUrl(statusPath);
       const statusRes = await this.fetchWithTimeout(
@@ -2084,6 +2474,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
           headers: this.buildProviderHeaders(),
         },
         this.providerRequestTimeoutMs,
+        signal,
       );
       if (!statusRes.ok) continue;
 
@@ -2094,7 +2485,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
 
       const providerProgress = this.pickFirstNumber(statusJson, this.statusProgressPaths);
       if (Number.isFinite(providerProgress)) {
-        await this.taskRepo.update(task.id, {
+        await this.updateTaskAttempt(task, {
           progress: Math.max(10, Math.min(95, Math.trunc(providerProgress))),
         });
       }
@@ -2108,7 +2499,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       if (providerStatus === 'completed') {
         const url = this.pickFirstString(statusJson, this.statusVideoUrlPaths);
         if (!url) throw new Error('provider completed without video url');
-        const buffer = await this.downloadRemoteVideo(url);
+        const buffer = await this.downloadRemoteVideo(url, signal);
         return { buffer, providerTaskId, sourceVideoUrl: url };
       }
     }
@@ -2116,12 +2507,13 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     throw new Error('provider polling timeout');
   }
 
-  private async downloadRemoteVideo(url: string): Promise<Buffer> {
+  private async downloadRemoteVideo(url: string, signal?: AbortSignal): Promise<Buffer> {
     const downloadUrl = this.assertSafeDownloadUrl(url);
     const response = await this.fetchWithTimeout(
       downloadUrl,
       { method: 'GET' },
       this.downloadTimeoutMs,
+      signal,
     );
     if (!response.ok) throw new Error(`download video failed: ${response.status}`);
 
@@ -2138,26 +2530,87 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     return buffer;
   }
 
-  private async writeVideoToCache(cacheKey: string, buffer: Buffer): Promise<string> {
+  private async prepareVideoToCache(
+    task: VideoGenerationTask,
+    buffer: Buffer,
+  ): Promise<PreparedVideoCacheFile> {
     await fs.mkdir(this.storageDir, { recursive: true });
-    const target = path.join(this.storageDir, `${cacheKey}.mp4`);
-    await fs.writeFile(target, buffer);
-    // 统一浏览器兼容转码：full-range yuvj420p → limited-range yuv420p bt709。
-    // 各引擎（remotion/hyperframes/dsh）输出编码不一，这里兜底一次，保证 Web 端可解码。
-    const playablePath = await this.dshBridge.ensureBrowserCompatible(target);
-    // 转码成功后原片不再被任何任务引用（localVideoPath 只存 compat 路径），
-    // 留着既占磁盘、又不会被 cleanupExpiredCache 清掉。转码失败降级时返回的是
-    // 原路径，此时必须保留原片作为播放源。
-    if (playablePath !== target) {
-      try {
-        await fs.unlink(target);
-      } catch (error: any) {
-        this.logger.warn(
-          `Failed to remove redundant original video ${target}: ${error?.message || error}`,
-        );
+    const tempPath = this.attemptOutputPath(task, 'cache-publish.mp4');
+    try {
+      await fs.writeFile(tempPath, buffer);
+      // Normalize full-range yuvj420p to browser-compatible limited-range yuv420p.
+      // Transcode only this attempt's temporary file, never the shared cache path.
+      const playablePath = await this.dshBridge.ensureBrowserCompatible(tempPath);
+      if (playablePath !== tempPath) {
+        try {
+          await fs.unlink(tempPath);
+        } catch (error: any) {
+          this.logger.warn(
+            `Failed to remove redundant original video ${tempPath}: ${error?.message || error}`,
+          );
+        }
       }
+      return {
+        tempPath: playablePath,
+        targetPath: path.join(
+          this.storageDir,
+          `${task.cacheKey}${/\.compat\.mp4$/i.test(playablePath) ? '.compat.mp4' : '.mp4'}`,
+        ),
+      };
+    } catch (error) {
+      await fs.rm(tempPath, { force: true }).catch(() => {});
+      throw error;
     }
-    return playablePath;
+  }
+
+  private async publishPreparedVideo(
+    task: VideoGenerationTask,
+    prepared: PreparedVideoCacheFile,
+    metadata: {
+      providerTaskId?: string | null;
+      sourceVideoUrl?: string | null;
+      completedAt: Date;
+      expiresAt: Date;
+    },
+  ): Promise<string> {
+    if (!task.attemptToken) throw new VideoAttemptSupersededError(task.id);
+    try {
+      this.throwIfAborted(task);
+      await this.taskRepo.manager.transaction(async (manager) => {
+        // Use a fenced update instead of saving the stale pre-render snapshot, which
+        // could overwrite QA/engine fields written during this attempt. The UPDATE
+        // holds the DB write lock until commit, so ownership cannot change while
+        // the file is promoted; affected=0 must leave the shared cache untouched.
+        const result = await manager
+          .createQueryBuilder()
+          .update(VideoGenerationTask)
+          .set({
+            status: 'completed',
+            stage: 'completed',
+            progress: 100,
+            providerTaskId: metadata.providerTaskId,
+            sourceVideoUrl: metadata.sourceVideoUrl,
+            localVideoPath: prepared.targetPath,
+            errorMessage: null,
+            errorCode: null,
+            completedAt: metadata.completedAt,
+            expiresAt: metadata.expiresAt,
+            approvalStatus: task.approvalStatus || 'pending_approval',
+          } as any)
+          .where('id = :id AND attemptToken = :attemptToken AND status = :status', {
+            id: task.id,
+            attemptToken: task.attemptToken,
+            status: 'processing',
+          })
+          .execute();
+        if (!result.affected) throw new VideoAttemptSupersededError(task.id);
+        await fs.rename(prepared.tempPath, prepared.targetPath);
+      });
+      return prepared.targetPath;
+    } catch (error) {
+      await fs.rm(prepared.tempPath, { force: true }).catch(() => {});
+      throw error;
+    }
   }
 
   private async cleanupExpiredCache(): Promise<void> {
@@ -2919,11 +3372,15 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     url: string,
     init: RequestInit,
     timeoutMs: number,
+    parentSignal?: AbortSignal,
   ): Promise<Response> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const signal = parentSignal
+      ? AbortSignal.any([parentSignal, controller.signal])
+      : controller.signal;
     try {
-      return await fetch(url, { ...init, signal: controller.signal });
+      return await fetch(url, { ...init, signal });
     } catch (error: any) {
       if (error?.name === 'AbortError') {
         throw new Error(`request timeout (${timeoutMs}ms)`);
@@ -3027,8 +3484,26 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+  private sleep(ms: number, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        const error = new Error('video task cancelled');
+        error.name = 'VideoTaskDeadlineError';
+        reject(error);
+        return;
+      }
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      const onAbort = () => {
+        clearTimeout(timer);
+        const error = new Error('video task cancelled');
+        error.name = 'VideoTaskDeadlineError';
+        reject(error);
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
   }
 
   private toInt(value: any, fallback: number, min: number, max: number): number {

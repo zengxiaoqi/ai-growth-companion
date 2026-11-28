@@ -652,6 +652,8 @@ describe('describeFigureGrammar', () => {
     expect(grammar).toContain(String(FIGURE_WIDTH));
     expect(grammar).toContain(String(FIGURE_HEIGHT));
     expect(grammar).toContain('labels');
+    expect(grammar).toContain('应优先用 subjectIcon');
+    expect(grammar).toContain('语义符号');
   });
 });
 

@@ -12,7 +12,7 @@ import { readCompleteStillsEvidence, validateCandidateFrames } from '../../agent
 import type { VideoStoryboard } from '../../agent-framework/tools/impl/generate-video-content';
 import type { VideoGenerationTask } from '../../database/entities/video-generation-task.entity';
 import { RemotionRenderService } from './remotion-render.service';
-import { buildSceneTimeline, type SceneTimelineEntry, type VisualQaVerdict } from './visual-qa.service';
+import { buildSceneTimeline, RENDERED_QA_VERSION, type SceneTimelineEntry, type VisualQaVerdict } from './visual-qa.service';
 import { VideoGenerationAgentService } from './video-generation-agent.service';
 import {
   AUTHOR_CONTRACT_TS,
@@ -29,7 +29,10 @@ import {
   type AuthorLessonProps,
   type AuthorScene,
 } from './video/author-contract';
-import { compileLessonPlans, summarizeScenePlans } from './video/scene-plan';
+import { compileLessonPlans, SCENE_PLAN_VERSION, summarizeScenePlans } from './video/scene-plan';
+import type { ScenePlan, ScenePlanMetrics } from './video/scene-plan';
+import { VISUAL_LEXICON } from './video/visual-lexicon';
+import { VERB_PRIMITIVES } from './video/transform-primitives';
 import {
   AGENT_MIN_BUDGET_MS,
   FINAL_OUTPUT_RESERVE_MS,
@@ -44,6 +47,7 @@ export type AuthorCandidateEvidence = {
   candidateId: string;
   sourceHash: string;
   propsHash: string;
+  scenePlan: ScenePlanMetrics;
 };
 
 type AuthorCandidate = {
@@ -59,6 +63,8 @@ type AuthorCandidate = {
   majors: number;
   verdict?: VisualQaVerdict;
   finalVerdict?: VisualQaVerdict;
+  /** 生成 finalVerdict 时的终检抽帧口径版本；与 RENDERED_QA_VERSION 不一致即视为过期证据。 */
+  finalQaVersion?: number;
   stillsRounds: number;
   createdAt: string;
 };
@@ -79,10 +85,23 @@ const AUTHOR_PIPELINE_POLICY = [
   'science-starter:validate-before-author',
 ].join('\n');
 
+/**
+ * 视觉语法（素材词典 + 动作词表）的内容签名。§9.7.8.4 要求这两张数据表的变化
+ * 必须让旧候选失效：数据变了 → 同一份 props 该画出不同的画面，旧候选不再代表
+ * 当前语法。用内容哈希而不是手写版本号，避免"改了词典忘了升版本"的静默失效。
+ */
+const VISUAL_GRAMMAR_SIGNATURE = createHash('sha1')
+  .update(JSON.stringify(VISUAL_LEXICON))
+  .update(JSON.stringify(VERB_PRIMITIVES.map((rule) => [rule.primitive, rule.pattern.source, rule.pattern.flags])))
+  .digest('hex')
+  .slice(0, 12);
+
 const AUTHOR_VERSION = createHash('sha1')
   .update(
     [
       AUTHOR_PIPELINE_POLICY,
+      `scene-plan:v${SCENE_PLAN_VERSION}`,
+      `visual-grammar:${VISUAL_GRAMMAR_SIGNATURE}`,
       videoAuthorDefinition.buildSystemPrompt({
         ageGroup: '5-6',
         conversationId: 'version',
@@ -244,6 +263,20 @@ export class AgentRemotionService {
         stillsRounds = result.stillsRounds;
         checkpoint = await this.readAuthorCheckpoint(metaPath, propsHash, taskDir);
         if (checkpoint) this.assertNoStructuralBlocker(checkpoint.best);
+        if (checkpoint && this.hasMajorVisualIssues(checkpoint.best) && !checkpoint.best.finalVerdict) {
+          // 修复轮由服务端确定性驱动一次：模型读到 passed=true 就可能收工，
+          // 让「还剩 1 次修复机会」取决于模型自觉会让任务死在闸门而不是死在预算。
+          const majors = this.majorVisualIssueCount(checkpoint.best);
+          this.logEvent(task, 'author_repair_drive', {
+            candidateId: checkpoint.best.id,
+            majors,
+            remainingMs: budget.remainingMs(),
+          });
+          const driven = await this.runAuthorLoop(task, props, taskDir, compositionId, authorBudget, signal, checkpoint);
+          stillsRounds = Math.max(stillsRounds, driven.stillsRounds);
+          checkpoint = await this.readAuthorCheckpoint(metaPath, propsHash, taskDir);
+          if (checkpoint) this.assertNoStructuralBlocker(checkpoint.best);
+        }
         if (!checkpoint) {
           throw new VideoStageError(
             'authoring_no_valid_candidate',
@@ -258,9 +291,10 @@ export class AgentRemotionService {
           );
         }
         if (this.hasMajorVisualIssues(checkpoint.best)) {
+          const majors = this.majorVisualIssueCount(checkpoint.best);
           throw new VideoStageError(
             'authoring_no_valid_candidate',
-            `candidate ${checkpoint.best.id} still has ${checkpoint.best.majors} major visual issue${checkpoint.best.majors === 1 ? '' : 's'} after the repair limit`,
+            `candidate ${checkpoint.best.id} still has ${majors} major visual issue${majors === 1 ? '' : 's'} after the repair rounds`,
             false,
           );
         }
@@ -320,6 +354,11 @@ export class AgentRemotionService {
           candidateId: checkpoint.best.id,
           sourceHash: checkpoint.best.sourceHash,
           propsHash,
+          scenePlan: summarizeScenePlans(
+            props.scenes
+              .map((scene) => scene.scenePlan)
+              .filter((plan): plan is ScenePlan => Boolean(plan)),
+          ),
         },
       };
     } catch (error) {
@@ -458,7 +497,7 @@ export class AgentRemotionService {
     if (!candidate || candidate.sourceHash !== evidence.sourceHash) {
       throw new Error('cannot attach final QA to a missing or changed candidate');
     }
-    await this.updateCheckpoint(evidence.taskDir, { ...candidate, finalVerdict: verdict });
+    await this.updateCheckpoint(evidence.taskDir, { ...candidate, finalVerdict: verdict, finalQaVersion: RENDERED_QA_VERSION });
   }
 
   private async placeContract(taskDir: string, compositionId: string, props: AuthorLessonProps): Promise<void> {
@@ -653,30 +692,50 @@ export class AgentRemotionService {
   private representativeFrameNumbers(props: AuthorLessonProps): number[] {
     let frameCursor = 0;
     return props.scenes.slice(0, 6).flatMap((scene, sceneIndex) => {
-      const offsets = [
-        Math.floor(scene.durationFrames / 6),
-        Math.floor(scene.durationFrames / 2),
-        Math.floor(scene.durationFrames * 5 / 6),
-        this.representativeStillOffset(scene),
-      ];
-      if (props.domain === 'science' && sceneIndex === props.scenes.length - 1) {
-        const clauses = String(scene.narration || '').split(/[，。！？；,.!?;]/)
-          .map((part) => part.trim())
-          .filter(Boolean);
-        const weights = clauses.map((clause) => Math.max(1, clause.length));
-        const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
-        let cursorWeight = 0;
-        for (const weight of weights) {
-          offsets.push(Math.floor(scene.durationFrames * (cursorWeight + weight / 2) / Math.max(1, totalWeight)));
-          cursorWeight += weight;
-        }
-      }
+      const offsets = this.sceneStillOffsets(scene, sceneIndex, props);
       const frames = [...new Set(offsets.map((offset) => Math.max(1, Math.min(scene.durationFrames - 1, offset))))]
         .sort((a, b) => a - b)
         .map((offset) => frameCursor + offset);
       frameCursor += scene.durationFrames;
       return frames;
     });
+  }
+
+  /**
+   * 抽帧必须覆盖每一拍聚焦的主体。均分抽帧会跳过短拍：QA 看不到蓝色卡那几秒，
+   * 就会把"没抽到"误判成"焦点顺序错"。有计划时按每个不同 focus 取一次中段；
+   * 只有一拍或没有计划才回退均分。
+   */
+  private sceneStillOffsets(scene: AuthorScene, sceneIndex: number, props: AuthorLessonProps): number[] {
+    const seen = new Set<string>();
+    const focusAnchors: number[] = [];
+    for (const beat of scene.scenePlan?.beats || []) {
+      const focus = String(beat.focus || '').trim();
+      if (!focus || seen.has(focus)) continue;
+      seen.add(focus);
+      focusAnchors.push(Math.floor((beat.frameSpan[0] + beat.frameSpan[1]) / 2));
+    }
+    const offsets = focusAnchors.length >= 2
+      ? focusAnchors
+      : [
+          Math.floor(scene.durationFrames / 6),
+          Math.floor(scene.durationFrames / 2),
+          Math.floor(scene.durationFrames * 5 / 6),
+          this.representativeStillOffset(scene),
+        ];
+    if (props.domain === 'science' && sceneIndex === props.scenes.length - 1) {
+      const clauses = String(scene.narration || '').split(/[，。！？；,.!?;]/)
+        .map((part) => part.trim())
+        .filter(Boolean);
+      const weights = clauses.map((clause) => Math.max(1, clause.length));
+      const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+      let cursorWeight = 0;
+      for (const weight of weights) {
+        offsets.push(Math.floor(scene.durationFrames * (cursorWeight + weight / 2) / Math.max(1, totalWeight)));
+        cursorWeight += weight;
+      }
+    }
+    return offsets;
   }
 
   private hasExpectedFrames(frameNumbers: number[] | undefined, expectedFrames: number[]): boolean {
@@ -1037,6 +1096,20 @@ export class AgentRemotionService {
           state.currentCandidate = await this.attachVerdict(taskDir, state.currentCandidate, verdict);
           this.logEvent(task, 'author_qa', { score: verdict.score, passed: verdict.passed, remainingMs: budget.remainingMs() });
           const accepted = verdict.passed === true && !this.hasMajorVisualIssues(state.currentCandidate);
+          if (!accepted && state.qaRounds < 2) {
+            // 闸门的接受谓词是 passed && 无 major，而 QA 的 passed 只代表分数达标。
+            // 不同步回喂，模型会读到 passed=true 直接收工，把修复预算空耗掉（task 48 attempt 22）。
+            const majors = (verdict.issues || [])
+              .filter((issue) => issue.severity === 'major')
+              .slice(0, 4)
+              .map((issue, index) => `${index + 1}. [${issue.sceneId || 'scene'}] ${issue.issue}${issue.fixHint ? ` → ${issue.fixHint}` : ''}`);
+            pendingAutoValidations.push([
+              '[author-auto-validation] 这份 visualQa 结果未被接受：passed 只代表分数达标，存在 major 问题就必须修复。',
+              `major（${majors.length}）：`,
+              majors.join('\n'),
+              '用一次 patchFile 针对上述 major 做最小修改；修完服务端会自动 renderStills，再调用 visualQa 复查。',
+            ].join('\n'));
+          }
           if (accepted || state.qaRounds >= 2) {
             clearPhaseTimer();
             authorPhase = 'done';
@@ -1186,12 +1259,16 @@ export class AgentRemotionService {
     } satisfies AuthorCheckpoint);
   }
 
+  /** 作者判决 + 终检判决里 major 的并集计数。majors 字段只是作者静帧 QA 的缓存，
+   * 旧闸门消息用它报 0 却按 finalVerdict 拦截（task 48 attempt 20）。 */
+  private majorVisualIssueCount(candidate: AuthorCandidate): number {
+    const verdictMajor = (verdict?: VisualQaVerdict) =>
+      verdict ? verdict.issues.filter((issue) => issue.severity === 'major').length : 0;
+    return Math.max(candidate.majors || 0, verdictMajor(candidate.verdict), verdictMajor(candidate.finalVerdict));
+  }
+
   private hasMajorVisualIssues(candidate: AuthorCandidate): boolean {
-    return candidate.majors > 0 || candidate.verdict?.issues.some(
-      (issue) => issue.severity === 'major',
-    ) === true || candidate.finalVerdict?.issues.some(
-      (issue) => issue.severity === 'major',
-    ) === true;
+    return this.majorVisualIssueCount(candidate) > 0;
   }
 
   private isCandidateReusable(candidate: AuthorCandidate): boolean {
@@ -1225,6 +1302,15 @@ export class AgentRemotionService {
       const source = await fs.readFile(path.join(taskDir, 'candidates', meta.best.id, 'GeneratedLesson.tsx'), 'utf-8');
       if (createHash('sha1').update(source).digest('hex') !== meta.best.sourceHash) return null;
       if (validateAuthorSource(source).length) return null;
+      const dropStaleFinal = (candidate: AuthorCandidate): AuthorCandidate => {
+        if (!candidate.finalVerdict || candidate.finalQaVersion === RENDERED_QA_VERSION) return candidate;
+        this.logger.log(
+          `[agent-remotion] invalidating final QA verdict of ${candidate.id}: produced under QA v${candidate.finalQaVersion || 0}, current v${RENDERED_QA_VERSION}`,
+        );
+        return { ...candidate, finalVerdict: undefined, finalQaVersion: undefined };
+      };
+      meta.best = dropStaleFinal(meta.best);
+      meta.candidates = meta.candidates.map(dropStaleFinal);
       meta.best.frames = await validateCandidateFrames(taskDir, meta.best.id, meta.best.sourceHash, meta.best.frames);
       return meta;
     } catch { return null; }

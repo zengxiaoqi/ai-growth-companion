@@ -318,8 +318,9 @@ export class AssetGenService {
    */
   async generateSubjectIcon(
     subjectRaw: string,
-    opts: { svgOnly?: boolean } = {},
+    opts: { svgOnly?: boolean; signal?: AbortSignal } = {},
   ): Promise<GeneratedIcon | null> {
+    opts.signal?.throwIfAborted();
     const subject = String(subjectRaw || '').trim().slice(0, 12);
     if (!subject) return null;
     if (!this.isEnabled) {
@@ -328,16 +329,22 @@ export class AssetGenService {
     }
 
     const key = this.cacheKey(subject);
-    const cached = await this.readCache(key, subject, opts.svgOnly);
+    const cached = await this.readCache(key, subject, opts.svgOnly, opts.signal);
+    opts.signal?.throwIfAborted();
     if (cached) return cached;
 
     // 并发去重按模式分开：svgOnly 的任务不会产出位图，让"允许位图"的请求
     // 共用它，会在层1 失败时把本可成功的位图也一起丢掉。
     const flightKey = opts.svgOnly ? `${key}:svg` : key;
     const existing = this.inFlight.get(flightKey);
-    if (existing) return existing;
+    if (existing) {
+      opts.signal?.throwIfAborted();
+      const result = await existing;
+      opts.signal?.throwIfAborted();
+      return result;
+    }
 
-    const job = this.withSlot(() => this.generate(key, subject, opts));
+    const job = this.withSlot(() => this.generate(key, subject, opts), opts.signal);
     this.inFlight.set(flightKey, job);
     try {
       return await job;
@@ -363,10 +370,13 @@ export class AssetGenService {
    */
   async loadSubjectSvg(
     subjectRaw: string,
+    signal?: AbortSignal,
   ): Promise<{ markup: string; canvas: number; box?: SvgContentBox } | null> {
+    signal?.throwIfAborted();
     const subject = String(subjectRaw || '').trim().slice(0, 12);
     if (!subject) return null;
-    const icon = await this.generateSubjectIcon(subject, { svgOnly: true });
+    const icon = await this.generateSubjectIcon(subject, { svgOnly: true, signal });
+    signal?.throwIfAborted();
     if (!icon || icon.layer !== 'svg') return null;
     let raw: string;
     try {
@@ -405,10 +415,11 @@ export class AssetGenService {
   private async generate(
     key: string,
     subject: string,
-    opts: { svgOnly?: boolean } = {},
+    opts: { svgOnly?: boolean; signal?: AbortSignal } = {},
   ): Promise<GeneratedIcon | null> {
     // 层1：LLM 现画 SVG（首画 + 最多一轮带拒绝原因的重画）
-    const drawn = await this.drawAcceptedSvg(subject);
+    const drawn = await this.drawAcceptedSvg(subject, opts.signal);
+    opts.signal?.throwIfAborted();
     if (drawn) {
       const saved = await this.save(
         key,
@@ -416,7 +427,9 @@ export class AssetGenService {
         'svg',
         Buffer.from(drawn.svg, 'utf-8'),
         drawn.visionPassed,
+        opts.signal,
       );
+      opts.signal?.throwIfAborted();
       if (saved) return saved;
     }
 
@@ -429,11 +442,14 @@ export class AssetGenService {
     // 这一层不做重画：单次 120s、按张计费，且失败多是"提示词表达不到位"，
     // 换一句话重来一遍也未必好——不如直接让调用方回退矢量库。
     if (this.imageGenConfigured) {
-      const image = await this.generateImage(subject);
+      const image = await this.generateImage(subject, opts.signal);
+      opts.signal?.throwIfAborted();
       if (image) {
-        const verdict = await this.visionAccept(image, subject);
+        const verdict = await this.visionAccept(image, subject, opts.signal);
+        opts.signal?.throwIfAborted();
         if (verdict.pass) {
-          const saved = await this.save(key, subject, 'image', image, verdict.passed);
+          const saved = await this.save(key, subject, 'image', image, verdict.passed, opts.signal);
+          opts.signal?.throwIfAborted();
           if (saved) return saved;
         } else {
           this.logger.warn(`[AssetGen] "${subject}" layer2 image rejected by vision: ${verdict.reason}`);
@@ -460,15 +476,19 @@ export class AssetGenService {
    */
   private async drawAcceptedSvg(
     subject: string,
+    signal?: AbortSignal,
   ): Promise<{ svg: string; visionPassed?: boolean } | null> {
+    signal?.throwIfAborted();
     let feedback: DrawFeedback | undefined;
     for (let round = 1; round <= MAX_DRAW_ROUNDS; round += 1) {
-      const attempt = await this.drawSvgOnce(subject, feedback);
+      const attempt = await this.drawSvgOnce(subject, feedback, signal);
+      signal?.throwIfAborted();
       if (attempt.ok) {
         const svg = attempt.svg || '';
         const png = svg ? this.rasterize(svg) : null;
         if (png) {
-          const verdict = await this.visionAccept(png, subject);
+          const verdict = await this.visionAccept(png, subject, signal);
+          signal?.throwIfAborted();
           if (verdict.pass) return { svg, visionPassed: verdict.passed };
           // 画面被拒时把它自己画的整段回灌——光说"不像水桶"，它会照着原样再画一遍
           feedback = {
@@ -502,7 +522,8 @@ export class AssetGenService {
   }
 
   /** 单次绘制：组装提示词 → 调模型 → 抽 SVG → 结构校验。不碰缓存与落盘。 */
-  private async drawSvgOnce(subject: string, feedback?: DrawFeedback): Promise<DrawAttempt> {
+  private async drawSvgOnce(subject: string, feedback?: DrawFeedback, signal?: AbortSignal): Promise<DrawAttempt> {
+    signal?.throwIfAborted();
     const prompt = [
       `为「${subject}」画一个单独的扁平矢量儿童插画图标。`,
       '要求：',
@@ -523,11 +544,13 @@ export class AssetGenService {
           SVG_MAX_TOKENS,
           undefined,
           model,
-          { temperature: 0.4 },
+          { temperature: 0.4, signal },
         ),
         LLM_TIMEOUT_MS,
         'svg draw',
+        signal,
       );
+      signal?.throwIfAborted();
       // 预算被思考吃光时 content 是空串，`finishReason` 是唯一线索。
       // 不把它当"可修复"：第二轮只会同样截断，白等一次 30s。
       const truncated = response.finishReason === 'length';
@@ -566,6 +589,7 @@ export class AssetGenService {
       }
       return { ok: true, svg };
     } catch (error: any) {
+      signal?.throwIfAborted();
       const message = error?.message || 'unknown';
       this.logger.warn(`[AssetGen] "${subject}" layer1 draw failed: ${message}`);
       return { ok: false, reason: `上一次绘制调用失败（${message}）`, sample: '' };
@@ -611,7 +635,8 @@ export class AssetGenService {
     return this.renderSvg(svg)?.png || null;
   }
 
-  private async generateImage(subject: string): Promise<Buffer | null> {
+  private async generateImage(subject: string, signal?: AbortSignal): Promise<Buffer | null> {
+    signal?.throwIfAborted();
     const endpoint = String(process.env.IMAGE_GEN_API_URL);
     const model = process.env.IMAGE_GEN_MODEL || 'gpt-image-1';
     const size = process.env.IMAGE_GEN_SIZE || '1024x1024';
@@ -620,7 +645,16 @@ export class AssetGenService {
       'Simple rounded shapes, bold dark outlines, solid bright colors (max 6), single centered subject ' +
       'on a pure white background. No text, no letters, no numbers, no watermark, no border.';
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), IMAGE_TIMEOUT_MS);
+    const onAbort = () => controller.abort(signal?.reason);
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener('abort', onAbort, { once: true });
+    const requestSignal = signal
+      ? AbortSignal.any([signal, controller.signal])
+      : controller.signal;
+    const timer = setTimeout(
+      () => controller.abort(new Error(`image API timed out after ${IMAGE_TIMEOUT_MS}ms`)),
+      IMAGE_TIMEOUT_MS,
+    );
     try {
       const response = await fetch(endpoint, {
         method: 'POST',
@@ -629,7 +663,7 @@ export class AssetGenService {
           authorization: `Bearer ${process.env.IMAGE_GEN_API_KEY}`,
         },
         body: JSON.stringify({ model, prompt, n: 1, size, response_format: 'b64_json' }),
-        signal: controller.signal,
+        signal: requestSignal,
       });
       if (!response.ok) throw new Error(`image API status ${response.status}`);
       const payload = (await response.json()) as any;
@@ -648,10 +682,12 @@ export class AssetGenService {
       }
       throw new Error('image API returned neither b64_json nor url');
     } catch (error: any) {
+      signal?.throwIfAborted();
       this.logger.warn(`[AssetGen] "${subject}" layer2 image gen failed: ${error?.message || 'unknown'}`);
       return null;
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
     }
   }
 
@@ -659,7 +695,9 @@ export class AssetGenService {
   private async visionAccept(
     png: Buffer,
     subject: string,
+    signal?: AbortSignal,
   ): Promise<{ pass: boolean; passed?: boolean; reason: string }> {
+    signal?.throwIfAborted();
     const model = this.llmClient.visionModel;
     if (!model) return { pass: true, reason: 'vision not configured — structural validation only' };
     try {
@@ -687,11 +725,13 @@ export class AssetGenService {
           VISION_MAX_TOKENS,
           undefined,
           model,
-          { temperature: 0 },
+          { temperature: 0, signal },
         ),
         LLM_TIMEOUT_MS,
         'vision accept',
+        signal,
       );
+      signal?.throwIfAborted();
       const parsed = extractJsonObject<{ pass?: boolean; reason?: string }>(response.content ?? '');
       if (!parsed || typeof parsed.pass !== 'boolean') {
         return {
@@ -702,6 +742,7 @@ export class AssetGenService {
       }
       return { pass: parsed.pass, passed: parsed.pass, reason: String(parsed.reason || '').slice(0, 200) };
     } catch (error: any) {
+      signal?.throwIfAborted();
       // 验收通道自己挂了不等于素材合格——按不通过处理，落下一层/回退
       return { pass: false, passed: false, reason: `vision call failed: ${error?.message || 'unknown'}` };
     }
@@ -713,13 +754,17 @@ export class AssetGenService {
     layer: 'svg' | 'image',
     data: Buffer,
     visionPassed?: boolean,
+    signal?: AbortSignal,
   ): Promise<GeneratedIcon | null> {
+    signal?.throwIfAborted();
     const ext = layer === 'svg' ? '.svg' : '.png';
     const filePath = path.join(this.generatedDir, `${key}${ext}`);
     const staticPath = `.generated/assets/generated/${key}${ext}`;
     try {
       await fs.mkdir(this.generatedDir, { recursive: true });
+      signal?.throwIfAborted();
       await fs.writeFile(filePath, data);
+      signal?.throwIfAborted();
       await this.appendManifest({
         id: `generated-${key}`,
         kind: 'character',
@@ -739,6 +784,7 @@ export class AssetGenService {
       );
       return { staticPath, filePath, subject, layer, provider: 'generated', license: 'generated', visionPassed };
     } catch (error: any) {
+      signal?.throwIfAborted();
       this.logger.warn(`[AssetGen] "${subject}" save failed: ${error?.message || 'unknown'}`);
       return null;
     }
@@ -748,9 +794,12 @@ export class AssetGenService {
     key: string,
     subject: string,
     svgOnly = false,
+    signal?: AbortSignal,
   ): Promise<GeneratedIcon | null> {
+    signal?.throwIfAborted();
     const layers = svgOnly ? (['svg'] as const) : (['svg', 'image'] as const);
     for (const layer of layers) {
+      signal?.throwIfAborted();
       const ext = layer === 'svg' ? '.svg' : '.png';
       const filePath = path.join(this.generatedDir, `${key}${ext}`);
       try {
@@ -764,6 +813,7 @@ export class AssetGenService {
           license: 'generated',
         };
       } catch {
+        signal?.throwIfAborted();
         // try next layer
       }
     }
@@ -786,10 +836,31 @@ export class AssetGenService {
     await fs.writeFile(this.manifestPath, JSON.stringify({ version: 1, assets }, null, 2), 'utf-8');
   }
 
-  private async withSlot<T>(job: () => Promise<T>): Promise<T> {
+  private async withSlot<T>(job: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    signal?.throwIfAborted();
     if (this.running >= MAX_CONCURRENT) {
-      await new Promise<void>((resolve) => this.waitQueue.push(resolve));
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const cleanup = () => signal?.removeEventListener('abort', onAbort);
+        const queued = () => {
+          settled = true;
+          cleanup();
+          resolve();
+        };
+        const onAbort = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          const index = this.waitQueue.indexOf(queued);
+          if (index >= 0) this.waitQueue.splice(index, 1);
+          reject(signal?.reason);
+        };
+        this.waitQueue.push(queued);
+        if (signal?.aborted) onAbort();
+        else signal?.addEventListener('abort', onAbort, { once: true });
+      });
     }
+    signal?.throwIfAborted();
     this.running += 1;
     try {
       return await job();
@@ -800,18 +871,30 @@ export class AssetGenService {
     }
   }
 
-  private withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  private withTimeout<T>(promise: Promise<T>, ms: number, label: string, signal?: AbortSignal): Promise<T> {
+    signal?.throwIfAborted();
     return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+      let settled = false;
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const finish = (callback: () => void) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        callback();
+      };
+      const onAbort = () => finish(() => reject(signal?.reason));
+      const timer = setTimeout(
+        () => finish(() => reject(new Error(`${label} timed out after ${ms}ms`))),
+        ms,
+      );
+      if (signal?.aborted) onAbort();
+      else signal?.addEventListener('abort', onAbort, { once: true });
       promise.then(
-        (value) => {
-          clearTimeout(timer);
-          resolve(value);
-        },
-        (error) => {
-          clearTimeout(timer);
-          reject(error);
-        },
+        (value) => finish(() => resolve(value)),
+        (error) => finish(() => reject(error)),
       );
     });
   }

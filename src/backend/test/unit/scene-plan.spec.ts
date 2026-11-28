@@ -167,6 +167,269 @@ describe('compileScenePlan', () => {
       .toEqual(['summary-0', 'summary-1']);
   });
 
+  it('derives summary cards from graph entities so they keep real shapes', () => {
+    const plan = compileScenePlan(
+      scene({
+        narration: '它有漂亮的颜色，甜甜的味道。记得吃完丢进垃圾桶哦！',
+        sceneGraph: {
+          relation: 'group',
+          nodes: [node('n1', '泡泡糖'), node('n2', '彩色泡泡糖', { label: '颜色', role: 'abstract' }), node('n3', '泡泡')],
+        },
+      }),
+      CTX,
+    );
+    const summaries = plan.entities.filter((entity) => entity.role === 'summary');
+    expect(summaries.map((entity) => entity.label))
+      .toEqual(['泡泡糖', '彩色泡泡糖', '泡泡', '甜甜的味道', '记得吃完丢进垃圾桶哦']);
+    // 形状来自图谱实体，而不是渲染期按标题重猜出的 label-card
+    expect(summaries[0].shape).toBe('block');
+    // 抽象节点（颜色）画的是彩虹弧，但卡名是「彩色泡泡糖」——画糖块才和标题对得上
+    expect(plan.entities.find((entity) => entity.nodeId === 'n2')?.shape).toBe('color-band');
+    expect(summaries[1].shape).toBe('block');
+    expect(summaries[1].sourceId).toBe('n2');
+    expect(summaries[1].detail).toContain('颜色');
+    // 安全分句按词表解析成垃圾图标，不是首字文本卡
+    expect(summaries[4].shape).toBe('bin');
+  });
+
+  it('prefers declared summary points and inherits the source entity visual', () => {
+    const plan = compileScenePlan(
+      scene({
+        sceneGraph: { relation: 'group', nodes: [node('n1', '泡泡'), node('n2', '草莓'), node('n3', '苹果')] },
+        summaryPoints: [{ title: '泡泡' }, { title: '草莓真甜' }],
+      }),
+      CTX,
+    );
+    const summaries = plan.entities.filter((entity) => entity.role === 'summary');
+    expect(summaries.map((entity) => entity.sourceId)).toEqual(['n1', 'n2']);
+    expect(summaries[1].shape).toBe('fruit-round');
+  });
+
+  it('takes the size modifier from narration for both label and scale', () => {
+    const plan = compileScenePlan(
+      scene({
+        narration: '嚼一嚼还能吹出大泡泡。',
+        sceneGraph: {
+          relation: 'group',
+          nodes: [node('n1', '泡泡糖'), node('n2', '泡泡'), node('n3', '味道')],
+        },
+      }),
+      CTX,
+    );
+    const bubble = plan.entities.find((entity) => entity.nodeId === 'n2');
+    expect(bubble?.label).toBe('大泡泡');
+    expect(bubble?.scale).toBe(1.35);
+    expect(plan.entities.find((entity) => entity.nodeId === 'n1')?.scale).toBeUndefined();
+    // 入场帧按序错开，第一件主体在开场就位
+    const enters = plan.entities.filter((entity) => entity.enter !== undefined).map((entity) => entity.enter as number);
+    expect(Math.min(...enters)).toBeLessThanOrEqual(8);
+  });
+
+  it('moves focus off a category node to the member the sentence names', () => {
+    const plan = compileScenePlan(
+      scene({
+        narration: '小朋友，这是泡泡糖。嚼一嚼还能吹出大泡泡。',
+        sceneGraph: {
+          relation: 'split',
+          nodes: [
+            node('n1', '泡泡糖'),
+            node('n2', '颜色', { label: '颜色', subject: '彩色泡泡糖' }),
+            node('n3', '泡泡', { subject: '草莓味泡泡糖' }),
+          ],
+        },
+        beats: [
+          { sentenceIndex: 0, focus: 'n1', reveal: ['n1'], motion: 'stagger' },
+          { sentenceIndex: 1, focus: 'n1', reveal: ['n2', 'n3'], motion: 'focus-ring' },
+        ],
+      }),
+      CTX,
+    );
+    expect(plan.beats[0].focus).toBe('n1');
+    expect(plan.beats[1].focus).toBe('n3');
+  });
+
+  it('enters the stage no later than the clause that names it', () => {
+    const plan = compileScenePlan(
+      scene({
+        narration: '泡泡糖是粉色的。它甜甜的。',
+        sceneGraph: { relation: 'group', nodes: [node('n1', '盒子'), node('n2', '泡泡糖'), node('n3', '甜味')] },
+      }),
+      CTX,
+    );
+    expect(plan.entities.find((entity) => entity.nodeId === 'n2')?.enter).toBe(0);
+  });
+
+  it('adds the topic subject to a flow scene whose graph left it out', () => {
+    const plan = compileScenePlan(
+      scene({
+        topic: '神奇的泡泡糖',
+        narration: '泡泡糖为什么甜甜的？因为里面加了糖和果汁。嚼的时候，甜味就慢慢跑出来。',
+        durationFrames: 327,
+        sceneGraph: {
+          relation: 'split',
+          nodes: [node('n1', '糖'), node('n2', '果汁'), node('n3', '甜味', { role: 'abstract' })],
+        },
+        beats: [
+          { sentenceIndex: 0, focus: 'n1', reveal: ['n1'], motion: 'focus-ring' },
+          { sentenceIndex: 1, focus: 'n1', reveal: ['n1', 'n2'], motion: 'stagger' },
+          { sentenceIndex: 1, focus: 'n2', reveal: ['n1', 'n2'], motion: 'focus-ring' },
+          { sentenceIndex: 2, focus: 'n3', reveal: ['n3'], motion: 'trace-on' },
+        ],
+      }),
+      CTX,
+    );
+    const stage = plan.entities.filter((entity) => entity.role !== 'summary');
+    expect(plan.mode).toBe('flow');
+    expect(stage[0]).toMatchObject({ nodeId: 'subject-carrier', label: '泡泡糖', shape: 'block', enter: 0 });
+    expect(plan.beats[0].focus).toBe('subject-carrier');
+    expect(plan.beats[0].reveal).toContain('subject-carrier');
+    expect(plan.degradations).toContain('subject:carrier-added');
+    // 「糖和果汁」那句点了别的实体，焦点不能被主题抢走
+    expect(plan.beats[1].focus).toBe('n1');
+  });
+
+  it('never injects the subject carrier into compare or process stages', () => {
+    const compare = compileScenePlan(
+      scene({
+        topic: '神奇的泡泡糖',
+        narration: '拉一拉泡泡糖，它变长了。松手，它又缩回去。',
+        sceneGraph: {
+          relation: 'compare',
+          nodes: [node('n1', '拉长', { subject: '泡泡糖' }), node('n2', '缩回', { subject: '泡泡糖' })],
+        },
+      }),
+      CTX,
+    );
+    expect(compare.mode).toBe('compare');
+    expect(compare.entities.some((entity) => entity.nodeId === 'subject-carrier')).toBe(false);
+    expect(compare.degradations).not.toContain('subject:carrier-added');
+    // 动作卡是状态的「样子」：「拉长」更长更细、「缩回」更短更粗，不靠动画进度区分
+    expect(compare.entities.find((entity) => entity.label === '拉长')?.trend).toBe('expand');
+    expect(compare.entities.find((entity) => entity.label === '缩回')?.trend).toBe('contract');
+
+    const process = compileScenePlan(
+      scene({
+        topic: '神奇的泡泡糖',
+        narration: '泡泡糖越吹越大。最后吹成一个大泡泡。',
+        sceneGraph: {
+          relation: 'growth',
+          nodes: [node('n1', '小糖', { swell: 'grow' }), node('n2', '中泡泡'), node('n3', '大泡泡')],
+        },
+      }),
+      CTX,
+    );
+    expect(process.mode).toBe('process');
+    expect(process.entities.some((entity) => entity.nodeId === 'subject-carrier')).toBe(false);
+  });
+
+  it('does not duplicate a subject the graph already renders', () => {
+    const plan = compileScenePlan(
+      scene({
+        topic: '神奇的泡泡糖',
+        narration: '泡泡糖有漂亮的颜色，也有好闻的味道。',
+        sceneGraph: { relation: 'group', nodes: [node('n1', '泡泡糖'), node('n2', '颜色'), node('n3', '味道')] },
+      }),
+      CTX,
+    );
+    const subjects = plan.entities.filter(
+      (entity) => entity.label === '泡泡糖' && entity.role !== 'summary',
+    );
+    expect(subjects).toHaveLength(1);
+    expect(plan.entities.some((entity) => entity.nodeId === 'subject-carrier')).toBe(false);
+  });
+
+  it('rotates focus through every member a single sentence names', () => {
+    const plan = compileScenePlan(
+      scene({
+        narration: '粉红色是草莓味，黄色是柠檬味。',
+        sceneGraph: {
+          relation: 'group',
+          nodes: [node('n1', '粉红色'), node('n2', '黄色'), node('n3', '蓝色')],
+        },
+        beats: [{ sentenceIndex: 0, focus: 'n1', reveal: ['n1', 'n2', 'n3'], motion: 'stagger' }],
+        durationFrames: 300,
+      }),
+      CTX,
+    );
+    const focuses = plan.beats.map((beat) => beat.focus);
+    expect(focuses).toEqual(['n1', 'n2']);
+    // 子拍只切分时间窗，不重排画面实体
+    expect(plan.beats[0].frameSpan[0]).toBe(0);
+    expect(plan.beats[1].frameSpan[1]).toBe(300);
+  });
+
+  it('keeps the action shape for action-only nodes and tags copula properties', () => {
+    const plan = compileScenePlan(
+      scene({
+        topic: '泡泡糖',
+        narration: '粉红色是草莓味。轻轻一拉，泡泡糖就拉长啦。',
+        sceneGraph: {
+          relation: 'chain',
+          nodes: [node('n1', '粉红色'), node('n2', '拉长', { subject: '泡泡糖' })],
+        },
+      }),
+      CTX,
+    );
+    const pink = plan.entities.find((entity) => entity.nodeId === 'n1');
+    expect(pink?.detail).toBe('草莓味');
+    const stretch = plan.entities.find((entity) => entity.nodeId === 'n2');
+    expect(stretch?.placeholder).toBe(true);
+    // 保留动作形状（可变形条 + 双向箭头），换成主题的静态形状就没有"拉"的画面了
+    expect(stretch?.shape).toBe('elastic');
+    // 但动作形要带着主体：糖块 + 箭头，儿童才知道什么在被拉长
+    expect(stretch?.subjectShape).toBe('block');
+    expect(plan.actions.some((action) => action.nodeId === 'n2' && action.primitive === 'stretch')).toBe(true);
+  });
+
+  it('does not rotate focus onto a topic word mentioned inside an action clause', () => {
+    const plan = compileScenePlan(
+      scene({
+        topic: '泡泡糖',
+        narration: '吹泡泡要先把泡泡糖嚼软。再用舌头把它压成小圆片。',
+        sceneGraph: {
+          relation: 'chain',
+          nodes: [
+            node('n1', '嚼软', { subject: '泡泡糖' }),
+            node('n2', '小圆片', { subject: '泡泡糖片' }),
+            node('n3', '大泡泡', { subject: '泡泡' }),
+          ],
+        },
+        beats: [
+          { sentenceIndex: 0, focus: 'n3', motion: 'focus-ring' },
+          { sentenceIndex: 1, focus: 'n2', motion: 'focus-ring' },
+        ],
+        durationFrames: 240,
+      }),
+      CTX,
+    );
+    // 「吹泡泡」里的「泡泡」不是这一步的主体：第一句只点名「嚼软」，不拆子拍
+    expect(plan.beats.filter((beat) => beat.sentenceIndex === 0)).toHaveLength(1);
+    expect(plan.beats[0].focus).toBe('n1');
+  });
+
+  it('paints summary cards from their own name when the source is an abstract concept', () => {
+    const plan = compileScenePlan(
+      scene({
+        topic: '泡泡糖',
+        narration: '它有漂亮的颜色，还能拉长的弹性。',
+        sceneGraph: {
+          relation: 'group',
+          nodes: [
+            node('n1', '泡泡糖'),
+            node('n2', '颜色', { role: 'abstract', subject: '彩色泡泡糖' }),
+            node('n3', '弹性', { role: 'abstract', subject: '拉长的泡泡糖' }),
+          ],
+        },
+        summaryPoints: [{ title: '彩色泡泡糖' }, { title: '拉长的泡泡糖' }],
+      }),
+      CTX,
+    );
+    const summaries = plan.entities.filter((entity) => entity.role === 'summary');
+    expect(summaries[0].shape).toBe('block');
+    expect(summaries[1].shape).toBe('elastic');
+    expect(summaries[1].subjectShape).toBe('block');
+  });
+
   it('is deterministic for identical input', () => {
     const input = scene({
       sceneGraph: { relation: 'growth', nodes: [node('n1', '种子'), node('n2', '大树', { swell: 'grow' })] },
@@ -218,6 +481,7 @@ describe('contract and table exports', () => {
     expect(SCENE_PLAN_CONTRACT_TYPES).not.toContain('motion: string');
     expect(SCENE_PLAN_CONTRACT_TYPES).toContain('motion: MotionPreset');
     expect(SCENE_PLAN_CONTRACT_TYPES).toContain('export type ScenePlan = {');
+    expect(SCENE_PLAN_CONTRACT_TYPES).toContain('subjectShape?: string');
   });
 
   it('keeps verb matching ordered and free of lesson names', () => {

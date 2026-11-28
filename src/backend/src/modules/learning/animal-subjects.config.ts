@@ -419,6 +419,35 @@ const SNAIL_VARIANT_ASSETS: Record<AnimalVisualVariant, string> = {
 };
 
 /**
+ * 外观变体按动物登记成数据行：新增一种动物的「白玉/条纹/缩壳」外观时只加一条数据，
+ * 不新增分支。规则顺序即优先级——缩壳先于颜色，避免「白色蜗牛缩进壳」被判成 white。
+ */
+interface AnimalVariantFamily {
+  variants: Record<AnimalVisualVariant, string>;
+  rules: Array<{ pattern: RegExp; variant: AnimalVisualVariant }>;
+}
+
+const ANIMAL_VARIANT_FAMILIES: Record<string, AnimalVariantFamily> = {
+  snail: {
+    variants: SNAIL_VARIANT_ASSETS,
+    rules: [
+      {
+        pattern: /缩(?:进|到|入)壳|躲(?:进|在)壳|只露(?:出)?壳|保护起来|收起(?:身体|触角)|retract(?:ed|s|ing)?\b/i,
+        variant: 'retracted',
+      },
+      {
+        pattern: /白玉蜗牛|白色蜗牛|白白净净|雪白|white\s+(?:garden\s+)?snail/i,
+        variant: 'white',
+      },
+      {
+        pattern: /花蜗牛|条纹蜗牛|深色条纹|花斑|彩色条纹|深浅不同的条纹|棕色.{0,12}黄色|striped\s+snail|colorful\s+bands|brown.{0,30}(?:yellow|cream).{0,30}stripes?/i,
+        variant: 'striped',
+      },
+    ],
+  },
+};
+
+/**
  * Infer explicit appearance variants from scene text.
  *
  * Generic vector aliases only answer "which animal"; they cannot distinguish a
@@ -430,29 +459,18 @@ export function inferAnimalVariant(
   source: string,
   animalId?: string,
 ): AnimalVisualVariant {
-  if (animalId !== 'snail') return 'generic';
+  const family = animalId ? ANIMAL_VARIANT_FAMILIES[animalId] : undefined;
+  if (!family) return 'generic';
   const text = String(source || '');
-  if (/缩(?:进|到|入)壳|躲(?:进|在)壳|只露(?:出)?壳|保护起来|收起(?:身体|触角)|retract(?:ed|s|ing)?\b/i.test(text)) {
-    return 'retracted';
-  }
-  if (/白玉蜗牛|白色蜗牛|白白净净|雪白|white\s+(?:garden\s+)?snail/i.test(text)) {
-    return 'white';
-  }
-  if (
-    /花蜗牛|条纹蜗牛|深色条纹|花斑|彩色条纹|深浅不同的条纹|棕色.{0,12}黄色|striped\s+snail|colorful\s+bands|brown.{0,30}(?:yellow|cream).{0,30}stripes?/i.test(
-      text,
-    )
-  ) {
-    return 'striped';
-  }
-  return 'generic';
+  return family.rules.find((rule) => rule.pattern.test(text))?.variant ?? 'generic';
 }
 
 export function animalVariantAssetPath(
   animalId?: string,
   variant: AnimalVisualVariant = 'generic',
 ): string | null {
-  return animalId === 'snail' ? SNAIL_VARIANT_ASSETS[variant] : null;
+  const family = animalId ? ANIMAL_VARIANT_FAMILIES[animalId] : undefined;
+  return family?.variants[variant] ?? null;
 }
 
 /** Accent colors for animals not in ANIMAL_SUBJECTS */

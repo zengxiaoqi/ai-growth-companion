@@ -82,7 +82,9 @@ export class HyperframesRenderService {
     task: VideoGenerationTask,
     payload: Record<string, any>,
     onProgress?: (percent: number) => Promise<void> | void,
+    signal?: AbortSignal,
   ): Promise<Buffer> {
+    signal?.throwIfAborted();
     if (!this.enabledByDefault) {
       this.logger.warn(`[renderLessonVideo] HyperFrames disabled by HYPERFRAMES_ENABLED env`);
       throw new Error('HYPERFRAMES_DISABLED');
@@ -126,7 +128,7 @@ export class HyperframesRenderService {
       this.logger.log(
         `[renderLessonVideo] taskId=${task.id} starting CLI render: cmd=${this.cliCmd}, timeout=${this.renderTimeoutMs}ms`,
       );
-      await this.runHyperframesRender(projectDir, outputPath);
+      await this.runHyperframesRender(projectDir, outputPath, signal);
       if (onProgress) await onProgress(95);
 
       const buffer = await fs.readFile(outputPath);
@@ -483,7 +485,11 @@ ${shots
     return types[index % types.length];
   }
 
-  private async runHyperframesRender(projectDir: string, outputPath: string): Promise<void> {
+  private async runHyperframesRender(
+    projectDir: string,
+    outputPath: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
     const args = [
       ...this.cliArgsPrefix,
       'hyperframes',
@@ -498,30 +504,41 @@ ${shots
     );
 
     await new Promise<void>((resolve, reject) => {
+      signal?.throwIfAborted();
       const child = spawn(this.cliCmd, args, {
         cwd: projectDir,
         windowsHide: true,
         shell: process.platform === 'win32',
       });
 
+      let killTimer: NodeJS.Timeout | undefined;
+      const cleanup = () => {
+        clearTimeout(timer);
+        if (killTimer) clearTimeout(killTimer);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const terminate = () => {
+        if (child.pid && !child.killed) child.kill('SIGTERM');
+        killTimer = setTimeout(() => {
+          if (child.pid && !child.killed) child.kill('SIGKILL');
+        }, 2000);
+      };
+      const onAbort = () => {
+        this.logger.warn(
+          `[runHyperframesRender] cancelling render after deadline, pid=${child.pid}`,
+        );
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        terminate();
+        reject(new Error('hyperframes render cancelled after deadline'));
+      };
       const timer = setTimeout(() => {
         this.logger.warn(
           `[runHyperframesRender] render timed out after ${this.renderTimeoutMs}ms, sending SIGTERM to pid=${child.pid}`,
         );
-        if (child.pid && !child.killed) {
-          child.kill('SIGTERM');
-        }
-
-        // Force SIGKILL after 2 seconds if process is still alive
-        setTimeout(() => {
-          if (child.pid && !child.killed) {
-            this.logger.error(
-              `[runHyperframesRender] SIGTERM ineffective, sending SIGKILL to pid=${child.pid}`,
-            );
-            child.kill('SIGKILL');
-          }
-        }, 2000);
+        terminate();
       }, this.renderTimeoutMs);
+      signal?.addEventListener('abort', onAbort, { once: true });
 
       let stderr = '';
       let stdout = '';
@@ -533,7 +550,7 @@ ${shots
       });
 
       child.on('error', (error) => {
-        clearTimeout(timer);
+        cleanup();
         this.logger.error(
           `[runHyperframesRender] spawn error: ${error.message}. Check if "${this.cliCmd}" is installed and accessible in PATH.`,
         );
@@ -541,7 +558,7 @@ ${shots
       });
 
       child.on('close', (code) => {
-        clearTimeout(timer);
+        cleanup();
         if (code === 0) {
           if (stdout.trim()) {
             this.logger.debug(`[runHyperframesRender] stdout: ${stdout.trim().slice(0, 500)}`);

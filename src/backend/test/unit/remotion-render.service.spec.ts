@@ -5,6 +5,10 @@ import { promises as fs } from 'fs';
 import { EventEmitter } from 'events';
 import * as os from 'os';
 import * as path from 'path';
+import {
+  autoFixErrors,
+  checkGeneratedFiles,
+} from '../../src/modules/learning/remotion-ts-validator';
 
 jest.mock('../../src/modules/learning/remotion-ts-validator', () => ({
   checkStaticFiles: jest.fn().mockResolvedValue({ passed: true, errors: [], rawOutput: '' }),
@@ -18,6 +22,9 @@ describe('RemotionRenderService', () => {
   let voiceService: { textToSpeech: jest.Mock; textToSpeechWithTiming: jest.Mock };
 
   beforeEach(() => {
+    (checkGeneratedFiles as jest.Mock)
+      .mockReset()
+      .mockResolvedValue({ passed: true, errors: [], rawOutput: '' });
     generateVideoDataTool = {
       execute: jest.fn(),
     };
@@ -50,6 +57,146 @@ describe('RemotionRenderService', () => {
     return proc;
   }
 
+  it('prepares narration audio with bounded scene concurrency', async () => {
+    const previousConcurrency = process.env.VIDEO_TTS_CONCURRENCY;
+    process.env.VIDEO_TTS_CONCURRENCY = '2';
+    let active = 0;
+    let maxActive = 0;
+    const writeFile = jest.spyOn(fs, 'writeFile').mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'tryGenerateNarrationAudio').mockImplementation(async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      active -= 1;
+      return {
+        buffer: Buffer.from('audio'),
+        durationFrames: 90,
+        wordBoundaries: [],
+      };
+    });
+
+    try {
+      const props = await (service as any).prepareGeneratedPropsWithAudio(
+        43,
+        {
+          props: {
+            durationFrames: 270,
+            scenes: [
+              { title: '第一幕', narration: '第一句。', durationFrames: 90 },
+              { title: '第二幕', narration: '第二句。', durationFrames: 90 },
+              { title: '第三幕', narration: '第三句。', durationFrames: 90 },
+            ],
+          },
+        },
+        'public/task-43',
+        'uploads/task-43',
+      );
+
+      expect(maxActive).toBe(2);
+      expect(props.scenes.every((scene: any) => Boolean(scene.audioSrc))).toBe(true);
+      expect(writeFile).toHaveBeenCalledTimes(3);
+    } finally {
+      writeFile.mockRestore();
+      if (previousConcurrency === undefined) delete process.env.VIDEO_TTS_CONCURRENCY;
+      else process.env.VIDEO_TTS_CONCURRENCY = previousConcurrency;
+    }
+  });
+
+  it('forwards the signal as the fourth VoiceService argument', async () => {
+    const previousMinBytes = process.env.REMOTION_TTS_MIN_BYTES;
+    process.env.REMOTION_TTS_MIN_BYTES = '1';
+    voiceService.textToSpeechWithTiming.mockResolvedValue({
+      buffer: Buffer.from('audio'),
+      wordBoundaries: [],
+      durationMs: 100,
+    });
+    const controller = new AbortController();
+
+    try {
+      await expect(
+        (service as any).tryGenerateNarrationAudio('第一句', '第一幕', controller.signal),
+      ).resolves.not.toBeNull();
+      expect(voiceService.textToSpeechWithTiming).toHaveBeenCalledWith(
+        '第一句',
+        undefined,
+        undefined,
+        controller.signal,
+      );
+    } finally {
+      if (previousMinBytes === undefined) delete process.env.REMOTION_TTS_MIN_BYTES;
+      else process.env.REMOTION_TTS_MIN_BYTES = previousMinBytes;
+    }
+  });
+
+  it('aborts immediately during TTS retry backoff without a second call', async () => {
+    jest.useFakeTimers();
+    const controller = new AbortController();
+    let notifyFailed!: () => void;
+    const firstFailed = new Promise<void>((resolve) => {
+      notifyFailed = resolve;
+    });
+    voiceService.textToSpeechWithTiming.mockImplementationOnce(() => {
+      notifyFailed();
+      return Promise.reject(new Error('temporary TTS failure'));
+    });
+
+    try {
+      const pending = (service as any).tryGenerateNarrationAudio('第一句', '第一幕', controller.signal);
+      await firstFailed;
+      await Promise.resolve();
+      expect(jest.getTimerCount()).toBe(1);
+      const rejected = expect(pending).rejects.toMatchObject({ name: 'VideoTaskDeadlineError' });
+      controller.abort();
+      await rejected;
+      expect(jest.getTimerCount()).toBe(0);
+      expect(voiceService.textToSpeechWithTiming).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('forwards the signal to TTS for every prepared scene', async () => {
+    const previousMinBytes = process.env.REMOTION_TTS_MIN_BYTES;
+    const previousConcurrency = process.env.VIDEO_TTS_CONCURRENCY;
+    process.env.REMOTION_TTS_MIN_BYTES = '1';
+    process.env.VIDEO_TTS_CONCURRENCY = '1';
+    voiceService.textToSpeechWithTiming.mockResolvedValue({
+      buffer: Buffer.from('audio'),
+      wordBoundaries: [],
+      durationMs: 100,
+    });
+    const writeFile = jest.spyOn(fs, 'writeFile').mockResolvedValue(undefined);
+    const controller = new AbortController();
+
+    try {
+      await (service as any).prepareGeneratedPropsWithAudio(
+        44,
+        {
+          props: {
+            durationFrames: 180,
+            scenes: [
+              { title: '第一幕', narration: '第一句。', durationFrames: 90 },
+              { title: '第二幕', narration: '第二句。', durationFrames: 90 },
+            ],
+          },
+        },
+        'public/task-44',
+        'uploads/task-44',
+        controller.signal,
+      );
+      expect(voiceService.textToSpeechWithTiming).toHaveBeenCalledTimes(2);
+      for (const call of voiceService.textToSpeechWithTiming.mock.calls) {
+        expect(call[3]).toBe(controller.signal);
+      }
+    } finally {
+      writeFile.mockRestore();
+      if (previousMinBytes === undefined) delete process.env.REMOTION_TTS_MIN_BYTES;
+      else process.env.REMOTION_TTS_MIN_BYTES = previousMinBytes;
+      if (previousConcurrency === undefined) delete process.env.VIDEO_TTS_CONCURRENCY;
+      else process.env.VIDEO_TTS_CONCURRENCY = previousConcurrency;
+    }
+  });
+
   it('builds shell-free Remotion CLI args that preserve Windows browser paths', () => {
     const chromePath = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
     jest
@@ -81,6 +228,33 @@ describe('RemotionRenderService', () => {
     expect(spawnSpy).toHaveBeenCalledWith(
       expect.arrayContaining(['render', 'TopicVideo', 'out.mp4']),
     );
+  });
+
+  it('terminates a native render when its attempt is aborted', async () => {
+    jest.useFakeTimers();
+    const proc = createSuccessfulProcess();
+    proc.kill = jest.fn();
+    jest.spyOn(service as any, 'spawnRemotionCli').mockReturnValue(proc);
+    jest.spyOn(service as any, 'resolveChromePath').mockReturnValue(null);
+    const controller = new AbortController();
+
+    try {
+      const render = (service as any).runRemotionRender(
+        'TopicVideo',
+        'out.mp4',
+        'props.json',
+        undefined,
+        controller.signal,
+      );
+      const rejected = expect(render).rejects.toThrow('cancelled after deadline');
+      controller.abort();
+      await rejected;
+      expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
+      jest.advanceTimersByTime(2000);
+      expect(proc.kill).toHaveBeenCalledWith('SIGKILL');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('uses the safe Remotion CLI helper for dynamic renders', async () => {
@@ -1131,6 +1305,91 @@ describe('RemotionRenderService', () => {
     }
   });
 
+  it('forwards the signal through prepared composition type checks and rechecks', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'prepared-ts-signal-'));
+    const taskDir = path.join(root, 'task-1');
+    await fs.mkdir(taskDir, { recursive: true });
+    const controller = new AbortController();
+    const tsError = {
+      file: 'GeneratedLesson.tsx',
+      line: 1,
+      col: 1,
+      code: 'TS1',
+      message: 'fix me',
+    };
+    (checkGeneratedFiles as jest.Mock)
+      .mockResolvedValueOnce({ passed: false, errors: [tsError], rawOutput: '' })
+      .mockResolvedValueOnce({ passed: true, errors: [], rawOutput: '' });
+    (autoFixErrors as jest.Mock).mockResolvedValueOnce({ fixed: 0, unfixed: [tsError] });
+    const render = jest
+      .spyOn(service as any, 'runGeneratedRemotionRender')
+      .mockResolvedValue(undefined);
+
+    try {
+      await service.renderPreparedComposition(
+        taskDir,
+        'Comp',
+        '/tmp/out.mp4',
+        undefined,
+        controller.signal,
+      );
+      expect(checkGeneratedFiles).toHaveBeenNthCalledWith(
+        1,
+        taskDir,
+        (service as any).remotionDir,
+        controller.signal,
+      );
+      expect(checkGeneratedFiles).toHaveBeenNthCalledWith(
+        2,
+        taskDir,
+        (service as any).remotionDir,
+        controller.signal,
+      );
+      expect(render).toHaveBeenCalledWith(
+        path.join(taskDir, 'index.ts'),
+        'Comp',
+        '/tmp/out.mp4',
+        path.join(taskDir, 'props.json'),
+        undefined,
+        controller.signal,
+      );
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('does not render a prepared composition when cancellation occurs during type checking', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'prepared-ts-abort-'));
+    const taskDir = path.join(root, 'task-1');
+    await fs.mkdir(taskDir, { recursive: true });
+    const controller = new AbortController();
+    (checkGeneratedFiles as jest.Mock).mockImplementationOnce(async () => {
+      controller.abort();
+      return { passed: true, errors: [], rawOutput: '' };
+    });
+    const render = jest.spyOn(service as any, 'runGeneratedRemotionRender');
+
+    try {
+      await expect(
+        service.renderPreparedComposition(
+          taskDir,
+          'Comp',
+          '/tmp/out.mp4',
+          undefined,
+          controller.signal,
+        ),
+      ).rejects.toMatchObject({ name: 'VideoTaskDeadlineError' });
+      expect(checkGeneratedFiles).toHaveBeenCalledWith(
+        taskDir,
+        (service as any).remotionDir,
+        controller.signal,
+      );
+      expect(render).not.toHaveBeenCalled();
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('keeps the authored checkpoint dir on render failure, cleans otherwise', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'prepared-'));
     const taskDir = path.join(root, 'task-1-abc');
@@ -1141,6 +1400,8 @@ describe('RemotionRenderService', () => {
       .spyOn(service as any, 'runGeneratedRemotionRender')
       .mockRejectedValue(new Error('render died'));
     const removeSpy = jest.spyOn(service as any, 'safeRemove').mockResolvedValue(undefined);
+    const warnSpy = jest.spyOn((service as any).logger, 'warn');
+    const logSpy = jest.spyOn((service as any).logger, 'log');
 
     try {
       // 无 checkpoint：失败照常清理
@@ -1160,13 +1421,19 @@ describe('RemotionRenderService', () => {
         (service as any).renderPreparedComposition(taskDir, 'Comp', '/tmp/out.mp4'),
       ).rejects.toThrow('render died');
       expect(removeSpy).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('render failed — keeping authored checkpoint'));
 
-      // 成功出片：即使有 checkpoint 也清理（视频已入缓存）
+      // 全量渲染成功也保留 checkpoint：后续终检 QA 失败仍可续渲/定向修复
       removeSpy.mockClear();
+      warnSpy.mockClear();
       (service as any).runGeneratedRemotionRender.mockResolvedValue(undefined);
       await (service as any).renderPreparedComposition(taskDir, 'Comp', '/tmp/out.mp4');
-      expect(removeSpy).toHaveBeenCalledWith(taskDir);
+      expect(removeSpy).not.toHaveBeenCalled();
+      expect(warnSpy).not.toHaveBeenCalled();
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('keeping authored checkpoint for QA and retry'));
     } finally {
+      warnSpy.mockRestore();
+      logSpy.mockRestore();
       await fs.rm(root, { recursive: true, force: true });
     }
   });

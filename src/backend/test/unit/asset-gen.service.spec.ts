@@ -245,6 +245,96 @@ describe('AssetGenService.generateSubjectIcon', () => {
     expect(result!.visionPassed).toBe(true);
   });
 
+  it('已取消时不读缓存、不调用 LLM', async () => {
+    const llm = makeLlm();
+    const service = new AssetGenService(llm);
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      service.generateSubjectIcon('小蝌蚪', { signal: controller.signal }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(accessSpy).not.toHaveBeenCalled();
+    expect(llm.chatCompletion).not.toHaveBeenCalled();
+  });
+
+  it('把调用方 signal 透传给 LLM options', async () => {
+    const llm = makeLlm();
+    const service = new AssetGenService(llm);
+    jest.spyOn(service as any, 'rasterize').mockReturnValue(Buffer.from('png'));
+    const controller = new AbortController();
+
+    await expect(
+      service.generateSubjectIcon('小蝌蚪', { signal: controller.signal }),
+    ).resolves.not.toBeNull();
+    expect(llm.chatCompletion.mock.calls[0][5].signal).toBe(controller.signal);
+  });
+
+  it('缓存查询期间取消会拒绝，不会继续调用 LLM', async () => {
+    const llm = makeLlm();
+    const service = new AssetGenService(llm);
+    const controller = new AbortController();
+    accessSpy.mockImplementationOnce(async () => {
+      controller.abort();
+      throw new Error('no cache');
+    });
+
+    await expect(
+      service.generateSubjectIcon('小蝌蚪', { signal: controller.signal }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(accessSpy).toHaveBeenCalledTimes(1);
+    expect(llm.chatCompletion).not.toHaveBeenCalled();
+  });
+
+  it('并发生成槽排队时取消会立即退出队列', async () => {
+    let notifyStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      notifyStarted = resolve;
+    });
+    let notifyFourthCacheLookup!: () => void;
+    const fourthCacheLookup = new Promise<void>((resolve) => {
+      notifyFourthCacheLookup = resolve;
+    });
+    const releases: Array<(value: { content: string }) => void> = [];
+    const llm = makeLlm({
+      chatCompletion: jest.fn(
+        () =>
+          new Promise((resolve) => {
+            releases.push(resolve);
+            if (releases.length === 3) notifyStarted();
+          }),
+      ),
+    });
+    const service = new AssetGenService(llm);
+    jest.spyOn(service as any, 'rasterize').mockReturnValue(Buffer.from('png'));
+    let cacheLookups = 0;
+    accessSpy.mockImplementation(async () => {
+      cacheLookups += 1;
+      if (cacheLookups === 4) notifyFourthCacheLookup();
+      throw new Error('no cache');
+    });
+    const active = [
+      service.generateSubjectIcon('主体一'),
+      service.generateSubjectIcon('主体二'),
+      service.generateSubjectIcon('主体三'),
+    ];
+    await started;
+    const controller = new AbortController();
+    const queued = service.generateSubjectIcon('排队主体', { signal: controller.signal });
+    await fourthCacheLookup;
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    expect((service as any).waitQueue).toHaveLength(1);
+
+    const rejected = expect(queued).rejects.toMatchObject({ name: 'AbortError' });
+    controller.abort();
+    await rejected;
+    expect((service as any).waitQueue).toHaveLength(0);
+    expect(llm.chatCompletion).toHaveBeenCalledTimes(3);
+
+    releases.forEach((release) => release({ content: VALID_SVG }));
+    await Promise.all(active);
+  });
+
   it('空 subject 直接 null', async () => {
     const llm = makeLlm();
     const service = new AssetGenService(llm);
@@ -448,6 +538,40 @@ describe('VisualAssetService × AssetGenService 接入', () => {
       .map((c: any[]) => String(c[1]))
       .find((line: string) => line.includes('"subject":"青草"'));
     expect(JSON.parse(missLine!).rescued).toBe(false);
+  });
+
+  it('本地素材策略保留矢量命中，但不调用生成层或外部素材 provider', async () => {
+    jest.spyOn(fs, 'appendFile').mockResolvedValue(undefined as any);
+    jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined as any);
+    const fetchSpy = jest.spyOn(global as any, 'fetch');
+    const assetGen = {
+      isEnabled: true,
+      generateSubjectIcon: jest.fn(),
+      loadSubjectSvg: jest.fn(),
+    } as any;
+    const service = new VisualAssetService(assetGen);
+    jest.spyOn(service as any, 'resolveVectorAsset').mockResolvedValue(null);
+    const options = { allowExternalAssets: false };
+    const graph = {
+      relation: 'parts',
+      nodes: [
+        { id: 'n1', label: '不存在的图形', subject: '不存在的图形', role: 'part' },
+        { id: 'n2', label: '蜗牛', subject: '蜗牛', role: 'subject' },
+      ],
+    } as any;
+    const figure = {
+      shapes: [{ kind: 'subjectIcon', subject: '不存在的图形', x: 400, y: 460, size: 160, reveal: 0.5 }],
+    } as any;
+
+    await expect(service.resolveGraphIcons(graph, '测试', undefined, undefined, options)).resolves.toEqual({
+      n2: 'assets/lesson/animals/snail-generic.svg',
+    });
+    await service.resolveFigureIcons(figure, '测试', undefined, undefined, options);
+    await expect(service.loadPropSvg('不存在的图形', undefined, options)).resolves.toBeNull();
+
+    expect(assetGen.generateSubjectIcon).not.toHaveBeenCalled();
+    expect(assetGen.loadSubjectSvg).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it('subjectIcon 解析写回 iconSrc；矢量库命中的不调生成层', async () => {

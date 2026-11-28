@@ -22,19 +22,28 @@ import {
   beatWindows,
   enforceAgeProfile,
   sanitizeBeats,
+  splitSentences,
   type MotionPreset,
 } from './choreography';
 import { normalizeSceneGraph, type GraphNode, type SceneGraph } from './scene-graph';
 import {
+  PRIMITIVE_TRENDS,
   TRANSFORM_PRIMITIVES,
   primitiveForPhrase,
   primitiveForSwell,
   type TransformPrimitive,
 } from './transform-primitives';
-import { resolveVisual } from './visual-lexicon';
+import { labelWithNarrationModifier, resolveVisual, scaleForLabel } from './visual-lexicon';
 
 export const SCENE_PLAN_MODES = ['show', 'process', 'cycle', 'compare', 'flow', 'group'] as const;
 export type ScenePlanMode = (typeof SCENE_PLAN_MODES)[number];
+
+/**
+ * 计划编译口径版本。改编译规则（派生实体、焦点/入场策略、布局分派）后必须递增，
+ * 并确保 `AUTHOR_VERSION` 引用它（§9.7.8.4）：否则重试会按旧规则重放磁盘上的
+ * props 与候选证据，新的编译逻辑永远到不了成片（task 48 attempt 20 实测）。
+ */
+export const SCENE_PLAN_VERSION = 3;
 
 export type ScenePlanEntity = {
   nodeId: string;
@@ -44,6 +53,27 @@ export type ScenePlanEntity = {
   tint?: string;
   role: string;
   sign?: string;
+  /** 总结卡的补充说明（编译层派生的旁白分句） */
+  detail?: string;
+  /** 总结卡对应的图谱节点：让素材层能用该节点已生成的图标与形状 */
+  sourceId?: string;
+  /** 入场帧：按节点顺序错开，且必须早于该节点首次被讲解的拍 */
+  enter?: number;
+  /** 尺寸修饰语（大/小）带出的渲染缩放 */
+  scale?: number;
+  /** 占位形（只表动作，不是实物）——编译期会换成场景主题的实物形 */
+  placeholder?: boolean;
+  /**
+   * 形变方向（expand/contract）：动作卡是主体的一个「状态」而非瞬时动效，
+   * 基线几何随方向不同，抽帧任意一帧都能分辨「拉长」与「缩回」。
+   */
+  trend?: 'expand' | 'contract';
+  /**
+   * 动作节点背后的实物形状。旁白讲「拉长泡泡糖」时，只画箭头儿童对不上主体，
+   * 画面要同时出现糖块（subjectShape）和变形箭头。
+   */
+  subjectShape?: string;
+  subjectTint?: string;
 };
 
 export type ScenePlanBeat = {
@@ -150,17 +180,182 @@ function clampFrame(value: number, durationFrames: number): number {
   return Math.max(0, Math.min(durationFrames, Math.round(value)));
 }
 
-function entityForNode(node: GraphNode): ScenePlanEntity {
-  const visual = resolveVisual(`${node.subject || ''} ${node.label || ''}`.trim());
+function entityForNode(node: GraphNode, narration = '', siblings: Set<string> = new Set()): ScenePlanEntity {
+  // 屏幕上的字与图形必须一致：label 本身命中形状词（「小圆片」）时以 label 为准，
+  // 否则才回落到 subject（检索用名词）。否则「小圆片」会因 subject「泡泡糖片」
+  // 里更长的「泡泡糖」命中而被画成糖条。
+  const display = labelWithNarrationModifier(node.label || node.subject, narration, siblings);
+  const byLabel = resolveVisual(display);
+  const visual = byLabel.shape === 'label-card' ? resolveVisual(`${node.subject || ''} ${display}`.trim()) : byLabel;
+  const scale = scaleForLabel(display);
+  const subjectDisplay = String(node.subject || '').trim();
+  const subjectVisual = subjectDisplay && subjectDisplay !== display ? resolveVisual(subjectDisplay) : undefined;
+  // 动作占位形（拉长/缩回）要带着它作用的主体一起出现，否则画面只有箭头
+  const subjectShape = visual.placeholder && subjectVisual
+    && !subjectVisual.placeholder && subjectVisual.shape !== 'label-card' && subjectVisual.shape !== visual.shape
+    ? subjectVisual.shape
+    : undefined;
+  const subjectTint = subjectShape ? subjectVisual?.tint : undefined;
+  // 动作名 → 形变方向：占位卡画的是状态的「样子」，不只是箭头方向。
+  const trend = visual.placeholder
+    ? PRIMITIVE_TRENDS[primitiveForSwell(node.swell) ?? primitiveForPhrase(`${display} ${subjectDisplay}`) as TransformPrimitive]
+    : undefined;
   return {
     nodeId: node.id,
-    label: node.label || node.subject,
+    label: display,
     category: visual.category,
     shape: visual.shape,
     ...(visual.tint ? { tint: visual.tint } : {}),
     role: node.role,
     ...(node.sign ? { sign: node.sign } : {}),
+    ...(scale ? { scale } : {}),
+    ...(visual.placeholder ? { placeholder: true } : {}),
+    ...(trend ? { trend } : {}),
+    ...(subjectShape ? { subjectShape } : {}),
+    ...(subjectTint ? { subjectTint } : {}),
   };
+}
+
+/** 「粉红色是草莓味」→ 草莓味：旁白用判断句给名词补属性时，屏幕卡片同步补这一行。 */
+function copulaDetail(label: string, narration: string): string | undefined {
+  const text = String(label || '').trim();
+  const sentence = String(narration || '');
+  if (!text) return undefined;
+  const escaped = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = sentence.match(new RegExp(`${escaped}\\s*是([^，。！？；,.!?;]{1,8})`));
+  const detail = match ? match[1].trim() : '';
+  return detail && detail !== text ? detail : undefined;
+}
+
+/** 总结卡里的填充句/安全句口径，和模板旧逻辑同源，现在只留一份。 */
+const SUMMARY_FILLER = /^(小朋友|今天|接下来|现在|首先|然后|最后|记住|看一看|听一听)/;
+const SUMMARY_SAFETY = /安全|不能|不要|别|记得|必须|小心|危险|帮助/;
+
+function summaryTitle(node: GraphNode): string {
+  const subject = String(node.subject || '').trim();
+  if (subject && !/^n\d+$/i.test(subject)) return subject;
+  const label = String(node.label || '').trim();
+  return /^n\d+$/i.test(label) ? '' : label;
+}
+
+/**
+ * 总结卡的图来自"这张卡在讲什么"，不是"来源节点是什么类别"。
+ * 抽象源（颜色/味道）借不到实体形状时按卡名解析词表——「彩色泡泡糖」画糖块，
+ * 不画彩虹弧；动作节点（placeholder）例外，拉长/缩回的箭头就是这张卡要讲的东西。
+ */
+function summaryVisual(
+  label: string,
+  source: ScenePlanEntity | undefined,
+): Pick<ScenePlanEntity, 'category' | 'shape'> & { tint?: string; subjectShape?: string; subjectTint?: string } {
+  const visual = resolveVisual(label);
+  // 动作源把主体形状带到卡上：总结幕的「拉长的泡泡糖」同样要糖块 + 箭头
+  const compound = source?.subjectShape
+    ? { subjectShape: source.subjectShape, ...(source.subjectTint ? { subjectTint: source.subjectTint } : {}) }
+    : {};
+  // 「颜色」节点的 category 由词表给成 nature，知识属性记在 role=abstract 上，两处都要看
+  const abstractSource = source ? source.role === 'abstract' || source.category === 'abstract' : false;
+  if (source && (source.placeholder || !abstractSource)) {
+    const tint = source.tint || visual.tint;
+    return { category: source.category, shape: source.shape, ...(tint ? { tint } : {}), ...compound };
+  }
+  if (visual.shape !== 'label-card') {
+    const tint = visual.tint || source?.tint;
+    return { category: visual.category, shape: visual.shape, ...(tint ? { tint } : {}), ...compound };
+  }
+  const tint = source?.tint || visual.tint;
+  return {
+    category: source?.category || visual.category,
+    shape: source?.shape || visual.shape,
+    ...(tint ? { tint } : {}),
+    ...compound,
+  };
+}
+
+/**
+ * 总结卡由编译层派生一次，模板不再从旁白里现拼：
+ * r18 里收尾幕退化成"每张卡一个汉字"的根因，就是渲染期派生拿不到实体形状。
+ */
+function buildSummaryEntities(
+  scene: ScenePlanInput,
+  nodes: GraphNode[],
+  stage: ScenePlanEntity[],
+  clans: ClauseSpan[],
+  topic: string,
+): ScenePlanEntity[] {
+  const declared = (scene.summaryPoints || []).slice(0, 6);
+  if (declared.length) {
+    return declared.map((point, index) => {
+      const label = String(point?.title ?? '').trim() || `知识点${index + 1}`;
+      // 卡名常是「拉长的泡泡糖」这类带修饰的合成词，取命中最长的节点标题，
+      // 否则会先撞上更短的「泡泡糖」节点，把动作源的箭头丢掉
+      const node = nodes
+        .map((item) => ({ item, title: summaryTitle(item) }))
+        .filter(({ title }) => Boolean(title) && (label.includes(title) || title.includes(label)))
+        .sort((a, b) => b.title.length - a.title.length)[0]?.item;
+      const source = node
+        ? stage.find((entity) => entity.nodeId === node.id)
+        : stage.find((entity) => entity.label && (label.includes(entity.label) || entity.label.includes(label)));
+      const visual = summaryVisual(label, source);
+      const detail = String(point?.detail ?? '').trim();
+      return {
+        nodeId: `summary-${index}`,
+        label,
+        ...visual,
+        role: 'summary',
+        ...(source?.sign ? { sign: source.sign } : {}),
+        ...(detail ? { detail } : {}),
+        ...(node ? { sourceId: node.id } : {}),
+      };
+    });
+  }
+  if (!nodes.length) return [];
+
+  const used = new Set<string>();
+  const points: ScenePlanEntity[] = [];
+  for (const node of nodes) {
+    const entity = stage.find((item) => item.nodeId === node.id);
+    const title = summaryTitle(node) || String(node.label || '').trim();
+    const terms = [node.label, node.subject].map((term) => String(term || '').trim()).filter(Boolean);
+    const span = clans.find((clause) => !used.has(clause.text) && terms.some((term) => clause.text.includes(term)));
+    if (span) used.add(span.text);
+    const label = title || (span ? span.text.slice(0, 12) : '');
+    if (!label) continue;
+    points.push({
+      nodeId: `summary-${points.length}`,
+      label,
+      ...summaryVisual(label, entity),
+      role: 'summary',
+      ...(entity?.sign ? { sign: entity.sign } : {}),
+      ...(span ? { detail: span.text } : {}),
+      ...(node ? { sourceId: node.id } : {}),
+    });
+  }
+
+  const extras = clans
+    .map((span, index) => ({ span, index }))
+    .filter((item) => !used.has(item.span.text))
+    .filter((item) => item.span.text.length >= 5 && !SUMMARY_FILLER.test(item.span.text));
+  const safety = extras.filter((item) => SUMMARY_SAFETY.test(item.span.text));
+  const selected = [...safety, ...extras.filter((item) => safety.indexOf(item) < 0)]
+    .slice(0, points.length >= 4 ? 3 : 6)
+    .sort((a, b) => a.index - b.index);
+  const extraPoints = selected.map((item) => {
+    const visual = resolveVisual(item.span.text);
+    return {
+      nodeId: '',
+      label: item.span.text.slice(0, 12),
+      category: visual.category,
+      shape: visual.shape,
+      ...(visual.tint ? { tint: visual.tint } : {}),
+      role: 'summary',
+      ...(item.span.text.length > 12 ? { detail: item.span.text } : {}),
+    } satisfies ScenePlanEntity;
+  });
+  const combined = [...points, ...extraPoints].slice(0, 6);
+  if (combined.length > 1 && topic && combined[0].label && topic.includes(combined[0].label) && combined.length >= 4) {
+    combined.shift();
+  }
+  return combined.map((entity, index) => ({ ...entity, nodeId: `summary-${index}` }));
 }
 
 function matchEntity(entities: ScenePlanEntity[], ref: unknown): ScenePlanEntity | undefined {
@@ -291,6 +486,162 @@ function buildActions(
   return actions;
 }
 
+/**
+ * 分镜的 beat.focus 偶尔会"讲完具体成员又跳回类别词"（泡泡糖→粉/黄/蓝→泡泡糖），
+ * 视觉焦点跟着跳，孩子会以为讲解又回到了类别。规则放在数据侧：
+ * 类别节点（名字是 ≥2 个其他节点 subject 的中心语）若在"这一句没点名任何节点"时
+ * 被设成焦点，就沿用上一拍的焦点；点了名就照分镜走。
+ */
+function stabilizeBeatFocus(beats: ScenePlanBeat[], nodes: GraphNode[], narration: string): ScenePlanBeat[] {
+  const sentences = splitSentences(narration);
+  const categoryIds = new Set(
+    nodes
+      // 中文复合词的中心语在后（「彩色泡泡糖」的中心语是「泡泡糖」）：
+      // 以 label 结尾的兄弟节点 ≥2 个，这个词才是类别；「泡泡」是前缀修饰，不是类别。
+      .filter((node) => nodes.filter((other) => other.id !== node.id
+        && (other.subject.endsWith(node.label) || other.label.endsWith(node.label))).length >= 2)
+      .map((node) => node.id),
+  );
+  if (!categoryIds.size && !beats.some((beat) => String(beat.focus ?? '').trim())) return beats;
+  // 「泡泡」出现在「泡泡糖」里不算点名：先剥掉更长的同门词再判断
+  const siblingTerms = [...new Set(nodes.flatMap((node) => [node.label, node.subject]).filter(Boolean))];
+  const termIndex = (sentence: string, term: string): number => {
+    if (!sentence.includes(term)) return -1;
+    const stripped = siblingTerms.reduce(
+      (text, sibling) => (sibling !== term && sibling.length > term.length ? text.split(sibling).join(' ') : text),
+      sentence,
+    );
+    return stripped.indexOf(term);
+  };
+  const mentionAt = (sentence: string, node: GraphNode): number => {
+    const indexes = [node.label, node.subject]
+      .filter(Boolean)
+      .map((term) => termIndex(sentence, term))
+      .filter((index) => index >= 0);
+    return indexes.length ? Math.min(...indexes) : -1;
+  };
+  const orderedMentions = (sentence: string): GraphNode[] =>
+    nodes
+      .map((node) => ({ node, at: mentionAt(sentence, node) }))
+      .filter((item) => item.at >= 0)
+      .sort((a, b) => a.at - b.at)
+      .map((item) => item.node);
+
+  let previous: string | undefined;
+  const stabilized = beats.map((beat) => {
+    const focus = String(beat.focus ?? '').trim();
+    const sentence = sentences[beat.sentenceIndex] || '';
+    const named = orderedMentions(sentence);
+    // 屏幕上画的是 label；subject 只是检索名词。「吹泡泡」里的「泡泡」是话题词，
+    // 不能让 subject 命中抢走这一步的焦点——只有当没有 label 被念到时才退到 subject
+    const labelNamed = named.filter((node) => termIndex(sentence, String(node.label || '').trim()) >= 0);
+    const candidates = labelNamed.length ? labelNamed : named;
+    let next = beat;
+    if (candidates.length) {
+      const namesFocus = candidates.some((node) => node.id === focus);
+      const member = candidates.find((node) => !categoryIds.has(node.id));
+      // 这一句点了具体成员，焦点就该跟着成员走，而不是停在类别词上
+      if (!namesFocus) {
+        next = { ...beat, focus: (member || candidates[0]).id };
+      } else if (categoryIds.has(focus) && member && member.id !== focus) {
+        next = { ...beat, focus: member.id };
+      }
+    } else if (focus && categoryIds.has(focus) && previous && previous !== focus) {
+      // 这一句没点任何具体成员：沿用上一拍，避免焦点跳回类别
+      next = { ...beat, focus: previous };
+    }
+    const resolved = String(next.focus ?? '').trim();
+    if (resolved) previous = resolved;
+    return next;
+  });
+
+  // 一句话点名多个主体时，把这一拍按顺序切成子拍轮播焦点；
+  // 否则一帧只圈得住第一个，后面讲到的成员永远是静态标签（r18 QA 实测）。
+  // 只轮播"标签真被念到"的成员，并按分镜的节点顺序（讲解顺序）排列：
+  // 「吹泡泡」里的「泡泡」是话题词，不是这一步要讲的主体。
+  const out: ScenePlanBeat[] = [];
+  for (const beat of stabilized) {
+    const sentence = sentences[beat.sentenceIndex] || '';
+    const members = orderedMentions(sentence)
+      .filter((node) => !categoryIds.has(node.id))
+      .filter((node) => termIndex(sentence, String(node.label || '').trim()) >= 0)
+      .sort((a, b) => nodes.indexOf(a) - nodes.indexOf(b));
+    const [start, end] = beat.frameSpan;
+    if (members.length < 2 || end - start < members.length * 12) {
+      out.push(beat);
+      continue;
+    }
+    const slice = Math.floor((end - start) / members.length);
+    members.forEach((node, index) => {
+      const from = start + slice * index;
+      out.push({
+        ...beat,
+        focus: node.id,
+        frameSpan: [from, index === members.length - 1 ? end : from + slice],
+        motion: index === 0 ? beat.motion : 'focus-ring',
+      });
+    });
+  }
+  return out;
+}
+
+/** 集合/流程类舞台可以把主体作为一个成员/起点补进去；compare 是成对对照、
+ * process 是单主体形变，额外成员会破坏这两种构图，主体由变形/对照画面承担。 */
+const SUBJECT_CARRIER_MODES = new Set<ScenePlanMode>(['show', 'flow', 'group']);
+
+/**
+ * 主题主体到场：旁白点名了主题名词，分镜图谱里却没有它的实体时，在集合/流程舞台
+ * 补一个主体实体（task 48 scene 3 因主体缺席被判 blocker）。名词来自主题文本在
+ * visual-lexicon 里的最长命中，查不到就不补——不为单个课程写规则。
+ */
+function planSubjectCarrier(args: {
+  entities: ScenePlanEntity[];
+  beats: ScenePlanBeat[];
+  sentences: string[];
+  mode: ScenePlanMode;
+  topicTerm?: string;
+  topicVisual: { category: string; shape: string; tint?: string };
+}): { entity: ScenePlanEntity; beats: ScenePlanBeat[] } | null {
+  const term = String(args.topicTerm || '').trim();
+  if (!term || !SUBJECT_CARRIER_MODES.has(args.mode)) return null;
+  if (!args.sentences.join('').includes(term)) return null;
+  const covered = args.entities.some((entity) => String(entity.label || '').includes(term));
+  if (covered) return null;
+
+  const entity: ScenePlanEntity = {
+    nodeId: 'subject-carrier',
+    label: term,
+    category: args.topicVisual.category,
+    shape: args.topicVisual.shape,
+    ...(args.topicVisual.tint ? { tint: args.topicVisual.tint } : {}),
+    role: 'object',
+    enter: 0,
+  };
+  const entityById = new Map(args.entities.map((item) => [item.nodeId, item]));
+  // 「泡泡糖」里含「糖」：判断某个词是否真被念到时，先剥掉更长的同场词，
+  // 否则「泡泡糖为什么甜甜的」会被当成点了「糖」（task 48 scene 3 实测）。
+  const longTerms = [term, ...args.entities.map((item) => String(item.label || ''))];
+  const names = (sentence: string, word: string): boolean => {
+    if (!word || !sentence.includes(word)) return false;
+    const stripped = longTerms.reduce(
+      (text, sibling) => (sibling !== word && sibling.length > word.length ? text.split(sibling).join(' ') : text),
+      sentence,
+    );
+    return stripped.includes(word);
+  };
+  const beats = args.beats.map((beat) => {
+    const sentence = args.sentences[beat.sentenceIndex] || '';
+    if (!names(sentence, term)) return beat;
+    const reveal = beat.reveal.includes(entity.nodeId) ? beat.reveal : [...beat.reveal, entity.nodeId];
+    const focusEntity = entityById.get(String(beat.focus ?? ''));
+    // 这一句同时点了别的实体（如「加了糖和果汁」）时焦点留在它们身上，
+    // 只讲到主题本身时才把焦点交给主体。
+    const focusNamed = Boolean(focusEntity && names(sentence, String(focusEntity.label || '')));
+    return { ...beat, reveal, ...(focusNamed ? {} : { focus: entity.nodeId }) };
+  });
+  return { entity, beats };
+}
+
 function buildBeats(
   scene: ScenePlanInput,
   graph: SceneGraph | null,
@@ -365,31 +716,77 @@ export function compileScenePlan(scene: ScenePlanInput, ctx: ScenePlanContext = 
   if (!input.sceneGraph && !hasFigure) degradations.push('graph:missing');
 
   const nodes = graph?.nodes || [];
-  const entities = nodes.map(entityForNode);
-  const beats = buildBeats(input, graph, fps, ctx.ageGroup);
+  const siblingLabels = new Set(nodes.map((node) => String(node.label || '').trim()).filter(Boolean));
+  const topicVisual = resolveVisual(String(input.topic || input.title || ''));
+  const entities = nodes.map((node) => {
+    const entity = entityForNode(node, input.narration, siblingLabels);
+    const detail = copulaDetail(entity.label, input.narration);
+    const base = detail ? { ...entity, detail } : entity;
+    // 「拉长」「缩回」这类只表动作的节点借主题的颜色，但保留动作形状：
+    // 换成主题的静态形状后，"弹性"就没有任何对应的画面了（QA 实测）。
+    if (base.placeholder && !topicVisual.placeholder) {
+      const tint = base.tint || topicVisual.tint;
+      return tint === base.tint ? base : { ...base, tint };
+    }
+    return base;
+  });
+  const beats = stabilizeBeatFocus(buildBeats(input, graph, fps, ctx.ageGroup), nodes, input.narration);
   const clans = clauseFrameSpans(input.narration, durationFrames);
   const actions = buildActions(input, nodes, entities, beats, clans, degradations);
   const cautions = buildCautions(input, clans, fps);
   const { layout, mode } = layoutFor(graph, hasFigure, actions);
 
-  const summaryEntities: ScenePlanEntity[] = (input.summaryPoints || []).map((point, index) => {
-    const label = String(point?.title ?? '').trim();
-    const visual = resolveVisual(label);
-    return {
-      nodeId: `summary-${index}`,
-      label: label || `知识点${index + 1}`,
-      category: visual.category,
-      shape: visual.shape,
-      ...(visual.tint ? { tint: visual.tint } : {}),
-      role: 'summary',
-    };
+  // 入场帧：按节点顺序错开（8/12/16…），但不得晚于旁白第一次念到它的句子。
+  // 字幕按句显示：句子里点了名、画面上还没有，就会被判定图文不符（r18 实测）。
+  // 「泡泡」出现在「泡泡糖」里不算点名——先剥掉更长的同门标签再判断。
+  const sentences = splitSentences(input.narration);
+  const carrier = planSubjectCarrier({
+    entities,
+    beats,
+    sentences,
+    mode,
+    topicTerm: topicVisual.matched,
+    topicVisual,
   });
+  const planEntities = carrier ? [carrier.entity, ...entities] : entities;
+  const planBeats = carrier ? carrier.beats : beats;
+  // 派生实体属于兜底：图谱漏了旁白点名的主题主体，记进 degradations 供指标回归
+  if (carrier) degradations.push('subject:carrier-added');
+  const enteredEntities = planEntities.map((entity, index) => {
+    const node = nodes.find((item) => item.id === entity.nodeId);
+    const terms = [node?.label, node?.subject, entity.label]
+      .map((term) => String(term || '').trim())
+      .filter(Boolean);
+    const mentionedAt = terms.reduce<number | undefined>((found, term) => {
+      if (found !== undefined) return found;
+      const sentenceIndex = sentences.findIndex((sentence) => {
+        const stripped = [...siblingLabels].reduce(
+          (text, sibling) => (sibling !== term && sibling.includes(term) ? text.split(sibling).join(' ') : text),
+          sentence,
+        );
+        return stripped.includes(term);
+      });
+      if (sentenceIndex < 0) return undefined;
+      const beat = planBeats.find((item) => item.sentenceIndex === sentenceIndex);
+      return beat ? beat.frameSpan[0] : durationFrames;
+    }, undefined);
+    const beatFrames = planBeats
+      .filter((beat) => beat.reveal.includes(entity.nodeId)
+        || (beat.focus && (beat.focus === entity.nodeId || beat.focus === entity.label)))
+      .map((beat) => beat.frameSpan[0]);
+    const own = beatFrames.length ? Math.min(...beatFrames) : durationFrames;
+    // 比台词早一拍入场：抽帧锚点常落在句子边界，卡在句首会出现"字幕已念到、图才刚冒头"
+    const mentionEnter = mentionedAt === undefined ? durationFrames : Math.max(0, mentionedAt - Math.round(fps * 0.8));
+    return { ...entity, enter: Math.min(own, mentionEnter, 8 + index * 4) };
+  });
+
+  const summaryEntities = buildSummaryEntities(input, nodes, entities, clans, String(input.topic || input.title || ''));
 
   return {
     mode,
     layout,
-    entities: [...entities, ...summaryEntities],
-    beats,
+    entities: [...enteredEntities, ...summaryEntities],
+    beats: planBeats,
     actions,
     cautions,
     degradations,
@@ -481,6 +878,14 @@ export type ScenePlanEntity = {
   tint?: string;
   role: string;
   sign?: string;
+  detail?: string;
+  sourceId?: string;
+  enter?: number;
+  scale?: number;
+  placeholder?: boolean;
+  trend?: 'expand' | 'contract';
+  subjectShape?: string;
+  subjectTint?: string;
 };
 export type ScenePlanBeat = {
   sentenceIndex: number;

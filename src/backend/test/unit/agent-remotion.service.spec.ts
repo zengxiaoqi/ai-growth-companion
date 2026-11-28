@@ -5,6 +5,7 @@ import * as path from 'path';
 import { AgentRemotionService } from '../../src/modules/learning/agent-remotion.service';
 import * as authorContract from '../../src/modules/learning/video/author-contract';
 import { compileScenePlan } from '../../src/modules/learning/video/scene-plan';
+import { RENDERED_QA_VERSION } from '../../src/modules/learning/visual-qa.service';
 import { VideoBudget } from '../../src/modules/learning/video-reliability';
 
 jest.mock('../../src/modules/learning/video/author-contract', () => {
@@ -346,9 +347,12 @@ describe('AgentRemotionService', () => {
         narration: '雨过天晴，天上会出现彩虹。',
         onScreenText: '彩虹',
         durationSec: 230 / 30,
+        beatSamplesSec: [115 / 30],
       },
     ]);
     expect(result.candidateEvidence.candidateId).toMatch(/^candidate-[a-f0-9]{10}$/);
+    expect(result.candidateEvidence.scenePlan.scenes).toBe(1);
+    expect(result.candidateEvidence.scenePlan.layouts).toHaveLength(1);
     const renderedSource = await fs.readFile(
       path.join(result.candidateEvidence.taskDir, 'GeneratedLesson.tsx'),
       'utf-8',
@@ -467,6 +471,34 @@ describe('AgentRemotionService', () => {
       }],
     });
     expect(frames).toEqual([75, 100, 187, 262, 300, 337, 412, 500, 525]);
+  });
+
+  it('samples the focus of every plan beat so QA cannot miss a highlighted subject', () => {
+    const { service } = makeService(remotionDir, jest.fn());
+    const sample = (service as any).representativeFrameNumbers.bind(service);
+    const scene = {
+      narration: '泡泡糖有很多漂亮的颜色。粉红色是草莓味，黄色是柠檬味，蓝色是蓝莓味。颜色不一样，味道也不一样哦！',
+      durationFrames: 358,
+      scenePlan: compileScenePlan({
+        id: 'scene-1',
+        narration: '泡泡糖有很多漂亮的颜色。粉红色是草莓味，黄色是柠檬味，蓝色是蓝莓味。颜色不一样，味道也不一样哦！',
+        durationFrames: 358,
+        sceneGraph: {
+          relation: 'group',
+          nodes: [
+            { id: 'n1', label: '泡泡糖' },
+            { id: 'n2', label: '粉红色', subject: '粉红色泡泡糖' },
+            { id: 'n3', label: '黄色', subject: '黄色泡泡糖' },
+            { id: 'n4', label: '蓝色', subject: '蓝色泡泡糖' },
+          ],
+        },
+      }, { fps: 30, ageGroup: '5-6' }),
+    };
+    const focuses = scene.scenePlan.beats.map((beat: any) => beat.focus).filter(Boolean);
+    expect(new Set(focuses)).toEqual(new Set(['n1', 'n2', 'n3', 'n4']));
+    const frames = sample({ scenes: [scene] });
+    expect(frames).toHaveLength(4);
+    expect(frames).toEqual([...frames].sort((a: number, b: number) => a - b));
   });
 
   it('reserves enough author budget for real vision QA without exceeding the remainder', () => {
@@ -735,8 +767,43 @@ describe('AgentRemotionService', () => {
       code: 'authoring_no_valid_candidate',
       message: expect.stringContaining('still has 1 major visual issue'),
     });
-    expect(resumedLoop).toHaveBeenCalledTimes(1);
+    expect(resumedLoop).toHaveBeenCalledTimes(2);
     expect(resumed.remotionRender.renderPreparedComposition).not.toHaveBeenCalled();
+  });
+
+  it('drives one repair round when the author walks away with major issues', async () => {
+    let calls = 0;
+    const runLoop = jest.fn(async (...args: any[]) => {
+      const taskDir = taskDirFrom(String(args[1]?.[0]?.content || ''));
+      const onTool = args[5];
+      calls += 1;
+      if (calls === 1) {
+        await fs.writeFile(path.join(taskDir, 'GeneratedLesson.tsx'), authoredSource('needs-fix'), 'utf-8');
+        await emitTool(onTool, 'writeFile', {}, { success: true });
+        await emitTool(onTool, 'visualQa', {}, {
+          score: 85,
+          passed: true,
+          issues: [{ sceneId: 'scene-4', issue: '两态无法区分', severity: 'major', fixTarget: 'asset', fixHint: '拉开尺寸差' }],
+        });
+      } else {
+        expect(String(args[1]?.[0]?.content)).toContain('只能先用 patchFile');
+        await fs.writeFile(path.join(taskDir, 'GeneratedLesson.tsx'), authoredSource('fixed-after-drive'), 'utf-8');
+        await emitTool(onTool, 'patchFile', {}, { success: true });
+        await emitTool(onTool, 'visualQa', {}, { score: 93, passed: true, issues: [] });
+      }
+      return { response: 'done', toolCalls: [] };
+    });
+    const { service, remotionRender } = makeService(remotionDir, runLoop);
+
+    const result = await service.renderToVideo(TASK, PAYLOAD, '/tmp/out.mp4');
+
+    expect(runLoop).toHaveBeenCalledTimes(2);
+    expect(remotionRender.renderPreparedComposition).toHaveBeenCalledTimes(1);
+    const source = await fs.readFile(
+      path.join(result.candidateEvidence.taskDir, 'candidates', result.candidateEvidence.candidateId, 'GeneratedLesson.tsx'),
+      'utf-8',
+    );
+    expect(source).toContain('fixed-after-drive');
   });
 
   it.each([
@@ -1083,6 +1150,57 @@ describe('AgentRemotionService', () => {
       expect(retried.candidateEvidence.taskDir).toBe(first.candidateEvidence.taskDir);
       expect(retried.candidateEvidence.candidateId).not.toBe(first.candidateEvidence.candidateId);
       expect(await fs.readFile(path.join(retried.candidateEvidence.taskDir, 'GeneratedLesson.tsx'), 'utf-8')).toContain('fixed');
+    });
+
+    it('ignores a final QA verdict produced under an older sampling policy', async () => {
+      const firstLoop = candidateLoop({ scores: [92] });
+      const firstService = makeService(remotionDir, firstLoop).service;
+      const first = await firstService.renderToVideo(TASK, PAYLOAD, '/tmp/first.mp4');
+      await firstService.recordFinalVerdict(first.candidateEvidence, {
+        score: 40,
+        passed: false,
+        model: 'vision',
+        framesReviewed: 2,
+        perScene: [],
+        issues: [{ sceneId: 's', issue: 'focus missing', severity: 'major', fixTarget: 'dsl', fixHint: 'fix' }],
+      });
+      const metaPath = path.join(first.candidateEvidence.taskDir, 'author-meta.json');
+      const meta = JSON.parse(await fs.readFile(metaPath, 'utf-8'));
+      expect(meta.best.finalQaVersion).toBe(RENDERED_QA_VERSION);
+      meta.best.finalQaVersion = RENDERED_QA_VERSION - 1;
+      await fs.writeFile(metaPath, JSON.stringify(meta));
+
+      const retryLoop = jest.fn();
+      const retryService = makeService(remotionDir, retryLoop).service;
+      const retried = await retryService.renderToVideo(
+        { ...TASK, attemptToken: 'attempt-b' },
+        PAYLOAD,
+        '/tmp/retry.mp4',
+      );
+      expect(retryLoop).not.toHaveBeenCalled();
+      expect(retried.candidateEvidence.candidateId).toBe(first.candidateEvidence.candidateId);
+    });
+
+    it('reports final QA major count when the author gate blocks on a current verdict', async () => {
+      const firstLoop = candidateLoop({ scores: [92] });
+      const firstService = makeService(remotionDir, firstLoop).service;
+      const first = await firstService.renderToVideo(TASK, PAYLOAD, '/tmp/first.mp4');
+      await firstService.recordFinalVerdict(first.candidateEvidence, {
+        score: 40,
+        passed: false,
+        model: 'vision',
+        framesReviewed: 2,
+        perScene: [],
+        issues: [
+          { sceneId: 's1', issue: 'focus missing', severity: 'major', fixTarget: 'dsl', fixHint: 'fix' },
+          { sceneId: 's2', issue: 'subject off-screen', severity: 'major', fixTarget: 'dsl', fixHint: 'fix' },
+        ],
+      });
+
+      const retryService = makeService(remotionDir, jest.fn(async () => ({ response: '', toolCalls: [] }))).service;
+      await expect(
+        retryService.renderToVideo({ ...TASK, attemptToken: 'attempt-b' }, PAYLOAD, '/tmp/retry.mp4'),
+      ).rejects.toThrow(/still has 2 major visual issues/);
     });
 
     it('rejects a concurrent owner but reclaims an expired lease', async () => {

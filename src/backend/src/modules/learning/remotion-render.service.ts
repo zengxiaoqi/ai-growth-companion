@@ -18,16 +18,14 @@ import {
 } from './whiteboard';
 import { auditFlowOrder, buildActionAnchors, summarizeActionAnchors } from './action-anchors';
 import { ART_WHITEBOARD_TEMPLATE_ID, buildArtWhiteboardParams } from './art-whiteboard-demo';
-import {
-  MATH_WHITEBOARD_TEMPLATE_ID,
-  SCIENCE_WHITEBOARD_TEMPLATE_ID,
-} from './teaching-whiteboard';
+import { MATH_WHITEBOARD_TEMPLATE_ID, SCIENCE_WHITEBOARD_TEMPLATE_ID } from './teaching-whiteboard';
 import { ART_EXPLANATION_TEMPLATE_ID } from './lesson-scene';
 import { beatFramesFromSpeech } from './video/choreography';
 import type { VideoGenerationTask } from '../../database/entities/video-generation-task.entity';
 import type { DynamicRemotionManifest } from './video-generation-agent.service';
 import { checkStaticFiles, checkGeneratedFiles, autoFixErrors } from './remotion-ts-validator';
 import { buildSceneTimeline, type SceneTimelineEntry } from './visual-qa.service';
+import { throwIfVideoAborted } from './video-reliability';
 
 export type ResolvedComposition = {
   compositionId: string;
@@ -1434,10 +1432,12 @@ export class RemotionRenderService implements OnModuleInit {
         bgColor: this.toText(templateParams.paper, '#F7F1E3'),
         accentColor: templateId === MATH_WHITEBOARD_TEMPLATE_ID ? '#4D96FF' : '#6BCB77',
         subtitle: templateId === MATH_WHITEBOARD_TEMPLATE_ID ? '白板讲数学' : '白板做实验',
-        items: this.createItems(
-          steps.length > 0 ? steps : ['观察', '试一试', '说一说', '找发现'],
-          ['👀', '✏️', '💬', '🌟'],
-        ),
+        items: this.createItems(steps.length > 0 ? steps : ['观察', '试一试', '说一说', '找发现'], [
+          '👀',
+          '✏️',
+          '💬',
+          '🌟',
+        ]),
       };
     }
 
@@ -1944,6 +1944,7 @@ export class RemotionRenderService implements OnModuleInit {
     manifest: DynamicRemotionManifest,
     outputPath: string,
     onProgress?: (percent: number) => void,
+    signal?: AbortSignal,
   ): Promise<SceneTimelineEntry[]> {
     const taskName = `task-${task.id}-${Date.now()}`;
     const taskDir = path.join(this.remotionDir, '.generated', 'remotion-tasks', taskName);
@@ -1958,6 +1959,7 @@ export class RemotionRenderService implements OnModuleInit {
     const preserveFailedDir = process.env.REMOTION_PRESERVE_FAILED_TASK_DIR === 'true';
 
     try {
+      throwIfVideoAborted(signal);
       await fs.mkdir(taskDir, { recursive: true });
       await fs.mkdir(publicTaskDir, { recursive: true });
 
@@ -1966,6 +1968,7 @@ export class RemotionRenderService implements OnModuleInit {
         manifest,
         publicTaskDir,
         publicTaskRel,
+        signal,
       );
 
       for (const file of manifest.files) {
@@ -1982,17 +1985,20 @@ export class RemotionRenderService implements OnModuleInit {
         `[renderGeneratedComposition] taskId=${task.id} dynamicRemotion=true compositionId=${manifest.compositionId}, files=${manifest.files.length}, scenes=${Array.isArray(props.scenes) ? props.scenes.length : 0}, outputPath=${outputPath}`,
       );
 
-      const tsResult = await checkGeneratedFiles(taskDir, this.remotionDir);
+      const tsResult = await checkGeneratedFiles(taskDir, this.remotionDir, signal);
+      throwIfVideoAborted(signal);
       if (!tsResult.passed) {
         this.logger.warn(
           `[renderGeneratedComposition] taskId=${task.id} TS check found ${tsResult.errors.length} errors, auto-fixing`,
         );
         const { fixed, unfixed } = await autoFixErrors(tsResult.errors, taskDir);
+        throwIfVideoAborted(signal);
         this.logger.log(
           `[renderGeneratedComposition] taskId=${task.id} auto-fixed ${fixed} TS errors`,
         );
         if (unfixed.length > 0) {
-          const recheck = await checkGeneratedFiles(taskDir, this.remotionDir);
+          const recheck = await checkGeneratedFiles(taskDir, this.remotionDir, signal);
+          throwIfVideoAborted(signal);
           if (!recheck.passed) {
             throw new Error(
               `dynamic Remotion TS check failed with ${recheck.errors.length} unfixable errors:\n${recheck.errors.map((e) => `${e.file}(${e.line},${e.col}): ${e.code}: ${e.message}`).join('\n')}`,
@@ -2007,6 +2013,7 @@ export class RemotionRenderService implements OnModuleInit {
         outputPath,
         propsPath,
         onProgress,
+        signal,
       );
       return buildSceneTimeline(Array.isArray(props.scenes) ? props.scenes : []);
     } catch (err) {
@@ -2034,6 +2041,7 @@ export class RemotionRenderService implements OnModuleInit {
     compositionId: string,
     outputPath: string,
     onProgress?: (percent: number) => void,
+    signal?: AbortSignal,
   ): Promise<void> {
     const preserveFailedDir = process.env.REMOTION_PRESERVE_FAILED_TASK_DIR === 'true';
     const publicTaskDir = path.join(
@@ -2045,17 +2053,21 @@ export class RemotionRenderService implements OnModuleInit {
     );
     const propsPath = path.join(taskDir, 'props.json');
     const entryPath = path.join(taskDir, 'index.ts');
+    let renderSucceeded = false;
 
-    let rendered = false;
     try {
-      const tsResult = await checkGeneratedFiles(taskDir, this.remotionDir);
+      throwIfVideoAborted(signal);
+      const tsResult = await checkGeneratedFiles(taskDir, this.remotionDir, signal);
+      throwIfVideoAborted(signal);
       if (!tsResult.passed) {
         const { fixed, unfixed } = await autoFixErrors(tsResult.errors, taskDir);
+        throwIfVideoAborted(signal);
         this.logger.log(
           `[renderPreparedComposition] auto-fixed ${fixed} TS errors, ${unfixed.length} unfixed`,
         );
         if (unfixed.length > 0) {
-          const recheck = await checkGeneratedFiles(taskDir, this.remotionDir);
+          const recheck = await checkGeneratedFiles(taskDir, this.remotionDir, signal);
+          throwIfVideoAborted(signal);
           if (!recheck.passed) {
             throw new Error(
               `authored Remotion TS check failed with ${recheck.errors.length} unfixable errors:\n${recheck.errors.map((e) => `${e.file}(${e.line},${e.col}): ${e.code}: ${e.message}`).join('\n')}`,
@@ -2070,8 +2082,9 @@ export class RemotionRenderService implements OnModuleInit {
         outputPath,
         propsPath,
         onProgress,
+        signal,
       );
-      rendered = true;
+      renderSucceeded = true;
     } catch (err) {
       if (preserveFailedDir) {
         this.logger.warn(
@@ -2081,18 +2094,21 @@ export class RemotionRenderService implements OnModuleInit {
       throw err;
     } finally {
       if (!preserveFailedDir) {
-        // 渲染失败但创作 checkpoint（author-meta.json）在：留目录给重试续渲，
-        // 否则十几分钟的创作成果随一次渲染失败清零。成功出片已入缓存，照常清。
-        const keepCheckpoint =
-          !rendered &&
-          (await fs
-            .access(path.join(taskDir, 'author-meta.json'))
-            .then(() => true)
-            .catch(() => false));
+        // 创作 checkpoint 由 AgentRemotionService 按 TTL 回收；这里不能在全量
+        // 渲染成功时立即删除，因为终检 QA 仍可能失败并需要续渲同一候选。
+        const keepCheckpoint = await fs
+          .access(path.join(taskDir, 'author-meta.json'))
+          .then(() => true)
+          .catch(() => false);
         if (keepCheckpoint) {
-          this.logger.warn(
-            `[renderPreparedComposition] render failed — keeping authored checkpoint for retry: ${taskDir}`,
-          );
+          const message = renderSucceeded
+            ? `[renderPreparedComposition] keeping authored checkpoint for QA and retry: ${taskDir}`
+            : `[renderPreparedComposition] render failed — keeping authored checkpoint for retry: ${taskDir}`;
+          if (renderSucceeded) {
+            this.logger.log(message);
+          } else {
+            this.logger.warn(message);
+          }
         } else {
           await this.safeRemove(taskDir);
           await this.safeRemove(publicTaskDir);
@@ -2101,11 +2117,34 @@ export class RemotionRenderService implements OnModuleInit {
     }
   }
 
+  private async mapWithConcurrency<T, R>(
+    items: T[],
+    concurrency: number,
+    mapper: (item: T, index: number) => Promise<R>,
+  ): Promise<R[]> {
+    const results = new Array<R>(items.length);
+    let nextIndex = 0;
+    const workers = Array.from(
+      { length: Math.min(Math.max(1, concurrency), items.length) },
+      async () => {
+        while (true) {
+          const index = nextIndex;
+          nextIndex += 1;
+          if (index >= items.length) return;
+          results[index] = await mapper(items[index], index);
+        }
+      },
+    );
+    await Promise.all(workers);
+    return results;
+  }
+
   private async prepareGeneratedPropsWithAudio(
     taskId: number,
     manifest: DynamicRemotionManifest,
     publicTaskDir: string,
     publicTaskRel: string,
+    signal?: AbortSignal,
   ): Promise<Record<string, any>> {
     const props = JSON.parse(JSON.stringify(manifest.props || {}));
     const scenes = Array.isArray(props.scenes) ? props.scenes : [];
@@ -2116,15 +2155,21 @@ export class RemotionRenderService implements OnModuleInit {
     let shiftMax = 0;
     let anchorCovered = 0;
     let anchorTotal = 0;
+    const ttsConcurrency = this.toInt(process.env.VIDEO_TTS_CONCURRENCY, 3, 1, 8);
+    const audioByScene = await this.mapWithConcurrency(
+      scenes,
+      ttsConcurrency,
+      (scene: any, index) => {
+        const narration = this.toText(scene?.narration);
+        return narration
+          ? this.tryGenerateNarrationAudio(narration, `${scene?.title || `scene-${index + 1}`}`, signal)
+          : Promise.resolve(null);
+      },
+    );
     for (let index = 0; index < scenes.length; index += 1) {
       const scene = scenes[index];
       const narration = this.toText(scene?.narration);
-      if (!narration) continue;
-
-      const audio = await this.tryGenerateNarrationAudio(
-        narration,
-        `${scene?.title || `scene-${index + 1}`}`,
-      );
+      const audio = audioByScene[index];
       if (!audio) {
         this.logger.warn(
           `[renderGeneratedComposition] taskId=${taskId} scene="${scene?.title || index + 1}" generatedVisual=${scene?.generatedVisual || ''} assetProvider=${scene?.visualAssets?.assetProvider || 'svgFallback'} characterProvider=${scene?.visualAssets?.characterProvider || ''} backgroundProvider=${scene?.visualAssets?.backgroundProvider || ''} hasCharacterAsset=${Boolean(scene?.visualAssets?.characterAssetSrc)} license=${scene?.visualAssets?.license || ''} assetQuality=${scene?.visualAssets?.qualityScore || 0} audioBytes=0`,
@@ -2286,12 +2331,17 @@ export class RemotionRenderService implements OnModuleInit {
   async tryGenerateNarrationAudio(
     narration: string,
     label: string,
+    signal?: AbortSignal,
   ): Promise<{ buffer: Buffer; durationFrames: number; wordBoundaries: WordBoundary[] } | null> {
     const minBytes = this.toInt(process.env.REMOTION_TTS_MIN_BYTES, 1024, 1, 1024 * 1024);
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
+      throwIfVideoAborted(signal);
       try {
-        const speech = await this.voiceService.textToSpeechWithTiming(narration);
+        const speech = signal
+          ? await this.voiceService.textToSpeechWithTiming(narration, undefined, undefined, signal)
+          : await this.voiceService.textToSpeechWithTiming(narration);
+        throwIfVideoAborted(signal);
         const buffer = speech.buffer;
         if (!Buffer.isBuffer(buffer) || buffer.length < minBytes) {
           const size = buffer?.length || 0;
@@ -2312,11 +2362,25 @@ export class RemotionRenderService implements OnModuleInit {
           wordBoundaries: speech.wordBoundaries,
         };
       } catch (error: any) {
+        throwIfVideoAborted(signal);
         if (attempt === 0) {
           this.logger.warn(
             `TTS attempt 1 failed for dynamic scene "${label}", retrying in 1 s: ${error?.message || 'unknown'}`,
           );
-          await new Promise((resolve) => setTimeout(resolve, 1000));
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(done, 1000);
+            const onAbort = () => {
+              clearTimeout(timer);
+              signal?.removeEventListener('abort', onAbort);
+              try { throwIfVideoAborted(signal); } catch (abortError) { reject(abortError); }
+            };
+            function done() {
+              signal?.removeEventListener('abort', onAbort);
+              resolve();
+            }
+            signal?.addEventListener('abort', onAbort, { once: true });
+            if (signal?.aborted) onAbort();
+          });
         } else {
           this.logger.warn(
             `TTS generation failed for dynamic scene "${label}" after 2 attempts: ${error?.message || 'unknown'}`,
@@ -2379,8 +2443,13 @@ export class RemotionRenderService implements OnModuleInit {
     outputPath: string,
     propsPath: string,
     onProgress?: (percent: number) => void,
+    signal?: AbortSignal,
   ): Promise<void> {
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new Error('dynamic remotion render cancelled after deadline'));
+        return;
+      }
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const cpuCount = Math.max(1, (require('os').cpus() || []).length);
       const concurrency = Math.min(cpuCount - 1 || 1, 8);
@@ -2401,6 +2470,24 @@ export class RemotionRenderService implements OnModuleInit {
       );
 
       const proc = this.spawnRemotionCli(args);
+      const cleanup = () => signal?.removeEventListener('abort', onAbort);
+      const resolveOnce = () => {
+        cleanup();
+        resolve();
+      };
+      const rejectOnce = (error: unknown) => {
+        cleanup();
+        reject(error);
+      };
+      const onAbort = () => {
+        this.logger.warn(
+          `[runGeneratedRemotionRender] Cancelling dynamic Remotion render: ${compositionId} -> ${outputPath}`,
+        );
+        proc.kill('SIGTERM');
+        setTimeout(() => proc.kill('SIGKILL'), 2000);
+        rejectOnce(new Error('dynamic remotion render cancelled after deadline'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
 
       const lastErrorRef = { value: '' };
       const stderrBuffer = { value: '' };
@@ -2413,9 +2500,9 @@ export class RemotionRenderService implements OnModuleInit {
           this.logger.log(
             `[runGeneratedRemotionRender] Dynamic Remotion render completed: ${compositionId} -> ${outputPath}`,
           );
-          resolve();
+          resolveOnce();
         },
-        reject,
+        rejectOnce,
         lastErrorRef,
         stderrBuffer,
       );
@@ -2437,7 +2524,7 @@ export class RemotionRenderService implements OnModuleInit {
         }
       });
       proc.on('error', (err) => {
-        reject(
+        rejectOnce(
           new Error(
             `dynamic remotion spawn failed: ${err.message}\nstderr: ${stderrBuffer.value.slice(0, 2000)}`,
           ),
@@ -2459,11 +2546,12 @@ export class RemotionRenderService implements OnModuleInit {
     inputProps: Record<string, any>,
     outputPath: string,
     onProgress?: (percent: number) => void,
+    signal?: AbortSignal,
   ): Promise<void> {
     const propsPath = await this.writePropsFile(inputProps);
 
     try {
-      await this.runRemotionRender(compositionId, outputPath, propsPath, onProgress);
+      await this.runRemotionRender(compositionId, outputPath, propsPath, onProgress, signal);
     } finally {
       await this.cleanupFile(propsPath);
     }
@@ -2525,8 +2613,10 @@ export class RemotionRenderService implements OnModuleInit {
     outputPath: string,
     propsPath: string,
     onProgress?: (percent: number) => void,
+    signal?: AbortSignal,
   ): Promise<void> {
     return new Promise((resolve, reject) => {
+      signal?.throwIfAborted();
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const cpuCount = Math.max(1, (require('os').cpus() || []).length);
       const concurrency = Math.min(cpuCount - 1 || 1, 8); // N-1 cores, cap 8（1080p 全量渲染是出片耗时大头）
@@ -2546,6 +2636,24 @@ export class RemotionRenderService implements OnModuleInit {
       );
 
       const proc = this.spawnRemotionCli(args);
+      const cleanup = () => signal?.removeEventListener('abort', onAbort);
+      const resolveOnce = () => {
+        cleanup();
+        resolve();
+      };
+      const rejectOnce = (error: unknown) => {
+        cleanup();
+        reject(error);
+      };
+      const onAbort = () => {
+        this.logger.warn(
+          `[runRemotionRender] Cancelling Remotion render: ${compositionId} -> ${outputPath}`,
+        );
+        proc.kill('SIGTERM');
+        setTimeout(() => proc.kill('SIGKILL'), 2000);
+        rejectOnce(new Error('remotion render cancelled after deadline'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
 
       const lastErrorRef = { value: '' };
       const stderrBuffer = { value: '' };
@@ -2559,9 +2667,9 @@ export class RemotionRenderService implements OnModuleInit {
           this.logger.log(
             `[runRemotionRender] Remotion render completed: ${compositionId} → ${outputPath}`,
           );
-          resolve();
+          resolveOnce();
         },
-        reject,
+        rejectOnce,
         lastErrorRef,
         stderrBuffer,
       );
@@ -2596,7 +2704,7 @@ export class RemotionRenderService implements OnModuleInit {
         this.logger.error(
           `[runRemotionRender] spawn error: ${err.message}. Check if remotion is installed at ${this.remotionDir}`,
         );
-        reject(
+        rejectOnce(
           new Error(
             `remotion spawn failed: ${err.message}\nstderr: ${stderrBuffer.value.slice(0, 2000)}`,
           ),

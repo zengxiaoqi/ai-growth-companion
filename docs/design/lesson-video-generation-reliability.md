@@ -782,6 +782,46 @@ r18 六幕关系是 split/group/chain/compare/chain/group，按此表可分派�
 
 与 §9.7.6 的差异：上游没有加“缺 swell 即阻断”的 preflight 硬错误，而是保留编译层的 `legacy-verb:*` / `verb:derived:*` 降级并计入指标。原因是 preflight 失败在当前队列里是终态（不重排队），会把本来能出片的任务判死；待真实出片回归确认声明率后再决定是否升级为阻断。
 
-测试：`scene-plan.spec.ts`（编译规则、caution 同源、降级、确定性、指标）、`visual-lexicon.spec.ts`（31 个跨领域名词零 `label-card`、颜色、最长词、类别默认）、`author-contract.spec.ts`（模板不再含 narration 扫描函数与安全词正则；真实 Remotion `tsc` 通过）。
+测试：`scene-plan.spec.ts`（编译规则、caution 同源、降级、确定性、指标）、`visual-lexicon.spec.ts`（31 个跨领域名词零 `label-card`、颜色、最长词、类别默认）、`author-contract.spec.ts`（模板不再含 narration 扫描函数与安全词正则；真实 Remotion `tsc` 通过）、`study-mode-routes.spec.ts`（专用舞台路由数据表：主题门槛、override、排练幕排除、外部对象排除、模式顺序）。
 
-尚未完成：用 r18 同份 props 的真实重渲染 QA、`mode` 分布/布局签名指标接入报告，以及 `visual-asset.service.ts` 里仍在的蜗牛/花苞等主题分支迁移到 lexicon 同类数据。
+##### 真实出片回归（任务 48，attempt 26）
+
+用 r18 同题重新生成，作者 QA 与终检全部通过：
+
+| 项 | 结果 |
+| --- | --- |
+| 作者 QA | 90 分，无 major（复用 attempt 25 的 checkpoint） |
+| 终检 | 88 分，passed，45 帧采样，0 major，`qaRounds` 1 |
+| 成片 | `storage/lesson-videos/9a4a65e2….compat.mp4`，1280×720 / 30fps / 68.76s / h264+aac |
+| 构图 | 6 幕 5 种布局：`flow:radial`、`group:grid`、`flow:chain`、`compare:pair`、`process:chain`、`group:grid`（`layoutCount` 5，满足 ≥4） |
+| mode 分布 | flow 2 / group 2 / compare 1 / process 1 |
+| 动作幕 | 3 幕动作，声明 2、`legacy-verb` 1；caution 幕 2 |
+| 动效 | focus-ring 13、spring-pop 4、stagger 4、swell 2、camera-push 1、trace-on 1 |
+| 降级 | `subject:carrier-added`、`verb:derived:grow:小圆片`、`legacy-verb:grow:大泡泡` |
+
+抽帧核对（`storage/quality-check-2026-11-28-r26/`，13 帧 + contact sheet）：过程幕“拉长/缩回”起止形态可辨认、步骤卡文字落在白色贴片上不再压背景、壳口放大只保留一个焦点。
+
+指标已随 `candidateEvidence.scenePlan` 进入 `qaEvidence`，与 `verdict` 一起持久化，可对任意一轮出片直接查询 `layoutCount` / `modeCounts` / 声明率，无需重新解析 props。
+
+##### 本轮为通过真实 QA 做的系统性修正
+
+这些修正都不是为“泡泡糖”加的，每一条都改在通用的确定性层：
+
+| 问题 | 系统性修正 | 位置 |
+| --- | --- | --- |
+| 旧终检结论被复用，重渲染不看新画面 | `RENDERED_QA_VERSION` + checkpoint 内的 `finalQaVersion`，版本不匹配即丢弃 | `agent-remotion.service.ts` |
+| 作者看到 `passed=true` 就收工，major 不修 | 未接受的 QA 结果回喂为校验消息；`hasMajorVisualIssues` 触发一次确定性的 `author_repair_drive` | 同上 |
+| 动作幕主体缺失/退化 | 主体载体注入 + `degradations` 记录（`SCENE_PLAN_VERSION` 3） | `scene-plan.ts` |
+| `拉长/缩回` 都是“卡片 + 箭头”，看不出差别 | `PRIMITIVE_TRENDS` 声明基线几何（expand/contract），elastic 形状按趋势压扁/伸展 | `transform-primitives.ts`、`author-contract.ts` |
+| 改了 lexicon/原语却复用旧候选 | `VISUAL_GRAMMAR_SIGNATURE`（词典 + 动词正则的内容哈希）折入 `AUTHOR_VERSION` | `agent-remotion.service.ts` |
+| 标签压在树冠上不可读、字号过小 | 白色贴片底 + 24px 字号下限 | `author-contract.ts` |
+| 过程幕同时高亮“当前步骤”和“中央主体”，出现双焦点 | `subjectFocused`：中央光晕只跟随当前拍主体 | 同上 |
+| 专用舞台（蜗牛壳）的路由是主题专有正则 | 抽出 `STUDY_MODE_ROUTES` 数据表 + `resolveStudyMode`，调用点只采集结构化主体 | `video/study-mode-routes.ts` |
+
+`visual-asset.service.ts` 里的蜗牛分支已确认只剩注释，动物外观变体早已数据化（`ANIMAL_VARIANT_FAMILIES`），不需要再迁移。
+
+##### 仍未做
+
+- 静态收尾幕仍有 2.2–3.5s 的画面静止段（freezedetect 命中 10 段），来自“可读性优先”的停留设计，尚未做单调性检查。
+- 动作声明率 2/3：`大泡泡` 这一幕仍走 `legacy-verb` 推导，说明上游 `swell` 必填尚未完全落地；等语料回归稳定后再评估是否升级为 preflight 阻断。
+- 生成端仍有 `action3d` / figure 两条遗留舞台路径与 scene-plan 模板并存，尚未统一。

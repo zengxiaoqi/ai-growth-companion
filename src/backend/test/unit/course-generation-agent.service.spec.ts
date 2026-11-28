@@ -34,7 +34,7 @@ describe('CourseGenerationAgentService', () => {
     const service = new CourseGenerationAgentService(
       executorService as any,
       toolRegistry as any,
-      { getSkillsForAgent: jest.fn().mockReturnValue([]) } as any,
+      { findByIntent: jest.fn().mockReturnValue([]) } as any,
       { renderSkillForPrompt: jest.fn() } as any,
     );
 

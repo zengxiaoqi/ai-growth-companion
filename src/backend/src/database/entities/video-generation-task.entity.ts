@@ -7,6 +7,17 @@ import {
 } from 'typeorm';
 
 export type VideoGenerationStatus = 'pending' | 'processing' | 'completed' | 'failed';
+export type VideoGenerationStage =
+  | 'queued'
+  | 'storyboard'
+  | 'assets'
+  | 'authoring'
+  | 'rendering'
+  | 'qa'
+  | 'repair'
+  | 'finalizing'
+  | 'completed'
+  | 'failed';
 
 export type VideoApprovalStatus = 'pending_approval' | 'approved' | 'rejected';
 export type VideoRenderEngine =
@@ -45,6 +56,15 @@ export class VideoGenerationTask {
 
   @Column({ length: 16, default: 'pending' })
   status: VideoGenerationStatus;
+
+  @Column({ length: 20, default: 'queued' })
+  stage: VideoGenerationStage;
+
+  @Column({ nullable: true, length: 50 })
+  errorCode: string | null;
+
+  @Column({ nullable: true, length: 36 })
+  attemptToken: string | null;
 
   @Column({ default: 0 })
   progress: number;
@@ -89,6 +109,9 @@ export class VideoGenerationTask {
   /** 参数级修复轮数（0 或 1）；QA 不达标放行时也要留痕 */
   @Column({ default: 0 })
   qaRounds: number;
+
+  @Column({ type: 'simple-json', nullable: true })
+  qaEvidence: Record<string, any> | null;
 
   /** 实际出片的引擎（engineOrder 里命中的那个），与请求的 renderEngine 区分 */
   @Column({ nullable: true, length: 30 })

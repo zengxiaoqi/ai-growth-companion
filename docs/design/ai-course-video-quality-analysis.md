@@ -1,0 +1,313 @@
+# AI 课程生成与高质量视频：现状分析与优化方案
+
+> 日期：2026-11-28
+> 依据：对后端生成链路与 `src/video-remotion` 的代码阅读；未实际跑出片、未看成片。
+
+## 结论
+
+现有架构能做出合格的"讲解型教学动画"，如数数、笔顺、水循环这类白板或示意动画；做不出高质量的"故事型动画"。
+
+瓶颈不在渲染引擎，在两处：
+
+- 素材层：画面靠代码画出来，素材又极少。
+- 分镜到画面的映射：模板按主题写死，画面没法跟着旁白走。
+
+Remotion 路线本身可以保留。
+
+---
+
+## 一、课程生成现状
+
+### 1.1 链路
+
+| 链路 | 入口 | 方式 | 产物 |
+| --- | --- | --- | --- |
+| A 四步课（主链路） | `POST /api/learning/lessons/generate` → `LessonContentService.startGeneration` | 异步（fire-and-forget + 状态轮询） | `structured_lesson`（存 Content） |
+| B 课程包（旧链路） | `POST /api/ai/course-pack` → `AiService.generateCoursePack` | 同步 | `course_pack`（存 StudyPlanRecord） |
+
+两条链路共用核心工具 `modules/ai/agent/tools/generate-course-pack.ts`，执行顺序为：
+
+1. 知识卡
+2. 可选联网搜索
+3. LLM 生成，最多 3 次重试
+4. 清洗
+5. 补全媒体
+6. 全部失败时用模板兜底
+
+### 1.2 年龄与领域适配
+
+- **年龄**：`outputModuleRequirements` 用 `isYoung` 区分卡片数量、句长、问题类型、对话轮数、实验步数、笔画数。`difficultyPromptLines` 注入难度约束。
+- **领域**：`domain-step-plan.ts` 决定第 2、3 步的内容：
+
+| 领域 | 第 2 步 | 第 3 步 |
+| --- | --- | --- |
+| language | 读 | 写（writing） |
+| math | 读 | 写（writing） |
+| science | 观察 | 做（experiment） |
+| art | 赏 | 画（drawing） |
+| social | 听说 | 演（roleplay） |
+
+### 1.3 多维模块覆盖
+
+| 维度 | 状态 | 说明 |
+| --- | --- | --- |
+| 看 | 已实现 | `visualStory` 和 `videoLesson` 进入视频队列渲染；旁白 TTS 只合成前 2 幕 |
+| 读 / 赏 / 观察 | 已实现，但结构单一 | 所有领域共用 `modules.reading`（句子卡 + 选择题），没有绘本、古诗、名画欣赏的专用结构 |
+| 说 | **基本缺失** | prompt 要求输出 `speaking` 和 `listening`，但 `lesson-assembler.ts` 组装时丢弃；只有 social 领域能通过 roleplay 体现 |
+| 演 / 做 / 画 / 写 | 已实现 | 每个领域固定只出其中一种 |
+| 练 | 已实现 | `GenerateActivityTool` 并行生成，失败时用确定性兜底 |
+
+### 1.4 课程侧问题
+
+1. **"说"缺失，四步结构写死**：做不到看、读、说、演、练的自由组合。
+2. **冗余 agent 层**：`CourseGenerationAgentService` 只是让 LLM 转调一个工具。这一层多一次 LLM 调用、增加延迟，还可能改写参数。
+3. **两套 schema 并存**：course_pack 和 structured_lesson，前端要分别解析；Flutter、React 两端的默认参数也不一致。
+4. **质量门只警告不拦截**：LLM 评审分数低于 70、规则门禁不通过，课程照样进入 draft。
+5. **没有内容安全过滤**：课程链路没有调用 `ContentSafetyService`，联网搜索结果直接注入 prompt。
+6. **兜底文案泛化**：例如"写下你最喜欢的知识点"，这正是 prompt 自己禁止的写法。
+7. **异步任务不可靠**：fire-and-forget，没有持久化队列，也没有并发限制。
+
+---
+
+## 二、视频生成现状
+
+### 2.1 流程
+
+1. 课程包的 4 个 scenes。
+2. 分镜：优先走课程包快路径，否则走 video-generator agent，再失败用 fallback storyboard。
+3. 素材：本地 manifest，然后 LLM 画 SVG，最后可选文生图。
+4. 逐幕 Edge TTS。MP3 时长决定场景时长。
+5. 引擎降级链：agent-remotion → dynamic-remotion → remotion → hyperframes，之后是第三方、本地兜底。
+6. 渲染后做 vision QA。
+7. 缓存到 `storage/lesson-videos/<cacheKey>.mp4`，TTL 72 小时，需家长审批。
+
+关键文件：
+
+- `modules/learning/lesson-video-queue.service.ts`：编排、队列、降级、期限。
+- `modules/learning/remotion-render.service.ts`：CLI 渲染、TTS、时长估算。
+- `src/video-remotion/src/scenes/animated/AnimatedSceneRouter.tsx`：23 个模板路由。
+- `modules/learning/asset-gen.service.ts`：SVG 和文生图素材生成。
+- `agent-framework/agents/definitions/video-generator.agent.ts`：分镜 prompt。
+
+### 2.2 能力边界
+
+| 项 | 现状 |
+| --- | --- |
+| 场景模板 | 23 个，大多绑定具体主题（water-cycle、rainbow 等）；匹配不上时回退到 `HeroLayout`（emoji 加标题） |
+| 本地插画 | 约 25 个（兔、蜗牛、老虎、4 张背景等） |
+| LLM SVG | ≤60 个元素，禁文字、禁滤镜，只能出简笔图标 |
+| 文生图 | 需要 `IMAGE_GEN_API_URL/KEY` 才启用，**默认关闭** |
+| 文生视频 | 只有通用第三方适配层，默认未启用 |
+| 角色 | `Puppet2D` 2D 骨架木偶，有角色层，但缺少成套的角色资产 |
+| 分辨率 | 模板路径 1280×720，agent 路径 1920×1080，两者不一致 |
+| 转场 / 音乐 | 全片固定 fade + slide，linear；背景音乐默认关闭，没有音效 |
+| TTS | Edge TTS，单一音色 XiaoyiNeural，语速 +12% |
+| 字幕 | 只有白板模板有逐字字幕，其他场景没有词级对齐 |
+| 调度 | 单 worker 串行；每个任务总期限 30 分钟；单次渲染硬超时 15 分钟 |
+
+---
+
+## 三、视频质量卡点（按影响排序）
+
+1. **素材贫乏（最大卡点）**
+   - 没有固定主角，也没有成套场景。
+   - 主题不在现有素材里时，画面退化为几何图形、emoji 或首字占位。
+   - 代码注释中有"旁白讲蜗牛、画面只有小兔""苹果和桌子一样高"等记录。
+2. **模板按主题划分，无法扩展**
+   - "一个主题一个模板"永远覆盖不全。
+   - LLM 只能从固定列表里挑模板再填参数，画面跟不上旁白内容。
+3. **管线复杂度远高于质量收益**
+   - agent-remotion 让 LLM 现写 TSX，再走"截图 → vision QA → 补丁"循环，慢且结果不可控。
+   - 课程包与 video agent 存在双重分镜 LLM。
+   - 降级链长，最多 2 个引擎就终止；30 分钟期限里还要预留 9 分钟给最终输出。时间都消耗在重试上，而不是质量上。
+4. **质量检查太晚**
+   - 素材缺失、模板不匹配这类问题，渲染前就能用规则查出来。
+   - 现在要等渲染完再交给 vision 判定，失败就整片作废。
+5. **音画粗糙**
+   - MP3 时长按首帧估算，VBR 下有偏差。
+   - 多数场景没有逐字字幕。
+   - TTS 失败时静默出无声片。
+   - 没有背景音乐和音效，转场单一，两条路径分辨率不一致。
+6. **教学设计偏薄**
+   - 总共 4 幕、每幕 8–18 秒，全片约 1 分钟。
+   - 分镜里没有"教学动作"这一层：展示、对比、计数、因果、提问停顿。
+7. **环境脆弱**
+   - Windows 上 `src/backend/video-remotion` 是失效的 symlink（检出为 48 字节文本），`remotionDir` 解析失败。
+   - Chrome 需手动设置 `CHROME_PATH`。
+   - 启动时会自动改写 Remotion TS。
+   - 每次升级 `RENDERER_SCHEMA_VERSION` 都会让全部缓存失效。
+
+---
+
+## 四、优化方案
+
+**核心思路**：LLM 只产出结构化分镜 DSL，渲染完全确定；画面质量依赖风格统一的素材资产库，而不是在线即兴生成。
+
+### P0（1–2 周，低风险、见效快）
+
+1. **收敛引擎**
+   - 默认只走 remotion 模板确定性路径。
+   - agent-remotion 降为实验开关；hyperframes 和 dsh 先下线。
+   - 课程包已有合格分镜时，强制跳过 video agent。
+   - 去掉 course-designer agent 中转，直接调用 `GenerateCoursePackTool`。
+2. **开启文生图并锁定风格**
+   - 风格靠固定的风格 prompt 和参考图锁定。
+   - 使用透明背景输出（gpt-image-1 支持 `background: "transparent"`），解决"白方块贴在草地上"的问题，让道具也能用位图。
+3. **音画对齐**
+   - 用 ffprobe 读取真实音频时长，替代首帧估算。
+   - 所有场景都使用 WordBoundary 逐字字幕。
+   - TTS 失败就重试，重试仍失败则任务失败，不再静默出无声片。
+   - 默认开启轻量背景音乐。
+   - 统一输出 1080p。
+4. **渲染前 preflight**
+   - 检查项：素材全部命中、模板匹配、时长合理、旁白与画面主体一致。
+   - 不通过时先补素材或换模板，而不是渲染完再判失败。
+5. **修环境**：修复 Windows 下的 symlink 问题，或在启动时检测并给出明确报错。
+
+### P1（3–6 周，决定质量上限）
+
+1. **素材资产库（最关键投入）**
+   - 2–3 个固定 IP 角色：分层 rig 接入 `Puppet2D`，具备多姿态和表情。
+   - 30–50 张场景背景：家、幼儿园、森林、海边、夜空、超市等。
+   - 道具：按知识卡高频名词离线批量生成，人工审核后入库。
+   - 运行时先查库；没有命中再在线生成，生成结果回填入库。
+2. **模板改为"教学动作"划分**：约 10 个通用模板，主体从素材库取，适用于任何主题。
+   - 展示主体
+   - 对比
+   - 计数
+   - 分类
+   - 过程 / 步骤
+   - 因果
+   - 变化
+   - 问答停顿
+   - 总结回顾
+3. **分镜 DSL**
+   - 每幕声明 `teachingAction`、`subjects[]`、`beats[]`（与旁白句子对齐，驱动动画节奏）。
+   - 用 schema 校验，不合格时打回 LLM 重写。
+4. **提速**
+   - 渲染 worker 独立进程，可多开。
+   - 分镜完成后，TTS 与素材并行。
+   - 按场景缓存渲染结果再拼接；家长修改某一幕时只重渲那一幕。
+
+### P2（锦上添花）
+
+1. 关键 1–2 幕用图生视频（可灵、即梦、Veo 等），以资产库角色图作首帧保证一致性；生成片段作为 Remotion `OffthreadVideo` 层，叠加字幕和旁白。异步、可选。
+2. 多音色角色配音（CosyVoice、火山等），加音效库。
+3. 家长评分和完播率反哺模板与素材选择。
+
+---
+
+## 五、专题：agent-remotion 定位与"模板死板、只有二维"
+
+### 5.1 为什么 agent-remotion 降为实验开关
+
+agent-remotion 的方向没有错，问题是它目前投入产出比最差，又被排在默认引擎链的第一位，失败时会拖垮整个任务。
+
+1. **耗时最长，挤掉后备引擎的时间。**
+   - `video-reliability.ts` 的预算预估：agent-remotion 15 分钟，dynamic-remotion 8 分钟，remotion 7 分钟。
+   - 任务总期限 30 分钟，其中 9 分钟预留给最终输出。
+   - agent-remotion 一旦失败，剩下的时间不够后备引擎跑完。可靠性文档中的任务 43 就是这样：渲染已完成，但期限先到，任务被判失败。
+2. **流程长，结果不确定。**
+   - `agent-remotion.service.ts` 的流程：LLM 写 `GeneratedLesson.tsx` → 契约校验 → 抽帧 → vision QA → patch → 服务端驱动修复轮 → 终检。
+   - 这条路径上的失败码有 `authoring_no_valid_candidate`、`authoring_timeout_with_candidate`、`authoring_failed`、`budget_exhausted`，都不会自动重试。
+   - 同样的输入每次写出的代码都不一样。为了控住这种不确定性，代码里堆了 lease、checkpoint、candidate、语法签名哈希等机制。
+3. **写代码不能让画面更丰富。**
+   - `AUTHOR_ASSET_POLICY = 'local'`，素材仍然只有那约 25 个本地插画。
+   - prompt 要求必须使用 SceneChrome、ScienceStage 等预置组件。
+   - 结果是 LLM 写 TSX 只是换一种方式摆放同一批素材，画面上限没有变化。
+4. **反而丢掉已有能力。**
+   - 3D 动作幕（滑梯、拍球）只有内置模板能演，agent 写的代码不知道 `action3d` 的存在。
+   - 队列里为此专门写了 `shouldPreferBuiltInTemplate`，在这种情况下绕开 agent。
+5. **依赖重。** 需要 32K 输出的长上下文模型加上 vision 模型，每轮都要截图和质检，token 成本高，可能失败的环节多。
+
+**建议**：从默认首位撤下，保留开关供实验。等素材库和场景 DSL 建好后，再评估是否还需要 LLM 直接写代码。
+
+### 5.2 模板是不是太死板、只有二维
+
+**死板：基本属实，根源在模板的切分方式，不在"用模板"本身。**
+
+- 23 个模板大多按主题划分（water-cycle、rainbow、plant-growth 等），参数很薄，只能换标签、数量、颜色。
+- 主题匹配不上时回退到 HeroLayout（emoji 加标题）。
+- 全片只有 fade 和 slide 两种转场；镜头基本不动，没有景深、推拉、跟拍。
+- 打个比方：现在是在拼一张张"成品画"，而不是用"积木"去搭画面。
+
+**只有二维：不完全是。3D 已有，但非常初级。**
+
+- `src/video-remotion/src/three/ThreeActionStage.tsx` 基于 @remotion/three，`VIDEO_3D_STAGE` 默认开启。
+- 只支持 slide（滑梯）和 dribble（拍球）两个动作，由 `hasThreeMotionCue` 用正则识别，能触发的场景很窄。
+- 角色是圆柱、球加关节拼出来的，文件头注释写明"不加载模型"。它的目标是接触关系正确，不是好看。
+- 结论：3D 管线已经打通，但内容资产等于零。
+
+### 5.3 改进方向：组合式场景 DSL（灵活但可控）
+
+在"写死的模板"和"LLM 写代码"之间取中间路线：LLM 负责编排，渲染保持确定。
+
+**1. 模板拆成可组合的图层原语。** LLM 输出的不再是"选哪个模板"，而是一份场景描述，例如：
+
+```json
+{
+  "background": "forest-day",
+  "camera": { "move": "push-in", "from": 1.0, "to": 1.15 },
+  "actors": [{ "id": "xiaoxiong", "pose": "point", "at": "left", "expression": "happy" }],
+  "props": [{ "name": "苹果", "count": 3, "layout": "row", "reveal": "one-by-one" }],
+  "teachingAction": "count",
+  "beats": [
+    { "sentence": 1, "do": "reveal:props[0]" },
+    { "sentence": 2, "do": "actor:nod" }
+  ]
+}
+```
+
+- 渲染器按固定规则组装画面。同一套原语可以覆盖任何主题，同样的输入每次渲染结果一致。
+- 现有的 `sceneGraph`、`beats`、`Puppet2D`、`WorldLayer` 已有雏形，需要统一成主路径。
+
+**2. 先做 2.5D：成本最低、观感提升最大。**
+
+- 背景拆成前景、中景、远景三层，做视差滚动。
+- 镜头支持推拉、平移、跟拍，加景深虚化。
+- 角色用分层素材加骨骼（Puppet2D 已有），做呼吸、眨眼、口型等待机动作。
+- 这些全靠 Remotion 原生能力，不加新依赖，能让画面从"PPT 动画"变成"动画片"。
+
+**3. 3D 走资产化，不走几何体。**
+
+- `ThreeActionStage` 改为加载带骨骼的 GLB 角色，配一套通用动作：走、跑、指、挥手、坐、跳、拿取。
+- 动作库按"动词"组织，不按"滑梯、拍球"这种具体场景组织；镜头和光照做成预设。
+- 准备 2–3 个固定 IP 角色。成本主要在美术资产，可以外包或购买商用模型；渲染链路已经打通。
+
+**4. 关键幕用 AI 图生视频补"电影感"。**
+
+- 以资产库中的角色图作首帧，生成 3–5 秒片段，作为视频层嵌入 Remotion，字幕和旁白照常叠加。
+- 只用于开场、高潮等 1–2 幕，异步生成，可选开启。
+
+**落地顺序**：
+
+1. 2.5D 视差与运镜，同时统一场景 DSL
+2. 素材库（角色与背景）
+3. 3D 资产化
+4. AI 片段
+
+前两步完成后，"死板"的问题会明显缓解。
+
+---
+
+## 六、课程侧配套优化
+
+1. **步骤可组合**：把固定四步改为可组合的模块清单（看 / 读·赏 / 说 / 演 / 做·画·写 / 练），按年龄和领域给出默认组合，家长可增删。
+2. **补"说"**：assembler 保留 `speaking`；前端增加跟读组件（TTS 示范 → 录音 → ASR 比对 → 鼓励反馈）。
+3. **读 / 赏专用结构**：复用已有的 poetry 模块和 `GenerateBookLessonTool`，接入绘本翻页、古诗赏析、名画欣赏。
+4. **质量与安全**
+   - 质量门不通过时自动再生成，仍不通过则标记"需家长确认"。
+   - 课程内容统一经过 `ContentSafetyService`。
+5. **统一 schema**：B 链路逐步迁移到 structured_lesson；前后端默认参数统一，年龄组从孩子资料推断。
+6. **职责划分**：视频只负责"看"这一步，讲清一个概念就够；读、说、练交给 App 内的互动组件，不追求用长视频承载全部教学。
+
+---
+
+## 七、建议落地顺序
+
+1. P0-1 收敛引擎 + P0-3 音画对齐：改动面小，稳定性和观感立刻提升。
+2. P0-2 开启透明背景文生图 + P0-4 preflight：画面"讲的就是那个东西"。
+3. 组合式场景 DSL + 2.5D 视差/运镜（见 5.3）：解决"死板"。
+4. P1-1 素材资产库 + P1-2 教学动作模板：拉高质量上限。
+5. 课程侧补"说"与可组合步骤。
+6. 3D 资产化（GLB 角色 + 动作库）与 P2 AI 片段，按成本与效果择机引入。

@@ -66,6 +66,8 @@ export type VisualEntry = {
   shape: VisualShape;
   /** 语义色（可选）：颜色本身就是知识时（粉色泡泡糖、柠檬黄）才填 */
   tint?: string;
+  /** 只表示"动作/状态"的占位形，不是实物：屏幕上应改画被作用的对象 */
+  placeholder?: boolean;
 };
 
 const RED = '#EF5B6B';
@@ -86,8 +88,10 @@ export const VISUAL_LEXICON: VisualEntry[] = [
   { terms: ['大泡泡'], category: 'nature', shape: 'bubble', tint: PINK },
   { terms: ['白糖', '砂糖', '糖粒', '盐', '沙子', 'sugar'], category: 'food', shape: 'granules' },
   { terms: ['糖片', '圆片', '薄片', '药片', '硬币', '盘子'], category: 'material', shape: 'disc' },
-  { terms: ['拉长', '伸长', '拉长成', '橡皮筋', '橡皮', 'elastic'], category: 'material', shape: 'elastic' },
-  { terms: ['缩回', '回弹', '弹回', '恢复'], category: 'material', shape: 'elastic' },
+  { terms: ['拉长', '伸长', '拉长成', '橡皮筋', '橡皮', 'elastic'], category: 'material', shape: 'elastic', placeholder: true },
+  { terms: ['缩回', '回弹', '弹回', '恢复'], category: 'material', shape: 'elastic', placeholder: true },
+  // 「弹性」本身是知识（拉一下会变长），画成带拉力箭头的可变形条，不是实物占位
+  { terms: ['弹性', '弹力'], category: 'abstract', shape: 'elastic', placeholder: true },
   { terms: ['果汁', '橙汁', '糖浆', '蜂蜜', '牛奶', 'juice'], category: 'food', shape: 'liquid-drop', tint: ORANGE },
   // —— 水果：形状家族按"怎么画"分，颜色走 tint ——
   { terms: ['草莓', 'strawberry'], category: 'food', shape: 'fruit-round', tint: RED },
@@ -169,6 +173,40 @@ export const COLOR_TINTS: Array<{ pattern: RegExp; tint: string }> = [
   { pattern: /红|red/i, tint: RED },
 ];
 
+/**
+ * 尺寸修饰语 → 缩放。旁白说「大泡泡」时图谱节点常常只写「泡泡」，
+ * 屏幕上补回修饰字并按修饰字调整大小，保证画的与念的是同一件事。
+ */
+export const LABEL_SCALE_MODIFIERS: Array<{ prefix: string; scale: number }> = [
+  { prefix: '大', scale: 1.35 },
+  { prefix: '小', scale: 0.85 },
+];
+
+/** 旁白里以修饰语开头的同一名词短语（如「大泡泡」）优先作为屏幕标签。 */
+export function labelWithNarrationModifier(
+  label: string,
+  narration: string,
+  siblings: Set<string> = new Set(),
+): string {
+  const text = String(label || '').trim();
+  if (!text || LABEL_SCALE_MODIFIERS.some((item) => text.startsWith(item.prefix))) return text;
+  const sentence = String(narration || '');
+  for (let index = sentence.indexOf(text); index >= 0; index = sentence.indexOf(text, index + 1)) {
+    const prefix = index > 0 ? sentence[index - 1] : '';
+    if (!LABEL_SCALE_MODIFIERS.some((item) => item.prefix === prefix)) continue;
+    const enriched = prefix + text;
+    if (!siblings.has(enriched)) return enriched;
+  }
+  return text;
+}
+
+/** 标签自带的尺寸修饰语 → 渲染缩放；没写就按 1。 */
+export function scaleForLabel(label: string): number | undefined {
+  const text = String(label || '').trim();
+  const hit = LABEL_SCALE_MODIFIERS.find((item) => text.startsWith(item.prefix));
+  return hit ? hit.scale : undefined;
+}
+
 function tintForText(text: string): string | undefined {
   for (const item of COLOR_TINTS) {
     if (item.pattern.test(text)) return item.tint;
@@ -180,6 +218,7 @@ export type ResolvedVisual = {
   category: VisualCategory;
   shape: VisualShape;
   tint?: string;
+  placeholder?: boolean;
   /** 命中的词（用于指标与降级原因，不参与渲染） */
   matched?: string;
 };
@@ -236,6 +275,7 @@ export function resolveVisual(
       shape: match.entry.shape,
       tint: options.tint || match.entry.tint || colorTint,
       matched: match.matched,
+      ...(match.entry.placeholder ? { placeholder: true } : {}),
     };
   }
   const category = declaredCategory || 'abstract';

@@ -193,15 +193,16 @@ const summary = <SummaryStage scene={props.scenes[0]} frame={frame} fps={props.f
     });
     expect(output.diagnostics).toEqual([]);
     expect(AUTHOR_GENERATED_LESSON_TSX).toContain('ageGroup={props.ageGroup === "3-4" ? "3-4" : "5-6"}');
-    expect(AUTHOR_GENERATED_LESSON_TSX).toContain('const withSummaryPoints');
     expect(AUTHOR_GENERATED_LESSON_TSX).toContain('index === finalIndex');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('plan.entities.filter((entity) => entity.role === "summary")');
+    expect(AUTHOR_GENERATED_LESSON_TSX).not.toContain('withSummaryPoints');
     expect(AUTHOR_GENERATED_LESSON_TSX).not.toMatch(/泡泡糖|小兔|scene-[1-6]/);
   });
 
 it('drives reveal and focus from beats instead of scanning narration text', () => {
     expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('const revealFrame = (plan: ScenePlan, entity: ScenePlanEntity): number =>');
     expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('const focusEntity = (plan: ScenePlan, frame: number): ScenePlanEntity | undefined =>');
-    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('frames.length ? Math.min.apply(null, frames) : 8');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('typeof entity.enter === "number" ? entity.enter : 8');
     for (const legacy of ['nodeSemantic', 'nodeClauseMatch', 'semanticMotionRange', 'semanticTint', 'clauseStartFrame', 'splitNarration', 'activeBeatIndex']) {
       expect(AUTHOR_SCIENCE_STAGE_TSX).not.toContain(legacy);
     }
@@ -257,11 +258,42 @@ it('drives reveal and focus from beats instead of scanning narration text', () =
     expect(AUTHOR_SCIENCE_STAGE_TSX).not.toContain('不能吞');
   });
 
+  it('measures card labels by pixel width and keeps word cards readable', () => {
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('const maxChars = maxWidth ? Math.max(3, Math.floor(maxWidth / (fontSize * 1.04)))');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('<EntityLabel text={display} x={x + cardW / 2} y={labelY} size={size} maxWidth={cardW - 48} />');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('const labelY = y + cardH - 24 - metrics.lineHeight * (metrics.lines.length - 1);');
+    // 标签压在树冠等纹理背景上时描边不够：统一垫白色圆角底托，字号下限 24
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('const fontSize = Math.max(24, Math.min(40, size * 0.155));');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('const pillW = widest + fontSize * 1.2;');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('fill="#FFFFFF" opacity={0.94}');
+    // 词卡的字必须落在不透明浅底上，tint 只做描边
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('rx={s * 0.2} fill="#FFFFFF" opacity={0.92}');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('fontWeight={800} fill="#203040">{wrap(label, 2, 1)[0] || "知"}');
+  });
+
+  it('paints the acted-on subject underneath an action glyph', () => {
+    // 动作形（拉长/缩回）必须带主体，否则画面只有箭头，QA 会判"旁白主体不在画面里"
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('const baseInner = baseShape && baseShape !== "elastic"');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('<ShapeGlyph shape={baseShape} label={label} tint={baseTint || tint}');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('baseShape={entity.subjectShape} baseTint={entity.subjectTint}');
+    // 两个形变态的基线几何必须不同：不靠动画进度，也不靠箭头方向单独区分
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('trend === "contract" ? "scale(0.7 1.12)"');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('trend={trend}');
+  });
+
   it('keeps summary cards plan-backed and stage entities free of summary rows', () => {
     expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('entity.role !== "summary"');
-    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('scene.summaryPoints && scene.summaryPoints.length');
-    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('entityOf(plan, "summary-" + index)');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('plan.entities.filter((entity) => entity.role === "summary")');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('item.entity.sourceId || item.entity.nodeId');
     expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('scene.topic || scene.title || "本课主题"');
+    expect(AUTHOR_GENERATED_LESSON_TSX).not.toContain('withSummaryPoints');
+  });
+
+  it('keeps a single focus in the process stage', () => {
+    // 分步图标高亮时，中央主体的同心虚线圈必须让位：两个虚线焦点同时出现会被 QA 判双焦点
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('const subjectFocused = !focus || focus.nodeId === subject.nodeId ? 1 : 0;');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('opacity={(0.35 + 0.45 * progressValue) * subjectFocused}');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('opacity={0.45 * (1 - progressValue) * subjectFocused}');
   });
 
   it('prefers figure data, degrades to labeled graph cards, and never invents hollow placeholders', () => {

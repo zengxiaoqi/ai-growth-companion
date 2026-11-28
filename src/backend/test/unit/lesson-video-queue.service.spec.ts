@@ -1,7 +1,10 @@
 import { promises as fs } from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { LessonVideoQueueService } from '../../src/modules/learning/lesson-video-queue.service';
 import { buildSceneTimeline } from '../../src/modules/learning/visual-qa.service';
 import { ScienceFactGateError } from '../../src/modules/learning/science-fact-guards';
+import { VideoStageError } from '../../src/modules/learning/video-reliability';
 import {
   announcePortOwner,
   isWorkerActive,
@@ -10,8 +13,13 @@ import {
 
 describe('LessonVideoQueueService', () => {
   let service: LessonVideoQueueService;
-  let taskRepo: { update: jest.Mock; findOne: jest.Mock; save: jest.Mock };
-  let contentRepo: { update: jest.Mock; findOne: jest.Mock };
+  let taskRepo: {
+    update: jest.Mock;
+    findOne: jest.Mock;
+    save: jest.Mock;
+    createQueryBuilder: jest.Mock;
+  };
+  let contentRepo: { update: jest.Mock; findOne: jest.Mock; createQueryBuilder: jest.Mock };
   let aiService: { renderTeachingVideoFromPack: jest.Mock };
   let remotionRender: {
     resolveComposition: jest.Mock;
@@ -24,6 +32,7 @@ describe('LessonVideoQueueService', () => {
   };
   let dshBridge: {
     renderWithDsh: jest.Mock;
+    ensureBrowserCompatible: jest.Mock;
   };
 
   beforeEach(() => {
@@ -31,11 +40,18 @@ describe('LessonVideoQueueService', () => {
       update: jest.fn().mockResolvedValue(undefined),
       findOne: jest.fn().mockResolvedValue(null),
       save: jest.fn().mockImplementation(async (x) => x),
+      createQueryBuilder: jest.fn(),
+    };
+    (taskRepo as any).manager = {
+      transaction: jest.fn(async (work: any) =>
+        work({ createQueryBuilder: taskRepo.createQueryBuilder }),
+      ),
     };
 
     contentRepo = {
       update: jest.fn().mockResolvedValue(undefined),
       findOne: jest.fn().mockResolvedValue(null),
+      createQueryBuilder: jest.fn(),
     };
 
     aiService = {
@@ -55,6 +71,7 @@ describe('LessonVideoQueueService', () => {
 
     dshBridge = {
       renderWithDsh: jest.fn().mockResolvedValue(null),
+      ensureBrowserCompatible: jest.fn(async (videoPath: string) => videoPath),
     };
 
     service = new LessonVideoQueueService(
@@ -71,7 +88,255 @@ describe('LessonVideoQueueService', () => {
     jest.restoreAllMocks();
   });
 
-  it('refreshes the payload and cache key when retrying a failed task', async () => {
+  it('guards attempt writes with attemptToken and processing status', async () => {
+    const execute = jest.fn().mockResolvedValue({ affected: 1 });
+    const where = jest.fn().mockReturnValue({ execute });
+    const set = jest.fn().mockReturnValue({ where });
+    const update = jest.fn().mockReturnValue({ set });
+    taskRepo.createQueryBuilder.mockReturnValue({ update });
+
+    const task = { id: 43, attemptToken: 'attempt-43', progress: 0, actualEngine: null };
+    await expect((service as any).updateTaskAttempt(
+      task,
+      { progress: 50, actualEngine: 'agent-remotion' },
+    )).resolves.toBe(true);
+
+    expect(task).toMatchObject({ progress: 50, actualEngine: 'agent-remotion' });
+
+    expect(where).toHaveBeenCalledWith(
+      'id = :id AND attemptToken = :attemptToken AND status = :status',
+      { id: 43, attemptToken: 'attempt-43', status: 'processing' },
+    );
+  });
+
+  it('reports when a fenced attempt update affects no rows', async () => {
+    const execute = jest.fn().mockResolvedValue({ affected: 0 });
+    const where = jest.fn().mockReturnValue({ execute });
+    const set = jest.fn().mockReturnValue({ where });
+    const update = jest.fn().mockReturnValue({ set });
+    taskRepo.createQueryBuilder.mockReturnValue({ update });
+
+    const task = { id: 43, attemptToken: 'expired-attempt', progress: 0 };
+    await expect(
+      (service as any).updateTaskAttempt(
+        task,
+        { progress: 99 },
+      ),
+    ).resolves.toBe(false);
+    expect(task.progress).toBe(0);
+  });
+
+  it('isolates temporary render files by attempt token', () => {
+    const first = (service as any).attemptOutputPath(
+      { id: 43, cacheKey: 'same-cache', attemptToken: 'attempt-a', attemptCount: 1 },
+      'dynamic-remotion.mp4',
+    );
+    const second = (service as any).attemptOutputPath(
+      { id: 43, cacheKey: 'same-cache', attemptToken: 'attempt-b', attemptCount: 2 },
+      'dynamic-remotion.mp4',
+    );
+
+    expect(first).not.toBe(second);
+    expect(first).toContain('attempt-a');
+    expect(second).toContain('attempt-b');
+  });
+
+  it('transcodes an attempt-scoped cache file without publishing it', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'lesson-video-cache-'));
+    (service as any).storageDir = root;
+    dshBridge.ensureBrowserCompatible.mockImplementation(async (videoPath: string) => {
+      const compatiblePath = videoPath.replace(/\.mp4$/i, '.compat.mp4');
+      await fs.writeFile(compatiblePath, Buffer.from('compatible-video'));
+      return compatiblePath;
+    });
+
+    try {
+      const prepared = await (service as any).prepareVideoToCache(
+        { id: 43, cacheKey: 'shared-cache', attemptToken: 'attempt-a' },
+        Buffer.from('original-video'),
+      );
+
+      expect(prepared.tempPath).toContain('attempt-a');
+      expect(prepared.tempPath).not.toBe(prepared.targetPath);
+      expect(prepared.targetPath).toBe(path.join(root, 'shared-cache.compat.mp4'));
+      expect(await fs.readFile(prepared.tempPath, 'utf-8')).toBe('compatible-video');
+      await expect(fs.access(prepared.targetPath)).rejects.toThrow();
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('does not promote a cached video when attempt ownership expired during preparation', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'lesson-video-cache-'));
+    (service as any).storageDir = root;
+    const tempPath = path.join(root, 'shared-cache-attempt-a-cache-publish.mp4');
+    const targetPath = path.join(root, 'shared-cache.mp4');
+    await fs.writeFile(tempPath, Buffer.from('stale-video'));
+    const execute = jest.fn().mockResolvedValue({ affected: 0 });
+    const where = jest.fn().mockReturnValue({ execute });
+    const set = jest.fn().mockReturnValue({ where });
+    const update = jest.fn().mockReturnValue({ set });
+    taskRepo.createQueryBuilder.mockReturnValue({ update });
+
+    try {
+      await expect(
+        (service as any).publishPreparedVideo(
+          { id: 43, cacheKey: 'shared-cache', attemptToken: 'attempt-a' },
+          { tempPath, targetPath },
+          { completedAt: new Date(), expiresAt: new Date() },
+        ),
+      ).rejects.toMatchObject({ name: 'VideoAttemptSupersededError' });
+      await expect(fs.access(targetPath)).rejects.toThrow();
+      await expect(fs.access(tempPath)).rejects.toThrow();
+      expect(where).toHaveBeenCalledWith(
+        'id = :id AND attemptToken = :attemptToken AND status = :status',
+        { id: 43, attemptToken: 'attempt-a', status: 'processing' },
+      );
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('atomically promotes a prepared video while completing the owning attempt', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'lesson-video-cache-'));
+    (service as any).storageDir = root;
+    const tempPath = path.join(root, 'shared-cache-attempt-a-cache-publish.mp4');
+    const targetPath = path.join(root, 'shared-cache.mp4');
+    await fs.writeFile(tempPath, Buffer.from('owned-video'));
+    const execute = jest.fn().mockResolvedValue({ affected: 1 });
+    const where = jest.fn().mockReturnValue({ execute });
+    const set = jest.fn().mockReturnValue({ where });
+    const update = jest.fn().mockReturnValue({ set });
+    taskRepo.createQueryBuilder.mockReturnValue({ update });
+    const completedAt = new Date();
+
+    try {
+      await expect(
+        (service as any).publishPreparedVideo(
+          { id: 43, cacheKey: 'shared-cache', attemptToken: 'attempt-a' },
+          { tempPath, targetPath },
+          { completedAt, expiresAt: completedAt },
+        ),
+      ).resolves.toBe(targetPath);
+      expect(set).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: 'completed',
+          localVideoPath: targetPath,
+          completedAt,
+        }),
+      );
+      expect(await fs.readFile(targetPath, 'utf-8')).toBe('owned-video');
+      await expect(fs.access(tempPath)).rejects.toThrow();
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('fences storyboard content writes to the active attempt', async () => {
+    const execute = jest.fn().mockResolvedValue({ affected: 1 });
+    const andWhere = jest.fn().mockReturnValue({ execute });
+    const where = jest.fn().mockReturnValue({ andWhere });
+    const set = jest.fn().mockReturnValue({ where });
+    const update = jest.fn().mockReturnValue({ set });
+    contentRepo.createQueryBuilder.mockReturnValue({ update });
+    contentRepo.findOne.mockResolvedValue({
+      id: 77,
+      title: '旧标题',
+      content: JSON.stringify({ title: '旧标题' }),
+    });
+
+    await (service as any).persistStoryboardToContent(
+      { id: 43, contentId: 77, attemptToken: 'attempt-current' },
+      {
+        __contentSource: 'quick_generate',
+        __contentType: 'video_lesson',
+        topic: '水循环',
+        __storyboard: { scenes: [] },
+        visualStory: { scenes: [{ title: '蒸发' }] },
+      },
+    );
+
+    expect(andWhere).toHaveBeenCalledWith(expect.stringContaining('attemptToken = :attemptToken'), {
+      taskId: 43,
+      attemptToken: 'attempt-current',
+      status: 'processing',
+    });
+    expect(contentRepo.update).not.toHaveBeenCalled();
+  });
+
+  it('forwards the attempt signal to native and HyperFrames renderers', async () => {
+    const task: any = { id: 43, cacheKey: 'cache-43', attemptToken: 'attempt-43' };
+    const controller = new AbortController();
+    (service as any).attemptSignals.set(task, controller);
+    jest.spyOn(service as any, 'updateTaskAttempt').mockResolvedValue(undefined);
+    remotionRender.resolveComposition.mockResolvedValue({
+      compositionId: 'TopicVideo',
+      inputProps: {},
+    });
+    jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined);
+    jest.spyOn(fs, 'readFile').mockResolvedValue(Buffer.from('video'));
+
+    await (service as any).generateByRemotion(task, { topic: '水循环' });
+    await (service as any).generateByHyperframes(task, { topic: '水循环' });
+
+    expect(remotionRender.renderComposition).toHaveBeenCalledWith(
+      'TopicVideo',
+      {},
+      expect.stringContaining('attempt-43'),
+      expect.any(Function),
+      controller.signal,
+    );
+    expect(hyperframesRender.renderLessonVideo).toHaveBeenCalledWith(
+      task,
+      { topic: '水循环' },
+      expect.any(Function),
+      controller.signal,
+    );
+  });
+
+  it('adopts a repair only when it improves QA without new blockers', () => {
+    const original: any = {
+      score: 60,
+      passed: false,
+      issues: [
+        {
+          sceneId: 'scene-1',
+          issue: '焦点不够明显',
+          severity: 'major',
+          fixTarget: 'dsl',
+          fixHint: '增加 focus-ring',
+        },
+      ],
+    };
+
+    expect((service as any).shouldAdoptRepair(original, { ...original, score: 55 })).toBe(false);
+    expect(
+      (service as any).shouldAdoptRepair(original, {
+        ...original,
+        score: 65,
+        issues: [
+          ...original.issues,
+          {
+            sceneId: 'scene-1',
+            issue: '主体缺失',
+            severity: 'blocker',
+            fixTarget: 'asset',
+            fixHint: '补主体',
+          },
+        ],
+      }),
+    ).toBe(false);
+    expect(
+      (service as any).shouldAdoptRepair(original, {
+        ...original,
+        score: 80,
+        passed: true,
+        issues: [],
+      }),
+    ).toBe(true);
+  });
+
+  it('refreshes the payload and cache key when retrying a task without a persisted storyboard', async () => {
     const task = {
       id: 36,
       contentId: 77,
@@ -79,6 +344,12 @@ describe('LessonVideoQueueService', () => {
       status: 'failed',
       cacheKey: 'stale-cache',
       requestPayload: { topic: '旧分镜' },
+      attemptCount: 2,
+      qaScore: 91,
+      qaPassed: true,
+      qaRounds: 1,
+      qaEvidence: { verdict: { score: 91 } },
+      actualEngine: 'agent-remotion',
     };
     const content = { id: 77, topic: '画一朵花', domain: 'science' };
     const payload = { topic: '最新分镜', domain: 'science', watchScene: { scenes: [] } };
@@ -99,9 +370,42 @@ describe('LessonVideoQueueService', () => {
       cacheKey: 'fresh-cache',
       requestPayload: payload,
       progress: 0,
-      attemptCount: 0,
+      attemptCount: 2,
       errorMessage: null,
+      qaScore: null,
+      qaPassed: null,
+      qaRounds: 0,
+      qaEvidence: null,
+      actualEngine: null,
     });
+  });
+
+  it('preserves the payload and cache key when retrying a checkpointed storyboard', async () => {
+    const payload = {
+      topic: '神奇的泡泡糖',
+      __storyboard: { scenes: [{ title: '发现泡泡糖' }] },
+      visualStory: { scenes: [{ title: '发现泡泡糖' }] },
+    };
+    const task = {
+      id: 45,
+      contentId: 82,
+      childId: 2,
+      status: 'failed',
+      cacheKey: 'checkpoint-cache',
+      requestPayload: payload,
+      attemptCount: 3,
+    };
+    taskRepo.findOne.mockResolvedValueOnce(task);
+    const cacheKey = jest.spyOn(service as any, 'computeCacheKey');
+
+    const retried = await service.retryTask(45, 2);
+
+    expect(contentRepo.findOne).not.toHaveBeenCalled();
+    expect(cacheKey).not.toHaveBeenCalled();
+    expect(retried.requestPayload).toBe(payload);
+    expect(retried.cacheKey).toBe('checkpoint-cache');
+    expect(retried.attemptCount).toBe(3);
+    expect(retried.attemptToken).toBeNull();
   });
 
   it('prefers native Remotion for whiteboard scenes in auto and remotion modes only', () => {
@@ -314,9 +618,7 @@ describe('LessonVideoQueueService', () => {
         title: `${topic}第${index + 1}步`,
         narration: `我们一起学习${topic}。`,
         durationSec: 10,
-        ...(index > 0
-          ? { animationTemplate: { id: 'math.whiteboard-explain', params: {} } }
-          : {}),
+        ...(index > 0 ? { animationTemplate: { id: 'math.whiteboard-explain', params: {} } } : {}),
       })),
     };
     contentRepo.findOne.mockResolvedValue({
@@ -347,9 +649,7 @@ describe('LessonVideoQueueService', () => {
         (scene: any) => scene.animationTemplate?.id === 'math.whiteboard-explain',
       ),
     ).toHaveLength(1);
-    expect(persisted.generatedStoryboard.scenes[2].animationTemplate.id).toBe(
-      'math.number-line',
-    );
+    expect(persisted.generatedStoryboard.scenes[2].animationTemplate.id).toBe('math.number-line');
     const renderedPayload = dshBridge.renderWithDsh.mock.calls.at(-1)?.[1];
     expect(
       renderedPayload.visualStory.scenes.filter(
@@ -410,9 +710,7 @@ describe('LessonVideoQueueService', () => {
     expect(retried.requestPayload.videoLesson.shots[1].animationTemplate.id).toBe(
       fixture.templateId,
     );
-    expect(retried.requestPayload.watchScene.scenes[1].visual.templateId).toBe(
-      fixture.templateId,
-    );
+    expect(retried.requestPayload.watchScene.scenes[1].visual.templateId).toBe(fixture.templateId);
     expect(cacheKey).toHaveBeenCalledWith(content, retried.requestPayload);
     expect(taskRepo.save).toHaveBeenCalledWith(task);
   });
@@ -623,6 +921,7 @@ describe('LessonVideoQueueService', () => {
         agentFiles: new Map([['GeneratedLesson.tsx', 'broken generated lesson component']]),
       }),
       generateRemotionComposition: jest.fn().mockResolvedValue(createDynamicManifest()),
+      preflightStoryboard: jest.fn().mockReturnValue([]),
       repairGeneratedRemotionComposition: jest
         .fn()
         .mockResolvedValue(createDynamicManifest('GeneratedLesson_tiger_repair')),
@@ -846,6 +1145,7 @@ describe('LessonVideoQueueService', () => {
 
   it('uses video generation agent before rendering and renders agent storyboard', async () => {
     const videoAgent = {
+      preflightStoryboard: jest.fn().mockReturnValue([]),
       generateViaAgent: jest.fn().mockResolvedValue({
         storyboard: {
           title: '认识动物老虎视频',
@@ -975,6 +1275,7 @@ describe('LessonVideoQueueService', () => {
       }),
       expect.stringContaining('dynamic-remotion.mp4'),
       expect.any(Function),
+      undefined,
     );
     expect(hyperframesRender.renderLessonVideo).not.toHaveBeenCalled();
     expect(result.buffer).toEqual(Buffer.from('video'));
@@ -999,6 +1300,63 @@ describe('LessonVideoQueueService', () => {
     expect(result.buffer).toEqual(Buffer.from('dsh-video'));
     expect(remotionRender.renderGeneratedComposition).not.toHaveBeenCalled();
     expect(hyperframesRender.renderLessonVideo).not.toHaveBeenCalled();
+  });
+
+  it.each(['render_failed', 'authoring_failed'] as const)(
+    'does not fall back after a terminal %s author failure',
+    async (code) => {
+    const videoAgent = createVideoAgent();
+    const terminalError = new VideoStageError(
+      code,
+      code === 'render_failed'
+        ? 'agent-remotion authored code failed: GeneratedLesson.tsx TS2322'
+        : 'agent-remotion authoring failed before a candidate was saved: Connection error.',
+      code === 'authoring_failed',
+    );
+    const agentRemotion = {
+      isAvailable: true,
+      renderToVideo: jest.fn().mockRejectedValue(terminalError),
+    };
+    const agentService = new LessonVideoQueueService(
+      taskRepo as any,
+      contentRepo as any,
+      aiService as any,
+      remotionRender as any,
+      hyperframesRender as any,
+      dshBridge as any,
+      videoAgent as any,
+      undefined,
+      undefined,
+      agentRemotion as any,
+    );
+    const dynamicFallback = jest.spyOn(agentService as any, 'generateByDynamicRemotion');
+    const remotionFallback = jest.spyOn(agentService as any, 'generateByRemotion');
+    const hyperframesFallback = jest.spyOn(agentService as any, 'generateByHyperframes');
+    jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined as any);
+
+    await expect(
+      (agentService as any).generateVideoBufferWithEngines(
+        {
+          id: 63,
+          contentId: 68,
+          cacheKey: 'authored-failure',
+          renderEngine: 'agent-remotion',
+          startedAt: new Date(),
+        },
+        {
+          topic: '彩虹',
+          __storyboard: {
+            topic: '彩虹',
+            scenes: [{ title: '彩虹', narration: '雨过天晴会出现彩虹。' }],
+          },
+        },
+      ),
+    ).rejects.toBe(terminalError);
+    expect(agentRemotion.renderToVideo).toHaveBeenCalledTimes(1);
+    expect(dynamicFallback).not.toHaveBeenCalled();
+    expect(remotionFallback).not.toHaveBeenCalled();
+    expect(hyperframesFallback).not.toHaveBeenCalled();
+    expect(aiService.renderTeachingVideoFromPack).not.toHaveBeenCalled();
   });
 
   it('retries once with a rebuilt manifest when dynamic Remotion render fails', async () => {
@@ -1030,15 +1388,19 @@ describe('LessonVideoQueueService', () => {
     expect(result.buffer).toEqual(Buffer.from('repaired-video'));
   });
 
-  it('skips AI repair for dynamic Remotion environment failures', async () => {
+  it('uses fixed Remotion as the single fallback after a dynamic environment failure', async () => {
     const videoAgent = createVideoAgent();
     const agentService = createAgentBackedService(videoAgent);
     remotionRender.renderGeneratedComposition.mockRejectedValueOnce(
       new Error('"browserExecutable" was specified as \'C:\\Program\' but the path does not exist'),
     );
-    remotionRender.resolveComposition.mockRejectedValue(new Error('fixed remotion unavailable'));
-    hyperframesRender.renderLessonVideo.mockResolvedValue(Buffer.from('hf'));
+    remotionRender.resolveComposition.mockResolvedValue({
+      compositionId: 'TopicVideo',
+      inputProps: { title: '认识动物', slides: [] },
+    });
     jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined as any);
+    jest.spyOn(fs, 'readFile').mockResolvedValue(Buffer.from('remotion-fallback'));
+    jest.spyOn(fs, 'unlink').mockResolvedValue(undefined);
 
     const result = await (agentService as any).generateVideoBuffer(
       {
@@ -1052,19 +1414,24 @@ describe('LessonVideoQueueService', () => {
     );
 
     expect(videoAgent.repairGeneratedRemotionComposition).not.toHaveBeenCalled();
-    expect(hyperframesRender.renderLessonVideo).toHaveBeenCalled();
-    expect(result.buffer).toEqual(Buffer.from('hf'));
+    expect(remotionRender.resolveComposition).toHaveBeenCalled();
+    expect(hyperframesRender.renderLessonVideo).not.toHaveBeenCalled();
+    expect(result.buffer).toEqual(Buffer.from('remotion-fallback'));
   });
 
-  it('falls back to HyperFrames when the rebuilt-manifest retry also fails', async () => {
+  it('uses fixed Remotion once and stops after the dynamic rebuilt-manifest retry fails', async () => {
     const videoAgent = createVideoAgent();
     const agentService = createAgentBackedService(videoAgent);
     remotionRender.renderGeneratedComposition
       .mockRejectedValueOnce(new Error('Failed to compile GeneratedLesson.tsx: Unexpected token'))
       .mockRejectedValueOnce(new Error('Failed to compile GeneratedLesson.tsx: rebuilt error'));
-    remotionRender.resolveComposition.mockRejectedValue(new Error('fixed remotion unavailable'));
-    hyperframesRender.renderLessonVideo.mockResolvedValue(Buffer.from('hf'));
+    remotionRender.resolveComposition.mockResolvedValue({
+      compositionId: 'TopicVideo',
+      inputProps: { title: '认识动物', slides: [] },
+    });
     jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined as any);
+    jest.spyOn(fs, 'readFile').mockResolvedValue(Buffer.from('remotion-fallback'));
+    jest.spyOn(fs, 'unlink').mockResolvedValue(undefined);
 
     const result = await (agentService as any).generateVideoBuffer(
       {
@@ -1077,11 +1444,13 @@ describe('LessonVideoQueueService', () => {
       { topic: '认识动物老虎', ageGroup: '5-6', domain: 'science' },
     );
 
-    // 2 calls: 首次渲染 + 重建清单后再渲染；两次都失败才降级到 HyperFrames
+    // 首次渲染 + 重建清单后再渲染；两次都失败后只允许一个固定 Remotion 兜底
     expect(remotionRender.renderGeneratedComposition).toHaveBeenCalledTimes(2);
     expect(videoAgent.generateRemotionComposition).toHaveBeenCalledTimes(2);
-    expect(hyperframesRender.renderLessonVideo).toHaveBeenCalled();
-    expect(result.buffer).toEqual(Buffer.from('hf'));
+    expect(remotionRender.resolveComposition).toHaveBeenCalled();
+    expect(hyperframesRender.renderLessonVideo).not.toHaveBeenCalled();
+    expect(aiService.renderTeachingVideoFromPack).not.toHaveBeenCalled();
+    expect(result.buffer).toEqual(Buffer.from('remotion-fallback'));
   });
 
   it('uses remotion only when renderEngine is remotion', async () => {
@@ -1228,6 +1597,114 @@ describe('LessonVideoQueueService', () => {
         ]),
       }),
     );
+  });
+
+  it.each([
+    ['actualEngine', { actualEngine: 'agent-remotion' }],
+    ['renderEngine', { renderEngine: 'agent-remotion' }],
+  ])('adds a late temporal sample when %s identifies agent-remotion final QA', async (_label, engine) => {
+    const visualQa = {
+      isConfigured: true,
+      qaDir: jest.fn().mockReturnValue('qa-dir'),
+      sceneSampleTimes: jest.fn((start: number, duration: number, samples: number) =>
+        Array.from({ length: samples }, (_value, index) => start + duration * (index + 0.5) / samples)),
+      extractFrames: jest.fn().mockResolvedValue([]),
+      reviewVideo: jest.fn().mockResolvedValue({
+        passed: true,
+        score: 90,
+        blockers: [],
+        issues: [],
+        scenes: [],
+        framesReviewed: 3,
+      }),
+    };
+    (service as any).visualQa = visualQa;
+    jest.spyOn(fs, 'rm').mockResolvedValue(undefined as any);
+
+    await (service as any).reviewRenderedVideo(
+      { id: 48, cacheKey: 'agent-cache', ...(engine as Record<string, string>) },
+      { topic: '神奇的泡泡糖' },
+      { scenes: [{ title: '安全提醒', narration: '不能吞进肚子里哦' }] },
+      'video.mp4',
+      0,
+      [{ title: '安全提醒', narration: '不能吞进肚子里哦', durationSec: 10 } as any],
+    );
+
+    expect(visualQa.sceneSampleTimes).toHaveBeenCalledWith(0, 10, 3);
+    expect(visualQa.extractFrames.mock.calls[0][1].map((value: number) => Number(value.toFixed(6)))).toEqual([
+      1.666667, 5, 8.333333,
+    ]);
+  });
+
+  it('samples every science summary clause so no narrated card is skipped', async () => {
+    const visualQa = {
+      isConfigured: true,
+      qaDir: jest.fn().mockReturnValue('qa-dir'),
+      sceneSampleTimes: jest.fn((start: number, duration: number, samples: number) =>
+        Array.from({ length: samples }, (_value, index) => start + duration * (index + 0.5) / samples)),
+      extractFrames: jest.fn().mockResolvedValue([]),
+      reviewVideo: jest.fn().mockResolvedValue({ passed: true, score: 90, issues: [] }),
+    };
+    (service as any).visualQa = visualQa;
+    jest.spyOn(fs, 'rm').mockResolvedValue(undefined as any);
+    const summaryNarration = '主题介绍。颜色。味道。弹性。泡泡。安全提醒。';
+
+    await (service as any).reviewRenderedVideo(
+      { id: 48, cacheKey: 'summary-cache', renderEngine: 'agent-remotion' },
+      { topic: '神奇的泡泡糖', domain: 'science' },
+      { scenes: [{ title: '第一幕', narration: '第一句。第二句。第三句。' }, { title: '回顾小结', narration: summaryNarration }] },
+      'video.mp4',
+      0,
+      [
+        { title: '第一幕', narration: '第一句。第二句。第三句。', durationSec: 10 } as any,
+        { title: '回顾小结', narration: summaryNarration, durationSec: 12 } as any,
+      ],
+    );
+
+    expect(visualQa.sceneSampleTimes).toHaveBeenNthCalledWith(1, 0, 10, 3);
+    expect(visualQa.sceneSampleTimes).toHaveBeenNthCalledWith(2, 10, 12, 3);
+    expect(visualQa.extractFrames.mock.calls[1][1]).toEqual([11.5, 12, 13.75, 15.25, 16, 16.75, 18.25, 20, 20.5]);
+  });
+
+  it('samples every plan beat so a one-second focus is not judged missing', async () => {
+    const visualQa = {
+      isConfigured: true,
+      qaDir: jest.fn().mockReturnValue('qa-dir'),
+      sceneSampleTimes: jest.fn((start: number, duration: number, samples: number) =>
+        Array.from({ length: samples }, (_value, index) => start + duration * (index + 0.5) / samples)),
+      extractFrames: jest.fn().mockResolvedValue([]),
+      reviewVideo: jest.fn().mockResolvedValue({ passed: true, score: 90, issues: [] }),
+    };
+    (service as any).visualQa = visualQa;
+    jest.spyOn(fs, 'rm').mockResolvedValue(undefined as any);
+    const timeline = buildSceneTimeline([{
+      title: '第一幕',
+      narration: '因为里面加了糖和果汁。',
+      durationFrames: 327,
+      scenePlan: {
+        beats: [
+          { sentenceIndex: 0, frameSpan: [0, 71], focus: 'n1' },
+          { sentenceIndex: 1, frameSpan: [71, 110], focus: 'n1' },
+          { sentenceIndex: 1, frameSpan: [110, 149], focus: 'n2' },
+          { sentenceIndex: 2, frameSpan: [149, 327], focus: 'n3' },
+        ],
+      },
+    }]);
+
+    expect(timeline[0].beatSamplesSec?.map((value) => Number(value.toFixed(3)))).toEqual([1.183, 4.317, 7.933]);
+
+    await (service as any).reviewRenderedVideo(
+      { id: 48, cacheKey: 'beat-cache', renderEngine: 'agent-remotion' },
+      { topic: '神奇的泡泡糖' },
+      { scenes: [{ title: '第一幕' }] },
+      'video.mp4',
+      0,
+      timeline,
+    );
+
+    expect(visualQa.extractFrames.mock.calls[0][1].map((value: number) => Number(value.toFixed(3)))).toEqual([
+      1.183, 1.817, 4.317, 5.45, 7.933, 9.083,
+    ]);
   });
 
   it('keeps dynamic Remotion QA sampling at the start of each scene', async () => {
@@ -1492,6 +1969,65 @@ describe('LessonVideoQueueService', () => {
     });
   });
 
+  it('clears stale QA and engine evidence when claiming a new attempt', async () => {
+    const pending = { id: 46, contentId: 62, attemptCount: 1, renderEngine: 'auto' };
+    const claimed = { ...pending, attemptCount: 2, attemptToken: 'attempt-b', startedAt: new Date() };
+    taskRepo.findOne.mockResolvedValueOnce(pending).mockResolvedValueOnce(claimed);
+    const execute = jest.fn().mockResolvedValue({ affected: 1 });
+    const chain: any = {
+      update: jest.fn().mockReturnThis(),
+      set: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      execute,
+    };
+    taskRepo.createQueryBuilder.mockReturnValue(chain);
+    jest.spyOn(service as any, 'generateVideoBuffer').mockRejectedValue(new Error('stop after claim'));
+
+    await (service as any).processNextTask();
+
+    expect(chain.set).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        qaScore: null,
+        qaPassed: null,
+        qaRounds: 0,
+        qaEvidence: null,
+        actualEngine: null,
+      }),
+    );
+  });
+
+  it('stops finalization before cache preparation when the attempt update is fenced out', async () => {
+    const pending = { id: 47, contentId: 62, attemptCount: 1, renderEngine: 'auto' };
+    const claimed = { ...pending, attemptCount: 2, attemptToken: 'attempt-b', startedAt: new Date() };
+    taskRepo.findOne.mockResolvedValueOnce(pending).mockResolvedValueOnce(claimed);
+    const execute = jest
+      .fn()
+      .mockResolvedValueOnce({ affected: 1 })
+      .mockResolvedValue({ affected: 0 });
+    const chain: any = {
+      update: jest.fn().mockReturnThis(),
+      set: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      execute,
+    };
+    taskRepo.createQueryBuilder.mockReturnValue(chain);
+    jest
+      .spyOn(service as any, 'generateVideoBuffer')
+      .mockResolvedValue({ buffer: Buffer.from('stale-video') });
+    const prepare = jest.spyOn(service as any, 'prepareVideoToCache');
+
+    await (service as any).processNextTask();
+
+    expect(chain.set).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ stage: 'finalizing', progress: 99 }),
+    );
+    expect(prepare).not.toHaveBeenCalled();
+    expect((taskRepo as any).manager.transaction).not.toHaveBeenCalled();
+    expect(chain.set.mock.calls.some(([patch]: [any]) => patch.status === 'completed')).toBe(false);
+  });
+
   describe('restart checkpoint resume', () => {
     it('recovers interrupted processing tasks to pending instead of leaving zombies', async () => {
       const chain: any = {
@@ -1510,8 +2046,8 @@ describe('LessonVideoQueueService', () => {
       expect(chain.set).toHaveBeenCalledWith(
         expect.objectContaining({ status: 'pending', progress: 0 }),
       );
-      // 超预算的僵尸也要复活：计数拉回预算线而非拒绝复活
-      expect(typeof chain.set.mock.calls[0][0].attemptCount).toBe('function');
+      // 中断历史不清零；恢复只重置本次状态，attemptCount 保持可审计
+      expect(chain.set.mock.calls[0][0]).not.toHaveProperty('attemptCount');
       const [whereSql] = chain.where.mock.calls[0];
       expect(whereSql).toContain("status = 'processing'");
       expect(whereSql).toContain('Server restarted during processing');
@@ -1682,6 +2218,25 @@ describe('LessonVideoQueueService', () => {
         ),
       ).not.toThrow();
     });
+
+    it('blocks an agent-remotion verdict with unresolved major issues despite its minimum score passing', () => {
+      delete process.env.VIDEO_QA_GATE;
+      const verdict = {
+        passed: true,
+        score: 78,
+        issues: [{ severity: 'major' }, { severity: 'major' }],
+      } as any;
+      expect(() => (service as any).enforceQaGate(verdict, 'agent-remotion')).toThrow(
+        'agent-remotion QA failed: score=78, issues=2, majors=2',
+      );
+      expect((service as any).isQaVerdictAccepted(verdict, 'agent-remotion')).toBe(false);
+    });
+
+    it('keeps the existing major-issue policy for dynamic-remotion', () => {
+      delete process.env.VIDEO_QA_GATE;
+      const verdict = { passed: true, score: 78, issues: [{ severity: 'major' }] } as any;
+      expect(() => (service as any).enforceQaGate(verdict, 'dynamic-remotion')).not.toThrow();
+    });
   });
 
   it.each(['approved', 'pending_approval'])(
@@ -1694,6 +2249,7 @@ describe('LessonVideoQueueService', () => {
         cacheKey: 'approval-cache',
         renderEngine: 'hyperframes',
         attemptCount: 1,
+        attemptToken: 'attempt-45',
         approvalStatus,
         requestPayload: { topic: '认识老虎' },
       };
@@ -1708,15 +2264,24 @@ describe('LessonVideoQueueService', () => {
       jest
         .spyOn(service as any, 'generateVideoBuffer')
         .mockResolvedValue({ buffer: Buffer.from('video') });
-      jest
-        .spyOn(service as any, 'writeVideoToCache')
-        .mockResolvedValue('storage/lesson-videos/approval-cache.mp4');
+      jest.spyOn(service as any, 'prepareVideoToCache').mockResolvedValue({
+        tempPath: 'storage/lesson-videos/approval-cache-attempt-45-cache-publish.mp4',
+        targetPath: 'storage/lesson-videos/approval-cache.mp4',
+      });
+      jest.spyOn(fs, 'rename').mockResolvedValue(undefined);
 
       await (service as any).processNextTask();
 
-      expect(taskRepo.update).toHaveBeenCalledWith(
-        45,
-        expect.objectContaining({ status: 'completed', approvalStatus }),
+      expect(chain.set).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: 'completed',
+          localVideoPath: 'storage/lesson-videos/approval-cache.mp4',
+          approvalStatus,
+        }),
+      );
+      expect(fs.rename).toHaveBeenCalledWith(
+        'storage/lesson-videos/approval-cache-attempt-45-cache-publish.mp4',
+        'storage/lesson-videos/approval-cache.mp4',
       );
     },
   );

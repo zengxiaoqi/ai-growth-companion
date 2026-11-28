@@ -36,6 +36,162 @@ describe('VideoGenerationAgentService', () => {
     return new Function(`${js}\nreturn ${name};`)();
   };
 
+  it('preflight rejects generic scenes with no renderable subject structure', () => {
+    const service = createService();
+    const errors = service.preflightStoryboard({
+      title: '磁铁为什么能吸住铁钉',
+      topic: '磁铁为什么能吸住铁钉',
+      domain: 'science',
+      totalDurationSec: 18,
+      sceneCount: 1,
+      scenes: [
+        {
+          id: 'scene-1',
+          sequence: 1,
+          title: '磁铁',
+          concept: '磁力',
+          narration: '磁铁可以吸住铁钉。',
+          onScreenText: '磁铁吸铁钉',
+          visualDescription: '卡通课堂讲解',
+          durationSec: 6,
+          transitionToNext: 'fade',
+          emphasis: 'intro',
+          animationTemplate: { id: 'science.concept-card', params: {} },
+        },
+      ],
+      visualTheme: { primaryPalette: '#fff', accentColor: '#00B4D8', mood: 'playful' },
+      narrativeArc: 'intro',
+    } as any);
+
+    expect(errors.join('\n')).toContain('no renderable subject structure');
+  });
+
+  it('preflight accepts a topic-aligned native template', () => {
+    const service = createService();
+    const errors = service.preflightStoryboard({
+      title: '彩虹',
+      topic: '彩虹',
+      domain: 'science',
+      totalDurationSec: 18,
+      sceneCount: 1,
+      scenes: [
+        {
+          id: 'scene-1',
+          sequence: 1,
+          title: '彩虹颜色',
+          concept: '彩虹',
+          narration: '彩虹有七种颜色。',
+          onScreenText: '七色彩虹',
+          visualDescription: '天空中的彩虹',
+          durationSec: 6,
+          transitionToNext: 'fade',
+          emphasis: 'intro',
+          animationTemplate: { id: 'science.rainbow', params: {} },
+        },
+      ],
+      visualTheme: { primaryPalette: '#fff', accentColor: '#00B4D8', mood: 'playful' },
+      narrativeArc: 'intro',
+    } as any);
+
+    expect(errors).toEqual([]);
+  });
+
+  it('preflight rejects a native template that contradicts the topic', () => {
+    const service = createService();
+    const errors = service.preflightStoryboard({
+      title: '彩虹',
+      topic: '彩虹',
+      domain: 'science',
+      totalDurationSec: 18,
+      sceneCount: 1,
+      scenes: [
+        {
+          id: 'scene-1',
+          sequence: 1,
+          title: '水循环',
+          concept: '水循环',
+          narration: '水蒸气变成云。',
+          onScreenText: '水循环',
+          visualDescription: '水循环示意图',
+          durationSec: 6,
+          transitionToNext: 'fade',
+          emphasis: 'intro',
+          animationTemplate: { id: 'science.water-cycle', params: {} },
+        },
+      ],
+      visualTheme: { primaryPalette: '#fff', accentColor: '#00B4D8', mood: 'playful' },
+      narrativeArc: 'intro',
+    } as any);
+
+    expect(errors.join('\n')).toContain('does not match topic');
+  });
+
+  it('allows bespoke authoring to ignore native template selection without bypassing figure validation', () => {
+    const service = createService();
+    const storyboard = {
+      topic: '神奇的泡泡糖',
+      scenes: [
+        {
+          title: '甜甜又香香',
+          narration: '泡泡糖有红色、黄色，还有蓝色，像彩虹糖一样漂亮。',
+          onScreenText: '甜甜的水果味',
+          animationTemplate: { id: 'art.color-mixing', params: {} },
+          figure: {
+            shapes: [{ kind: 'circle', cx: -100, cy: 100, r: 20 }],
+            labels: [],
+          },
+        },
+      ],
+    } as any;
+
+    expect(
+      service.preflightStoryboard(storyboard, { topic: '神奇的泡泡糖' }, {
+        requireExplicitVisual: false,
+        validateNativeTemplates: false,
+      }).some((error) => error.includes('does not match topic')),
+    ).toBe(false);
+    expect(
+      service.preflightStoryboard(storyboard, { topic: '神奇的泡泡糖' }, {
+        requireExplicitVisual: false,
+        validateNativeTemplates: false,
+      }).join('\n'),
+    ).toContain('invalid figure');
+  });
+
+  it('preflight rejects figure labels outside the shared safe area', () => {
+    const service = createService();
+    const errors = service.preflightStoryboard({
+      title: '彩虹',
+      topic: '彩虹',
+      domain: 'science',
+      totalDurationSec: 18,
+      sceneCount: 1,
+      scenes: [
+        {
+          id: 'scene-1',
+          sequence: 1,
+          title: '彩虹颜色',
+          concept: '彩虹',
+          narration: '彩虹有七种颜色。',
+          onScreenText: '七色彩虹',
+          visualDescription: '天空中的彩虹',
+          durationSec: 6,
+          transitionToNext: 'fade',
+          emphasis: 'intro',
+          animationTemplate: { id: 'science.rainbow', params: {} },
+          figure: {
+            shapes: [{ kind: 'circle', cx: 800, cy: 320, r: 220, fill: '#FFB020', reveal: 1 }],
+            labels: [{ text: '彩虹', x: 0, y: 560 }],
+          },
+        },
+      ],
+      visualTheme: { primaryPalette: '#fff', accentColor: '#00B4D8', mood: 'playful' },
+      narrativeArc: 'intro',
+    } as any);
+
+    expect(errors.join('\n')).toContain('outside shared safe area');
+  });
+
   it('extracts the latest raw generateVideoContent tool result from the agent loop', async () => {
     const firstStoryboard = {
       title: '认识动物老虎初稿',
@@ -316,18 +472,22 @@ describe('VideoGenerationAgentService', () => {
       template: 'science.concept-card',
       templateParams: { kind: 'magnet', mode: 'experiment', focus: 'distance' },
     });
-    const generatedCode = manifest.files.find((file) => file.path === 'GeneratedLesson.tsx')!.content;
+    const generatedCode = manifest.files.find(
+      (file) => file.path === 'GeneratedLesson.tsx',
+    )!.content;
     expect(generatedCode).toContain('AnimatedSceneRouter');
     expect(generatedCode).toContain('isKnownAnimationTemplate');
     expect(generatedCode).toContain('const NativeTemplateStage');
     expect(generatedCode).toContain('hasNativeTemplate ? (');
     const paths = manifest.files.map((file) => file.path);
-    expect(paths).toEqual(expect.arrayContaining([
-      'scenes/animated/AnimatedSceneRouter.tsx',
-      'scenes/animated/math/CountingObjectsScene.tsx',
-      'scenes/animated/science/ScienceConceptCardScene.tsx',
-      'scenes/SlideScene.tsx',
-    ]));
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        'scenes/animated/AnimatedSceneRouter.tsx',
+        'scenes/animated/math/CountingObjectsScene.tsx',
+        'scenes/animated/science/ScienceConceptCardScene.tsx',
+        'scenes/SlideScene.tsx',
+      ]),
+    );
     const filePaths = new Set(paths);
     const missingImports = manifest.files.flatMap((file) =>
       Array.from(file.content.matchAll(/\b(?:from\s*|import\s*)["'](\.[^"']+)["']/g))
@@ -1232,10 +1392,7 @@ describe('VideoGenerationAgentService', () => {
             ],
             performance: {
               actors: [{ id: 'rabbit', label: '小兔', role: 'helper' }],
-              actions: [
-                { verb: 'walk' },
-                { verb: 'point', propId: '蜗牛壳' },
-              ],
+              actions: [{ verb: 'walk' }, { verb: 'point', propId: '蜗牛壳' }],
             },
           },
           {
@@ -1268,9 +1425,7 @@ describe('VideoGenerationAgentService', () => {
 
     const scenes = manifest.props.scenes as any[];
     expect(scenes[0].props.map((prop: any) => prop.label)).toEqual(['树叶', '蜗牛', '小黄花']);
-    expect(
-      scenes[0].props.filter((prop: any) => prop.label === '蜗牛'),
-    ).toHaveLength(1);
+    expect(scenes[0].props.filter((prop: any) => prop.label === '蜗牛')).toHaveLength(1);
     expect(scenes[0].props.find((prop: any) => prop.label === '蜗牛').heightRatio).toBe(0.34);
     expect(scenes[0].props[0].art?.markup).toBeTruthy();
     expect(scenes[0].props[1].art?.markup).toBeTruthy();
@@ -1682,7 +1837,9 @@ describe('VideoGenerationAgentService', () => {
     expect(graphStageSource).toContain('isRedundantSceneCaption(graph.caption, sceneTitle)');
     // 焦点挂词与流光挂词解耦，流光退回时钟时讲解焦点仍按旁白切换。
     expect(graphStageSource).toContain('if (anchorOrder && !starRelation)');
-    expect(graphStageSource).toContain('applyNarrationGraphFocus(activeIds, visitedIds, anchorOrder, frame)');
+    expect(graphStageSource).toContain(
+      'applyNarrationGraphFocus(activeIds, visitedIds, anchorOrder, frame)',
+    );
     expect(graphStageSource).toContain('buildBeatActiveIds(');
     // 对比幕不靠缩放表达焦点（大小是教学语义），所有节点用轻微漂移避免长句冻结。
     expect(generated).toContain('const ambientY = Math.sin(frame / 14 + item.x / 220) * 6;');
@@ -1694,16 +1851,22 @@ describe('VideoGenerationAgentService', () => {
       'transform: "translateY(" + graphDriftY + "px) scale(" + graphBreath + ")"',
     );
     // 危险提示必须来自真实 TTS 字边界，并在同一张缩壳卡上切换可见裂纹。
-    expect(graphStageSource).toContain('const crackFrame = narrationCueFrame(scene, /啄裂|裂纹|啄破|crack/i)');
+    expect(graphStageSource).toContain(
+      'const crackFrame = narrationCueFrame(scene, /啄裂|裂纹|啄破|crack/i)',
+    );
     expect(graphStageSource).toContain('assets/lesson/animals/snail-shell-cracked.svg');
-    expect(graphStageSource).toContain('warningFrame={crackNodeId === item.node.id ? crackFrame ?? undefined : undefined}');
+    expect(graphStageSource).toContain(
+      'warningFrame={crackNodeId === item.node.id ? crackFrame ?? undefined : undefined}',
+    );
     expect(generated).toContain('border: "8px solid #D9534F"');
     expect(generated).toContain('drop-shadow(0 0 9px rgba(217,83,79,0.72))');
     // 指认物占用一侧后，同侧装饰必须向外错位，不能把蜗牛和标签压在下面。
     expect(generated).toContain('let pointPropPlaced = false');
     expect(generated).toContain('floorPropStep(slot, pointPropPlaced, side, pointSide)');
     expect(generated).toContain('pointedLeafCarrier(');
-    expect(generated).toContain('y: carrierSize > 0 ? carrierSize + pointSlot.size / 2 - 0.02 : pointSlot.y');
+    expect(generated).toContain(
+      'y: carrierSize > 0 ? carrierSize + pointSlot.size / 2 - 0.02 : pointSlot.y',
+    );
     // 生长幕不能只写“慢慢变大”：三圈实线必须逐圈画出并带序号。
     expect(generated).toContain('strokeDashoffset={1 - ringProgress}');
     expect(generated).toContain('一圈比一圈大');
@@ -1728,7 +1891,20 @@ describe('VideoGenerationAgentService', () => {
       durationFrames: 180,
       subtitlePages: [
         {
-          tokens: ['缩进', '壳里', '很', '安全', '，', '但', '壳', '也', '可能', '被', '啄裂', '。'],
+          tokens: [
+            '缩进',
+            '壳里',
+            '很',
+            '安全',
+            '，',
+            '但',
+            '壳',
+            '也',
+            '可能',
+            '被',
+            '啄裂',
+            '。',
+          ],
           starts: [12, 18, 27, 32, 38, 44, 48, 52, 57, 62, 68, 78],
         },
       ],
@@ -1761,12 +1937,7 @@ describe('VideoGenerationAgentService', () => {
     expect(pointedLeafCarrier(props, '苹果', '苹果', true)).toBeUndefined();
     expect(pointedLeafCarrier(props, 'snail', '小蜗牛', true)).toBe('树叶');
     expect(
-      pointedLeafCarrier(
-        [{ id: '树叶', label: '树叶', place: 'hand' }],
-        '蜗牛',
-        '蜗牛',
-        true,
-      ),
+      pointedLeafCarrier([{ id: '树叶', label: '树叶', place: 'hand' }], '蜗牛', '蜗牛', true),
     ).toBeUndefined();
   });
 

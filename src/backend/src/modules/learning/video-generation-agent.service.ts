@@ -33,7 +33,7 @@ import {
 } from './visual-asset.service';
 import { normalizeSceneGraph } from './video/scene-graph';
 import { resolveSceneVenues, type SceneWorld, type SlideGeometry } from './video/scene-venue';
-import { normalizeFigureSpec } from './video/figure-spec';
+import { FIGURE_HEIGHT, FIGURE_WIDTH, normalizeFigureSpec, shapeBounds } from './video/figure-spec';
 import { repairSceneSubjectCoverage } from './video/scene-subject-coverage';
 import {
   VERB_AS_MOTION,
@@ -60,6 +60,7 @@ import { isPropDeclarationEnabled, normalizeDeclaredProps } from './video/prop-c
 import { attachPropArt, resolveLessonPropArt, type ScenePropEntry } from './video/prop-resolver';
 import { STAGE_TEMPLATE_FILES } from './video/stage-template';
 import { SNAIL_SHELL_STUDY_STAGE_SOURCE } from './video/snail-shell-study-source';
+import { resolveStudyMode, type StudyMode } from './video/study-mode-routes';
 import {
   ageMotionProfile,
   beatWindows,
@@ -84,6 +85,23 @@ import {
   matchKeyword,
 } from './visual-keywords.config';
 
+const TEMPLATE_TOPIC_PATTERNS: Record<string, RegExp> = {
+  'science.water-cycle': /水循环|蒸发|凝结|降水|水汽|云|雨/,
+  'science.day-night-cycle': /昼夜|白天|黑夜|日出|日落|地球自转/,
+  'science.plant-growth': /植物|种子|发芽|生长|开花|树|花/,
+  'science.seasons-cycle': /四季|春夏秋冬|季节/,
+  'science.rainbow': /彩虹/,
+  'science.light-refraction': /折射|放大镜|棱镜|光线|光的折射/,
+  'art.color-mixing': /颜色|混色|调色|红.*黄|黄.*蓝|蓝.*红/,
+  'art.drawing-steps': /画画|绘画|简笔画|折纸|手工/,
+  'math.counting-objects': /计数|数数|数量|几个/,
+  'math.shape-builder': /形状|圆形|三角形|正方形|图形/,
+  'math.number-line': /数轴|加减|加法|减法|数数/,
+  'math.abacus': /算盘|计算|加减/,
+  'social.emotion-faces': /情绪|开心|难过|生气|害怕|表情/,
+  'social.daily-routine': /作息|习惯|刷牙|洗脸|睡觉|起床|日常/,
+};
+
 /**
  * 3D 舞台总开关。置 VIDEO_3D_STAGE=off 后，分镜不再挂 action3d，
  * 滑梯/拍球退回 ActionStage 的 2D 降级演出——线上出问题时的唯一回滚动作，
@@ -104,6 +122,7 @@ export interface AgentVideoRequest {
   contentId: number;
   childId?: number;
   payload: Record<string, any>;
+  signal?: AbortSignal;
 }
 
 export interface AgentVideoResult {
@@ -160,14 +179,20 @@ export class VideoGenerationAgentService {
    * to call (generateVideoContent, reviewVideoQuality, etc.) and in what order.
    */
   async generateViaAgent(request: AgentVideoRequest): Promise<AgentVideoResult> {
-    const { topic, domain, ageGroup, contentId, childId, payload } = request;
+    const { topic, domain, ageGroup, contentId, childId, payload, signal } = request;
+    signal?.throwIfAborted();
 
     this.logger.log(
       `[generateViaAgent] Starting agent pipeline: topic="${topic}", domain=${domain || 'auto'}, ageGroup=${ageGroup || '5-6'}`,
     );
 
     const context = this.buildAgentContext(contentId, childId, ageGroup);
+    context.abortSignal = signal;
     const definition = videoGeneratorDefinition;
+    context.metadata = {
+      ...(context.metadata || {}),
+      allowedSkillIds: definition.allowedSkills || [],
+    };
     const toolDefs = this.getFilteredToolDefinitions(definition);
 
     const userMessage = this.buildUserMessage(topic, domain, ageGroup, payload);
@@ -177,7 +202,7 @@ export class VideoGenerationAgentService {
     const toolCalls: AgentVideoResult['toolCalls'] = [];
 
     const result = await this.executorService.runLoop(
-      this.buildSystemPrompt(definition, context),
+      this.buildSystemPrompt(definition, context, userMessage),
       messages,
       toolDefs,
       definition.maxIterations,
@@ -319,6 +344,116 @@ export class VideoGenerationAgentService {
   }
 
   /**
+   * 确定性渲染前预检：把“主体缺失/模板不兼容”拦在 Remotion 之前。
+   * 返回空数组表示可渲染；非空时调用方应直接失败，避免烧掉完整渲染预算。
+   */
+  preflightStoryboard(
+    storyboard: VideoStoryboard,
+    payload: Record<string, any> = {},
+    options: { requireExplicitVisual?: boolean; validateNativeTemplates?: boolean } = {},
+  ): string[] {
+    const scenes = Array.isArray(storyboard?.scenes) ? storyboard.scenes : [];
+    if (scenes.length === 0) return ['storyboard has no scenes'];
+
+    const topic = this.toText(payload?.topic || storyboard?.topic);
+    const topicAnimal = inferAnimalFromText(topic)?.id || null;
+    const errors: string[] = [];
+
+    scenes.forEach((scene: any, index: number) => {
+      const label = `scene-${index + 1}`;
+      const template = this.toText(
+        scene?.animationTemplate?.id || scene?.animationTemplate || scene?.visual?.templateId,
+      );
+      const sceneText = this.toText(
+        `${scene?.title || ''} ${scene?.narration || ''} ${scene?.visualDescription || ''} ${scene?.onScreenText || ''}`,
+      );
+      const sourceText = `${sceneText} ${topic}`;
+      const hasFigure = !!scene?.figure;
+      const hasGraph = !!scene?.sceneGraph;
+      const figureResult = normalizeFigureSpec(scene?.figure, storyboard?.visualTheme?.accentColor);
+      const graph = normalizeSceneGraph(scene?.sceneGraph);
+      const hasPerformance =
+        (Array.isArray(scene?.performance?.actions) && scene.performance.actions.length > 0) ||
+        (Array.isArray(scene?.interaction?.actors) && scene.interaction.actors.length > 0);
+      const hasProps = Array.isArray(scene?.props) && scene.props.length > 0;
+      const hasWhiteboard =
+        !!scene?.whiteboard ||
+        !!scene?.visual?.whiteboard ||
+        template === 'language.whiteboard-story' ||
+        template === 'math.whiteboard-explain' ||
+        template === 'science.whiteboard-process' ||
+        template === 'art.whiteboard-demo';
+
+      if (hasFigure && !figureResult.ok) {
+        errors.push(`${label}: invalid figure (${(figureResult as { reason: string }).reason})`);
+      }
+      if (figureResult.ok) {
+        const margin = 16;
+        const outsideSafeArea = (bounds: { x1: number; y1: number; x2: number; y2: number }) =>
+          bounds.x1 < margin ||
+          bounds.y1 < margin ||
+          bounds.x2 > FIGURE_WIDTH - margin ||
+          bounds.y2 > FIGURE_HEIGHT - margin;
+        const unsafeShape = figureResult.spec.shapes.some((shape) => {
+          if (shape.kind === 'rect') {
+            const bounds = shapeBounds(shape);
+            if (bounds.x2 - bounds.x1 >= FIGURE_WIDTH * 0.6) return false;
+          }
+          return outsideSafeArea(shapeBounds(shape));
+        });
+        const unsafeLabel = (figureResult.spec.labels || []).some((entry) => {
+          const halfWidth = (Math.max(1, entry.text.length) * 34) / 2;
+          return outsideSafeArea({
+            x1: entry.x - halfWidth,
+            y1: entry.y - 34,
+            x2: entry.x + halfWidth,
+            y2: entry.y + 8,
+          });
+        });
+        if (unsafeShape || unsafeLabel) {
+          errors.push(`${label}: figure content outside shared safe area`);
+        }
+      }
+      if (this.toText(scene?.title).length > 24) {
+        errors.push(`${label}: scene title exceeds safe-area text budget`);
+      }
+      if (this.toText(scene?.onScreenText).length > 30) {
+        errors.push(`${label}: on-screen text exceeds safe-area text budget`);
+      }
+      if (hasGraph && !graph) {
+        errors.push(`${label}: invalid sceneGraph`);
+      }
+
+      const templatePattern = TEMPLATE_TOPIC_PATTERNS[template];
+      if (options.validateNativeTemplates !== false) {
+        if (templatePattern && (!templatePattern.test(sourceText) || !templatePattern.test(topic))) {
+          errors.push(`${label}: template ${template} does not match topic "${topic}"`);
+        }
+      }
+
+      const hasExplicitVisual =
+        figureResult.ok || !!graph || hasPerformance || hasProps || hasWhiteboard;
+      const templateCarriesSubject =
+        !!templatePattern?.test(sourceText) ||
+        (template.startsWith('science.animal-') && !!topicAnimal) ||
+        (template.startsWith('language.') &&
+          /字|词|故事|阅读|拼音|古诗|汉字|绘本/.test(sourceText)) ||
+        (template.startsWith('math.') && /数|加减|形状|算|计数|数学|图形|规律/.test(sourceText)) ||
+        (template.startsWith('social.') &&
+          /情绪|朋友|家庭|习惯|安全|礼貌|分享|作息|节日/.test(sourceText));
+      if (
+        options.requireExplicitVisual !== false &&
+        !hasExplicitVisual &&
+        !templateCarriesSubject
+      ) {
+        errors.push(`${label}: no renderable subject structure for topic "${topic}"`);
+      }
+    });
+
+    return errors;
+  }
+
+  /**
    * Step 1 only: Generate storyboard via LLM tool without running the full agent loop.
    * Use this when you only need the storyboard data but want the render service
    * to handle rendering independently.
@@ -371,19 +506,23 @@ export class VideoGenerationAgentService {
     topic: string,
     domain?: string,
     ageGroup?: string,
+    signal?: AbortSignal,
   ): Promise<VideoStoryboard | null> {
+    signal?.throwIfAborted();
     const ageSanitized: '3-4' | '5-6' = ageGroup === '3-4' ? '3-4' : '5-6';
     try {
       if (typeof (this as any).generateVideoContentTool?.execute === 'function') {
         const result = await (this as any).generateVideoContentTool.execute(
           { topic, ageGroup: ageSanitized, slideCount: 5 },
-          {} as any,
+          { abortSignal: signal } as any,
         );
+        signal?.throwIfAborted();
         if (result?.data) {
           return result.data as VideoStoryboard;
         }
       }
     } catch (e: any) {
+      signal?.throwIfAborted();
       this.logger.warn(
         `[generateFallbackStoryboard] generateVideoContentTool failed: ${e.message}`,
       );
@@ -393,8 +532,9 @@ export class VideoGenerationAgentService {
       if (typeof (this as any).generateVideoDataTool?.execute === 'function') {
         const result = await (this as any).generateVideoDataTool.execute(
           { topic, ageGroup: ageSanitized, slideCount: 5 },
-          {} as any,
+          { abortSignal: signal } as any,
         );
+        signal?.throwIfAborted();
         if (result?.data?.slides) {
           const scenes = result.data.slides.map((slide: any, i: number) => ({
             sequence: i + 1,
@@ -423,6 +563,7 @@ export class VideoGenerationAgentService {
         }
       }
     } catch (e: any) {
+      signal?.throwIfAborted();
       this.logger.warn(`[generateFallbackStoryboard] generateVideoDataTool failed: ${e.message}`);
     }
 
@@ -494,9 +635,13 @@ export class VideoGenerationAgentService {
     };
   }
 
-  private buildSystemPrompt(definition: AgentDefinition, context: AgentContext): string {
+  private buildSystemPrompt(
+    definition: AgentDefinition,
+    context: AgentContext,
+    input = '',
+  ): string {
     let prompt = definition.buildSystemPrompt(context);
-    prompt = this.injectSkills(prompt, definition.allowedSkills);
+    prompt = this.injectSkills(prompt, definition.allowedSkills, input, context.ageGroup);
     return prompt;
   }
 
@@ -541,10 +686,15 @@ export class VideoGenerationAgentService {
     return `${value.slice(0, maxChars)}\n...[truncated ${value.length - maxChars} chars]`;
   }
 
-  private injectSkills(systemPrompt: string, allowedSkills?: string[]): string {
+  private injectSkills(
+    systemPrompt: string,
+    allowedSkills?: string[],
+    input = '',
+    ageGroup?: AgentContext['ageGroup'],
+  ): string {
     if (!allowedSkills || allowedSkills.length === 0) return systemPrompt;
 
-    const skills = this.skillRegistry.getSkillsForAgent(allowedSkills);
+    const skills = this.skillRegistry.findByIntent(input, allowedSkills, ageGroup);
     if (skills.length === 0) return systemPrompt;
 
     const index = skills
@@ -592,7 +742,10 @@ export class VideoGenerationAgentService {
   async buildDynamicSceneProps(
     storyboard: VideoStoryboard,
     payload: Record<string, any>,
+    signal?: AbortSignal,
+    options: { assetPolicy?: 'full' | 'local' } = {},
   ): Promise<Array<Record<string, any>>> {
+    signal?.throwIfAborted();
     const topic = this.toText(storyboard.topic || payload?.topic, 'lesson');
     const ageGroup = payload?.ageGroup === '3-4' ? '3-4' : '5-6';
     const scenes = Array.isArray(storyboard.scenes) ? storyboard.scenes : [];
@@ -666,7 +819,7 @@ export class VideoGenerationAgentService {
       const animalConfig = animalResult?.config ?? null;
       const assetKey = animalResult?.id || 'topic';
       // 专用舞台优先：壳的生长/螺旋练习不能被补出来的完整动物替换。
-      const snailShellStudy = this.inferSnailShellStudyMode(assetKey, sceneSource, scene);
+      const snailShellStudy = this.inferStudyMode(assetKey, sceneSource, scene);
       const subjectCoverage = repairSceneSubjectCoverage(scene, {
         preserveSpecializedStage: !!snailShellStudy,
       });
@@ -771,11 +924,11 @@ export class VideoGenerationAgentService {
       const template =
         this.toText(
           scene?.animationTemplate?.id ||
-          scene?.animationTemplate ||
-          scene?.visual?.templateId ||
-          payloadScene?.animationTemplate?.id ||
-          payloadScene?.animationTemplate ||
-          payloadScene?.visual?.templateId,
+            scene?.animationTemplate ||
+            scene?.visual?.templateId ||
+            payloadScene?.animationTemplate?.id ||
+            payloadScene?.animationTemplate ||
+            payloadScene?.visual?.templateId,
         ) ||
         (assetKey !== 'topic'
           ? `science.animal-${action === 'rest' ? 'habitat' : 'abilities'}`
@@ -793,7 +946,13 @@ export class VideoGenerationAgentService {
         payloadScene?.animationTemplate?.params,
         payloadScene?.visual?.templateParams,
         payloadScene?.animationParams,
-      ].find((value) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length > 0);
+      ].find(
+        (value) =>
+          value &&
+          typeof value === 'object' &&
+          !Array.isArray(value) &&
+          Object.keys(value).length > 0,
+      );
       const mixPairs = this.normalizeMixPairs(rawTemplateParams);
 
       // QA 参数修复轮会往分镜写显式覆盖；旧分镜无这两个字段，推导行为不变
@@ -1146,7 +1305,8 @@ export class VideoGenerationAgentService {
         template,
         ...(rawTemplateParams ? { templateParams: rawTemplateParams } : {}),
         caption: onScreenText,
-        whiteboard: scene?.whiteboard || scene?.visual?.whiteboard || payloadScene?.whiteboard || undefined,
+        whiteboard:
+          scene?.whiteboard || scene?.visual?.whiteboard || payloadScene?.whiteboard || undefined,
         // 渲染模板据此选领域专用画板（art→混色动画），并拿到归一化后的混色对
         domain: this.toText(payload?.domain, '') || undefined,
         mixPairs,
@@ -1171,13 +1331,17 @@ export class VideoGenerationAgentService {
      * 老分镜没有声明，`pending` 为空，这里零调用零时延——所以这段放在
      * 装配期不会拖慢任何现有课程。
      */
-    const propArt = await resolveLessonPropArt(
-      builtScenes,
-      this.visualAssetService
-        ? { loadSvg: (name: string) => this.visualAssetService!.loadPropSvg(name) }
-        : undefined,
-    );
-    attachPropArt(builtScenes, propArt);
+    const assetOptions = { allowExternalAssets: options.assetPolicy !== 'local' };
+    if (options.assetPolicy !== 'local') {
+      const propArt = await resolveLessonPropArt(
+        builtScenes,
+        this.visualAssetService
+          ? { loadSvg: (name: string) => this.visualAssetService!.loadPropSvg(name, signal, assetOptions) }
+          : undefined,
+      );
+      attachPropArt(builtScenes, propArt);
+    }
+    signal?.throwIfAborted();
 
     if (!this.visualAssetService) {
       this.logger.warn('[buildDynamicSceneProps] visualAssetService 不可用，场景将没有素材解析');
@@ -1186,13 +1350,16 @@ export class VideoGenerationAgentService {
 
     return Promise.all(
       builtScenes.map(async (scene) => {
+        signal?.throwIfAborted();
         const [plan, graphIcons] = await Promise.all([
-          this.visualAssetService!.resolveSceneVisualAssets(scene, topic),
+          this.visualAssetService!.resolveSceneVisualAssets(scene, topic, signal, assetOptions),
           scene.sceneGraph
             ? this.visualAssetService!.resolveGraphIcons(
                 scene.sceneGraph,
                 topic,
                 `${scene.visualDescription} ${scene.title} ${scene.narration} ${scene.onScreenText}`,
+                signal,
+                assetOptions,
               )
             : Promise.resolve({} as Record<string, string>),
         ]);
@@ -1202,8 +1369,11 @@ export class VideoGenerationAgentService {
             scene.figure,
             topic,
             `${scene.visualDescription} ${scene.title} ${scene.narration} ${scene.onScreenText}`,
+            signal,
+            assetOptions,
           );
         }
+        signal?.throwIfAborted();
         return {
           ...scene,
           visualAssets: this.toSceneVisualAssets(plan),
@@ -5686,65 +5856,33 @@ export const GeneratedLesson: React.FC<GeneratedLessonProps> = ({ scenes }) => {
 
   /**
    * Course-pack fast paths carry prose but no storyboard agent. Translate only
-   * explicit shell-study semantics into a teaching stage; generic snail walking
-   * or appearance-comparison scenes keep their existing graph/vector renderer.
+   * explicit study semantics into a dedicated teaching stage; generic subject
+   * scenes keep their existing graph/vector renderer. 路由规则在
+   * `video/study-mode-routes.ts` 的数据表里，这里只负责采集结构化主体。
    *
-   * 路由必须同时看结构化画面：练习/总结幕，或并列牵牛花、羊角等外部对象的幕，
+   * 结构性画面优先于关键词：练习/总结幕，或并列牵牛花、羊角等外部对象的幕，
    * 即使旁白含“螺旋”“壳口长大”也不能覆盖原 sceneGraph。round-6 的真实 QA
    * 就是因为只扫文本，把“找螺旋”画成棒棒糖、把总结画成只有壳的生长图。
    */
-  private inferSnailShellStudyMode(
-    animalId: string,
-    source: string,
-    scene: any,
-  ):
-    | 'spiral'
-    | 'magnifier'
-    | 'growth'
-    | 'tree-rings'
-    | 'chirality'
-    | 'hatch'
-    | 'count'
-    | undefined {
-    if (animalId !== 'snail') return undefined;
-    const hatch = /卵|孵出来|出生|hatch|baby\s+snail/i.test(source);
-    if (!/壳|花纹|螺旋/.test(source) && !hatch) return undefined;
-    const emphasis = this.toText(scene?.emphasis, '').toLowerCase();
-    const rehearsal = ['summary', 'practice', 'review'].includes(emphasis);
-    if (rehearsal) return undefined;
-    const structuredSubjects = [
-      ...((scene?.sceneGraph?.nodes || []) as any[]).flatMap((node) => [
-        this.toText(node?.subject, ''),
-        this.toText(node?.label, ''),
-      ]),
-      ...((scene?.figure?.shapes || []) as any[])
-        .filter((shape) => shape?.kind === 'subjectIcon')
-        .map((shape) => this.toText(shape?.subject, '')),
-      ...((scene?.props || []) as any[]).flatMap((prop) => [
-        this.toText(prop?.name, ''),
-        this.toText(prop?.label, ''),
-      ]),
-    ].filter(Boolean);
-    const shellOnly = structuredSubjects.every((subject) =>
-      /蜗牛|壳口|壳的边缘|新壳|长大|左旋|右旋|年轮|螺旋|花纹|条纹|放大镜|保护|小小科学家|大树|树木|树干|tree|草|云|太阳|森林|地面|房子|房间/i.test(
-        subject,
-      ),
-    );
-    const externalComparison = /牵牛花|羊角|晨光花|morning\s+glory|ram(?:'s)?\s+horn/i.test(source);
-    // 结构化画面优先于关键词：有树叶/牵牛花/练习道具时，不能把整幕替换成壳特写。
-    if (hatch) return 'hatch';
-    if (!shellOnly || externalComparison) return undefined;
-    if (/左旋|右旋|dextral|sinistral/i.test(source)) return 'chirality';
-    if (/放大镜|彩色条纹|深浅不同|magnif|colorful\s+bands/i.test(source)) return 'magnifier';
-    // “壳口”只是螺旋的终点，不等于生长；只有明确新增/长大语义才进入生长幕。
-    if (/新壳|壳口边缘|壳的边缘|新的一圈|\bgrows?\b|outer\s+opening\s+edge/i.test(source))
-      return 'growth';
-    if (/年轮|tree\s+rings?/i.test(source)) return 'tree-rings';
-    if (/数一数|最新|观察|count\s+the\s+rings|outermost/i.test(source)) return 'count';
-    // “慢慢长大留下的生长线”仍在讲螺旋纹，不要因为一个“长大”就把整幕换成壳口特写。
-    if (/螺旋|棒棒糖|spiral|lollipop/i.test(source)) return 'spiral';
-    if (/长大|生长/i.test(source)) return 'growth';
-    return undefined;
+  private inferStudyMode(assetKey: string, source: string, scene: any): StudyMode | undefined {
+    return resolveStudyMode({
+      subjectId: assetKey,
+      source,
+      emphasis: this.toText(scene?.emphasis, ''),
+      structuredSubjects: [
+        ...((scene?.sceneGraph?.nodes || []) as any[]).flatMap((node) => [
+          this.toText(node?.subject, ''),
+          this.toText(node?.label, ''),
+        ]),
+        ...((scene?.figure?.shapes || []) as any[])
+          .filter((shape) => shape?.kind === 'subjectIcon')
+          .map((shape) => this.toText(shape?.subject, '')),
+        ...((scene?.props || []) as any[]).flatMap((prop) => [
+          this.toText(prop?.name, ''),
+          this.toText(prop?.label, ''),
+        ]),
+      ].filter(Boolean),
+    });
   }
 
   private resolveBackgroundStyle(input: {

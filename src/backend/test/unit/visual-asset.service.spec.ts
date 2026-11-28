@@ -1,4 +1,5 @@
 import { VisualAssetService } from '../../src/modules/learning/visual-asset.service';
+import { LESSON_NODE_ASSET_FAMILIES } from '../../src/modules/learning/lesson-node-assets.config';
 
 describe('VisualAssetService', () => {
   // 这里的用例只覆盖「本地课程素材 → 外部素材」这条解析顺序。
@@ -414,6 +415,23 @@ describe('VisualAssetService', () => {
     expect(
       service.resolveNodeTeachingAsset({ label: '盛开的牵牛花', subject: '牵牛花' }, context),
     ).toBeNull();
+  });
+
+  it('adds node teaching assets as data rows instead of new branches', () => {
+    const service = new VisualAssetService() as any;
+    const family = {
+      id: 'test-windmill',
+      subject: /风车/,
+      node: [{ pattern: /转动/, asset: 'assets/lesson/objects/windmill.svg' }],
+    };
+    LESSON_NODE_ASSET_FAMILIES.push(family);
+    try {
+      expect(service.resolveNodeTeachingAsset({ label: '转动', subject: '风车' }))
+        .toBe('assets/lesson/objects/windmill.svg');
+      expect(service.resolveNodeTeachingAsset({ label: '风车', subject: '风车' })).toBeNull();
+    } finally {
+      LESSON_NODE_ASSET_FAMILIES.splice(LESSON_NODE_ASSET_FAMILIES.indexOf(family), 1);
+    }
   });
 
   it('resolves comparison graph nodes to distinct white and striped snails', async () => {

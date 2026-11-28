@@ -410,7 +410,11 @@ export class LearningController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: '异步修改课程草稿（AI对话式修改，后台执行+前端轮询）' })
-  async modifyLessonAsync(@Request() req: any, @Param('id') id: string, @Body() body: ModifyDraftDto) {
+  async modifyLessonAsync(
+    @Request() req: any,
+    @Param('id') id: string,
+    @Body() body: ModifyDraftDto,
+  ) {
     const parentId = req.user?.sub;
     if (req.user?.type !== 'parent') {
       throw new ForbiddenException('仅家长可修改课程');
@@ -499,9 +503,16 @@ export class LearningController {
     return {
       taskId: task.id,
       status: task.status,
+      stage: task.stage,
       progress: task.progress,
+      attemptCount: task.attemptCount,
+      qaScore: task.qaScore ?? null,
+      qaPassed: task.qaPassed ?? null,
+      qaRounds: task.qaRounds ?? null,
       provider: task.provider,
+      errorCode: task.errorCode || null,
       errorMessage: task.errorMessage || null,
+      retryable: task.status === 'failed',
       ready: task.status === 'completed',
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
@@ -530,9 +541,16 @@ export class LearningController {
     return {
       taskId: task.id,
       status: task.status,
+      stage: task.stage,
       progress: task.progress,
+      attemptCount: task.attemptCount,
+      qaScore: task.qaScore ?? null,
+      qaPassed: task.qaPassed ?? null,
+      qaRounds: task.qaRounds ?? null,
       provider: task.provider,
+      errorCode: task.errorCode || null,
       errorMessage: task.errorMessage || null,
+      retryable: task.status === 'failed',
       ready: task.status === 'completed',
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
@@ -543,10 +561,7 @@ export class LearningController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: '幼儿游戏 tap_target 的情景图（按需生成并缓存）' })
-  async getActivityImage(
-    @Param('subject') subjectParam: string,
-    @Res() res: Response,
-  ) {
+  async getActivityImage(@Param('subject') subjectParam: string, @Res() res: Response) {
     let subject: string;
     try {
       subject = decodeURIComponent(subjectParam);
@@ -683,10 +698,17 @@ export class LearningController {
       exists: true,
       taskId: task.id,
       status: task.status,
+      stage: task.stage,
       progress: task.progress,
+      attemptCount: task.attemptCount,
+      qaScore: task.qaScore ?? null,
+      qaPassed: task.qaPassed ?? null,
+      qaRounds: task.qaRounds ?? null,
       approvalStatus: task.approvalStatus,
       rejectionReason: task.rejectionReason || null,
+      errorCode: task.errorCode || null,
       errorMessage: task.errorMessage || null,
+      retryable: task.status === 'failed',
       ready: task.status === 'completed',
       createdAt: task.createdAt,
     };
@@ -809,8 +831,14 @@ export class LearningController {
       taskId: task.id,
       contentId: task.contentId,
       status: task.status,
+      stage: task.stage,
       progress: task.progress,
+      qaScore: task.qaScore ?? null,
+      qaPassed: task.qaPassed ?? null,
+      qaRounds: task.qaRounds ?? null,
+      errorCode: task.errorCode || null,
       errorMessage: task.errorMessage || null,
+      retryable: task.status === 'failed',
       ready: task.status === 'completed',
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
@@ -843,6 +871,10 @@ export class LearningController {
       taskId: task.id,
       contentId: task.contentId,
       status: task.status,
+      stage: task.stage,
+      progress: task.progress,
+      errorCode: task.errorCode || null,
+      retryable: task.status === 'failed',
       message: '任务已重新加入队列',
     };
   }

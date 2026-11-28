@@ -1,15 +1,33 @@
 import {
   validateAuthorSource,
   validateAuthorTaskDir,
+  AUTHOR_CONTRACT_TS,
+  AUTHOR_GENERATED_LESSON_TSX,
+  AUTHOR_INDEX_TS,
   AUTHOR_MOTION_HELPERS_TS,
+  AUTHOR_PART_FOCUS_TSX,
+  AUTHOR_SAFE_TEXT_TSX,
+  AUTHOR_SCIENCE_STAGE_TSX,
+  AUTHOR_SCENE_CHROME_TSX,
+  buildAuthorRootTsx,
 } from '../../src/modules/learning/video/author-contract';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import * as remotionTsValidator from '../../src/modules/learning/remotion-ts-validator';
+import * as ts from 'typescript';
+
+const compileAuthorFunction = (declaration: string, name: string, parameterNames: string[]): Function => {
+  const { outputText } = ts.transpileModule(`${declaration}\nreturn ${name};`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+  });
+  return new Function(...parameterNames, outputText);
+};
 
 const VALID_SOURCE = `import React from "react";
 import { useCurrentFrame, interpolate, Sequence, Audio, staticFile } from "remotion";
 import type { AuthorLessonProps } from "./contract";
+import { SceneChrome } from "./scene-chrome";
 
 export const GeneratedLesson: React.FC<AuthorLessonProps> = (props) => {
   const frame = useCurrentFrame();
@@ -19,7 +37,12 @@ export const GeneratedLesson: React.FC<AuthorLessonProps> = (props) => {
       {props.scenes.map((scene, i) => (
         <Sequence key={scene.id} from={i * scene.durationFrames} durationInFrames={scene.durationFrames}>
           {scene.narrationSrc ? <Audio src={staticFile(scene.narrationSrc)} /> : null}
-          <h1>{scene.title}</h1>
+          <SceneChrome
+            title={scene.title}
+            caption={scene.onScreenText}
+            accent={scene.accentColor}
+            progress={frame / scene.durationFrames}
+          />
         </Sequence>
       ))}
     </div>
@@ -33,7 +56,9 @@ describe('validateAuthorSource', () => {
   });
 
   it('requires the fixed GeneratedLesson export', () => {
-    const errors = validateAuthorSource(VALID_SOURCE.replace('export const GeneratedLesson', 'const Lesson'));
+    const errors = validateAuthorSource(
+      VALID_SOURCE.replace('export const GeneratedLesson', 'const Lesson'),
+    );
     expect(errors.some((e) => e.includes('GeneratedLesson'))).toBe(true);
   });
 
@@ -42,6 +67,12 @@ describe('validateAuthorSource', () => {
       VALID_SOURCE.replace('import type { AuthorLessonProps } from "./contract";', ''),
     );
     expect(errors.some((e) => e.includes('./contract'))).toBe(true);
+  });
+
+  it('requires deterministic SceneChrome for title and caption', () => {
+    const source = VALID_SOURCE.replace('import { SceneChrome } from "./scene-chrome";', '');
+    const errors = validateAuthorSource(source);
+    expect(errors.some((error) => error.includes('SceneChrome'))).toBe(true);
   });
 
   it('requires frame-driven animation', () => {
@@ -59,7 +90,10 @@ describe('validateAuthorSource', () => {
     ['browser globals', 'const w = window.innerWidth;'],
   ])('rejects %s', (_label, snippet) => {
     const errors = validateAuthorSource(
-      VALID_SOURCE.replace('const frame = useCurrentFrame();', `const frame = useCurrentFrame();\n  ${snippet}`),
+      VALID_SOURCE.replace(
+        'const frame = useCurrentFrame();',
+        `const frame = useCurrentFrame();\n  ${snippet}`,
+      ),
     );
     expect(errors.some((e) => e.includes('forbidden'))).toBe(true);
   });
@@ -103,7 +137,10 @@ describe('validateAuthorSource', () => {
     ['same line', 'const e = Easing.linear; // linear-ok: 匀速旋转'],
     ['previous line', '// linear-ok: 进度条匀速\n  const e = Easing.linear;'],
   ])('accepts Easing.linear with a linear-ok comment on the %s', (_label, snippet) => {
-    const source = VALID_SOURCE.replace('const frame = useCurrentFrame();', `const frame = useCurrentFrame();\n  ${snippet}`);
+    const source = VALID_SOURCE.replace(
+      'const frame = useCurrentFrame();',
+      `const frame = useCurrentFrame();\n  ${snippet}`,
+    );
     expect(validateAuthorSource(source)).toEqual([]);
   });
 
@@ -121,7 +158,174 @@ describe('validateAuthorSource', () => {
       '/* 多行\n  块注释 */\n  const e = Easing.linear;',
     );
     const errors = validateAuthorSource(source);
-    expect(errors.some((err) => err.includes('Easing.linear at line 8'))).toBe(true);
+    expect(errors.some((err) => err.includes('Easing.linear at line 9'))).toBe(true);
+  });
+});
+
+describe('science author contract', () => {
+  const scienceSource = `${VALID_SOURCE}
+import { ScienceStage, SummaryStage } from "./science-stage";
+const stage = <ScienceStage scene={props.scenes[0]} frame={frame} fps={props.fps} />;
+const summary = <SummaryStage scene={props.scenes[0]} frame={frame} fps={props.fps} />;
+`;
+
+  it('accepts data-driven science stages', () => {
+    expect(validateAuthorSource(scienceSource, { domain: 'science' } as any)).toEqual([]);
+  });
+
+  it('requires the science stages for science props', () => {
+    const errors = validateAuthorSource(VALID_SOURCE, { domain: 'science' } as any);
+    expect(errors.some((error) => error.includes('ScienceStage'))).toBe(true);
+  });
+
+  it('rejects fixed scene-id routing', () => {
+    const source = scienceSource.replace('const stage =', 'if (scene.id === "scene-1") {}\nconst stage =');
+    const errors = validateAuthorSource(source, { domain: 'science' } as any);
+    expect(errors.some((error) => error.includes('fixed scene-id'))).toBe(true);
+  });
+
+  it('provides a contract-valid topic-neutral science starter', () => {
+    expect(validateAuthorSource(AUTHOR_GENERATED_LESSON_TSX, { domain: 'science' } as any)).toEqual([]);
+    const output = ts.transpileModule(AUTHOR_GENERATED_LESSON_TSX, {
+      compilerOptions: { jsx: ts.JsxEmit.ReactJSX },
+      fileName: 'GeneratedLesson.tsx',
+      reportDiagnostics: true,
+    });
+    expect(output.diagnostics).toEqual([]);
+    expect(AUTHOR_GENERATED_LESSON_TSX).toContain('ageGroup={props.ageGroup === "3-4" ? "3-4" : "5-6"}');
+    expect(AUTHOR_GENERATED_LESSON_TSX).toContain('const withSummaryPoints');
+    expect(AUTHOR_GENERATED_LESSON_TSX).toContain('index === finalIndex');
+    expect(AUTHOR_GENERATED_LESSON_TSX).not.toMatch(/泡泡糖|小兔|scene-[1-6]/);
+  });
+
+it('drives reveal and focus from beats instead of scanning narration text', () => {
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('const revealFrame = (plan: ScenePlan, entity: ScenePlanEntity): number =>');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('const focusEntity = (plan: ScenePlan, frame: number): ScenePlanEntity | undefined =>');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('frames.length ? Math.min.apply(null, frames) : 8');
+    for (const legacy of ['nodeSemantic', 'nodeClauseMatch', 'semanticMotionRange', 'semanticTint', 'clauseStartFrame', 'splitNarration', 'activeBeatIndex']) {
+      expect(AUTHOR_SCIENCE_STAGE_TSX).not.toContain(legacy);
+    }
+  });
+
+  it('dispatches stages by plan mode and layout variant', () => {
+    for (const mode of ['process', 'cycle', 'compare', 'flow', 'group']) {
+      expect(AUTHOR_SCIENCE_STAGE_TSX).toContain(`plan.mode === "${mode}"`);
+    }
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('plan.layout === "group:spotlight"');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('plan.layout === "flow:radial"');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('const cameraPush = (plan: ScenePlan, frame: number): number =>');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('beat.motion !== "camera-push"');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('beat.motion === "spring-pop"');
+  });
+
+  it('animates only through declared actions and primitive transforms', () => {
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('const transformFor = (primitive: TransformPrimitive | undefined, value: number) =>');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('transformFor(action ? action.primitive : undefined, actionProgress(plan, entity, frame))');
+    for (const primitive of ['grow', 'shrink', 'stretch', 'compress', 'break', 'split', 'merge', 'flow', 'fall', 'rise', 'rotate', 'pour', 'melt', 'emit', 'bounce']) {
+      expect(AUTHOR_SCIENCE_STAGE_TSX).toContain(`case "${primitive}":`);
+    }
+    const declaration = AUTHOR_SCIENCE_STAGE_TSX.match(
+      /const transformFor = \(primitive: TransformPrimitive \| undefined, value: number\) => \{[\s\S]*?\n\};/,
+    )?.[0];
+    expect(declaration).toBeDefined();
+    const transformFor = compileAuthorFunction(declaration!, 'transformFor', [])() as (
+      primitive: string,
+      value: number,
+    ) => { sx: number; sy: number; rot: number; alpha: number; dy: number };
+    expect(transformFor('grow', 0).sx).toBeCloseTo(0.55);
+    expect(transformFor('grow', 1).sx).toBeCloseTo(1);
+    expect(transformFor('shrink', 1).sx).toBeCloseTo(0.58);
+    expect(transformFor('rotate', 1).rot).toBe(360);
+    expect(transformFor('break', 1).alpha).toBeCloseTo(0.1);
+    expect(transformFor(undefined, 1)).toEqual({ sx: 1, sy: 1, dx: 0, dy: 0, rot: 0, alpha: 1 });
+  });
+
+  it('renders glyphs from the closed shape family with a labeled fallback', () => {
+    for (const shape of ['bubble', 'block', 'granules', 'fruit-round', 'berry-cluster', 'citrus', 'liquid-drop', 'creature', 'plant', 'tool', 'body-mouth', 'sound-wave', 'flow-lines', 'shadow', 'cloud', 'celestial', 'color-band', 'warning', 'no-swallow', 'bin']) {
+      expect(AUTHOR_SCIENCE_STAGE_TSX).toContain(`case "${shape}":`);
+    }
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toMatch(/case "label-card":\s*default:/);
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('const ShapeGlyph: React.FC<GlyphProps>');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('shape={entity.shape}');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('tint={entity.tint}');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).not.toContain('SemanticIcon');
+  });
+
+  it('takes safety banners from plan.cautions instead of re-scanning the narration', () => {
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('plan.cautions.filter');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('<CautionChips plan={plan} frame={frame} fps={fps} />');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).not.toContain('不能吞');
+  });
+
+  it('keeps summary cards plan-backed and stage entities free of summary rows', () => {
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('entity.role !== "summary"');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('scene.summaryPoints && scene.summaryPoints.length');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('entityOf(plan, "summary-" + index)');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('scene.topic || scene.title || "本课主题"');
+  });
+
+  it('prefers figure data, degrades to labeled graph cards, and never invents hollow placeholders', () => {
+    const figureBranch = AUTHOR_SCIENCE_STAGE_TSX.indexOf('if (scene.figure && scene.figure.shapes && scene.figure.shapes.length) return <FigureStage');
+    const planBranch = AUTHOR_SCIENCE_STAGE_TSX.indexOf('const plan = scene.scenePlan || fallbackPlan(scene);');
+    expect(figureBranch).toBeGreaterThan(-1);
+    expect(figureBranch).toBeLessThan(planBranch);
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('shape: "label-card"');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('degradations: ["plan:missing"]');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('if (scene.characterSrc) return <HeroStage');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('Extended_Pictographic');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('transform="translate(160 220)"');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('cy - r * Math.sin');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('shape.kind === "polygon"');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('shape.kind === "line"');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).not.toMatch(/泡泡糖|小兔|scene-[1-6]/);
+    expect(AUTHOR_SCIENCE_STAGE_TSX).not.toMatch(/Math\.random|Date\.now|setTimeout|setInterval/);
+  });
+
+  it('typechecks the complete generated science project with the real Remotion compiler', async () => {
+    const remotionDir = path.resolve(__dirname, '../../../video-remotion');
+    const generatedRoot = path.join(remotionDir, '.generated');
+    await fs.mkdir(generatedRoot, { recursive: true });
+    const taskDir = await fs.mkdtemp(path.join(generatedRoot, 'author-contract-typecheck-'));
+    const files = {
+      'contract.ts': AUTHOR_CONTRACT_TS,
+      'motion-helpers.ts': AUTHOR_MOTION_HELPERS_TS,
+      'part-focus.tsx': AUTHOR_PART_FOCUS_TSX,
+      'safe-text.tsx': AUTHOR_SAFE_TEXT_TSX,
+      'scene-chrome.tsx': AUTHOR_SCENE_CHROME_TSX,
+      'science-stage.tsx': AUTHOR_SCIENCE_STAGE_TSX,
+      'GeneratedLesson.tsx': AUTHOR_GENERATED_LESSON_TSX,
+      'Root.tsx': buildAuthorRootTsx('ContractTypecheck', 300),
+      'index.ts': AUTHOR_INDEX_TS,
+    };
+    try {
+      await Promise.all(Object.entries(files).map(([name, source]) => fs.writeFile(path.join(taskDir, name), source, 'utf8')));
+      const result = await remotionTsValidator.checkGeneratedFiles(taskDir, remotionDir);
+      expect(result.errors).toEqual([]);
+      expect(result.passed).toBe(true);
+    } finally {
+      await fs.rm(taskDir, { recursive: true, force: true });
+    }
+  }, 90_000);
+
+  it('keeps stage sources syntactically valid and free of nondeterminism', () => {
+    for (const [name, source] of [
+      ['science-stage', AUTHOR_SCIENCE_STAGE_TSX],
+      ['scene-chrome', AUTHOR_SCENE_CHROME_TSX],
+    ] as const) {
+      const output = ts.transpileModule(source, {
+        compilerOptions: { jsx: ts.JsxEmit.ReactJSX },
+        fileName: `${name}.tsx`,
+        reportDiagnostics: true,
+      });
+      expect(output.diagnostics).toEqual([]);
+    }
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('export const ScienceStage');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('export const SummaryStage');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('viewBox="0 0 1920 1080"');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).toContain('const fallbackPlan = (scene: AuthorScene): ScenePlan =>');
+    expect(AUTHOR_SCIENCE_STAGE_TSX).not.toMatch(/Math.random|Date.now|setTimeout|setInterval/);
+    expect(AUTHOR_SCENE_CHROME_TSX).toContain('!title.includes(caption) && !caption.includes(title)');
+    expect(AUTHOR_SCENE_CHROME_TSX).toContain('<svg width="1920" height="1080"');
   });
 });
 
@@ -139,13 +343,61 @@ describe('AUTHOR_MOTION_HELPERS_TS', () => {
     ]) {
       expect(AUTHOR_MOTION_HELPERS_TS).toContain(`export const ${name}`);
     }
-    expect(AUTHOR_MOTION_HELPERS_TS).not.toMatch(/Math\.random|Date\.now|setTimeout|setInterval|require\s*\(/);
+    expect(AUTHOR_MOTION_HELPERS_TS).not.toMatch(
+      /Math\.random|Date\.now|setTimeout|setInterval|require\s*\(/,
+    );
     expect(AUTHOR_MOTION_HELPERS_TS).toContain('from "remotion"');
     expect(AUTHOR_MOTION_HELPERS_TS).not.toMatch(/from\s+["'](?!\.\/|react|remotion)/);
   });
 });
 
 describe('validateAuthorTaskDir', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('forwards the cancellation signal to TypeScript validation', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'author-contract-'));
+    const check = jest
+      .spyOn(remotionTsValidator, 'checkGeneratedFiles')
+      .mockResolvedValue({ passed: true, errors: [], rawOutput: '' });
+    const controller = new AbortController();
+
+    try {
+      await fs.writeFile(path.join(dir, 'GeneratedLesson.tsx'), VALID_SOURCE, 'utf8');
+      await expect(validateAuthorTaskDir(dir, dir, controller.signal)).resolves.toEqual({
+        ok: true,
+        errors: [],
+      });
+      expect(check).toHaveBeenCalledWith(dir, dir, controller.signal);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('uses task props to enforce the science author contract', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'author-contract-science-'));
+    jest
+      .spyOn(remotionTsValidator, 'checkGeneratedFiles')
+      .mockResolvedValue({ passed: true, errors: [], rawOutput: '' });
+    try {
+      await fs.writeFile(path.join(dir, 'GeneratedLesson.tsx'), VALID_SOURCE, 'utf8');
+      await fs.writeFile(path.join(dir, 'props.json'), JSON.stringify({ domain: 'science' }), 'utf8');
+      const result = await validateAuthorTaskDir(dir, dir);
+      expect(result.ok).toBe(false);
+      expect(result.errors.some((error) => error.includes('ScienceStage'))).toBe(true);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('throws a deadline-compatible error when already aborted', async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      validateAuthorTaskDir('missing-task', 'missing-remotion', controller.signal),
+    ).rejects.toMatchObject({ name: 'VideoTaskDeadlineError' });
+  });
+
   it('reports a missing GeneratedLesson.tsx without running tsc', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'author-contract-'));
     try {

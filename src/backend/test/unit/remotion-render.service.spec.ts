@@ -20,8 +20,24 @@ describe('RemotionRenderService', () => {
   let service: RemotionRenderService;
   let generateVideoDataTool: { execute: jest.Mock };
   let voiceService: { textToSpeech: jest.Mock; textToSpeechWithTiming: jest.Mock };
+  const originalAllowSilent = process.env.VIDEO_TTS_ALLOW_SILENT;
+
+  afterEach(() => {
+    if (originalAllowSilent === undefined) delete process.env.VIDEO_TTS_ALLOW_SILENT;
+    else process.env.VIDEO_TTS_ALLOW_SILENT = originalAllowSilent;
+  });
+
+  it('refuses to render a silent slide when TTS yields no audio (default)', async () => {
+    delete process.env.VIDEO_TTS_ALLOW_SILENT;
+    const data = { topic: '测试', slides: [{ title: '一', narration: '这是一段旁白。' }] };
+    await expect(
+      (service as any).generateNarrationAudioFiles(data),
+    ).rejects.toThrow(/TTS failed for slide/);
+  });
 
   beforeEach(() => {
+    // 这些用例的 TTS mock 返回空音频：显式允许静默兜底以保持原有断言口径
+    process.env.VIDEO_TTS_ALLOW_SILENT = 'on';
     (checkGeneratedFiles as jest.Mock)
       .mockReset()
       .mockResolvedValue({ passed: true, errors: [], rawOutput: '' });
@@ -597,8 +613,7 @@ describe('RemotionRenderService', () => {
 
     // Zero-byte TTS responses are a persistent failure — the service should
     // fail fast (1 call) instead of retrying pointlessly.
-    expect(voiceService.textToSpeech).toHaveBeenCalledTimes(1);
-    // narrationSrc should not be set when TTS returns 0 bytes
+    expect(voiceService.textToSpeechWithTiming).toHaveBeenCalledTimes(1);
     expect(result.inputProps.slides[0].narrationSrc).toBeUndefined();
     // duration should fall back to text-length estimate
     expect(result.inputProps.slides[0].durationFrames).toBeGreaterThan(0);

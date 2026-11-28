@@ -35,7 +35,7 @@ export type GeneratedIcon = {
 export type SvgValidation = { ok: true } | { ok: false; reason: string };
 
 /** 风格版本进缓存键：改 prompt/校验规则时 +1，旧缓存自然失效 */
-const STYLE_VERSION = 'v1';
+const STYLE_VERSION = 'v2';
 const MAX_SVG_BYTES = 32 * 1024;
 const MAX_SVG_ELEMENTS = 60;
 const MIN_SVG_SHAPES = 2;
@@ -640,10 +640,17 @@ export class AssetGenService {
     const endpoint = String(process.env.IMAGE_GEN_API_URL);
     const model = process.env.IMAGE_GEN_MODEL || 'gpt-image-1';
     const size = process.env.IMAGE_GEN_SIZE || '1024x1024';
+    // gpt-image 系列原生支持透明背景（background:'transparent' + png），主体可直接贴到
+    // 任意场景；该系列也不接受 response_format（始终返回 b64_json）。
+    // 其他兼容接口保持白底提示词，IMAGE_GEN_TRANSPARENT=off 可强制关闭透明。
+    const isGptImage = /^gpt-image/i.test(model);
+    const transparent =
+      isGptImage && String(process.env.IMAGE_GEN_TRANSPARENT ?? 'on').toLowerCase() !== 'off';
     const prompt =
       `Flat vector children's illustration of ${subject}, for a preschool educational video. ` +
       'Simple rounded shapes, bold dark outlines, solid bright colors (max 6), single centered subject ' +
-      'on a pure white background. No text, no letters, no numbers, no watermark, no border.';
+      (transparent ? 'with a fully transparent background. ' : 'on a pure white background. ') +
+      'No text, no letters, no numbers, no watermark, no border.';
     const controller = new AbortController();
     const onAbort = () => controller.abort(signal?.reason);
     if (signal?.aborted) onAbort();
@@ -662,7 +669,15 @@ export class AssetGenService {
           'content-type': 'application/json',
           authorization: `Bearer ${process.env.IMAGE_GEN_API_KEY}`,
         },
-        body: JSON.stringify({ model, prompt, n: 1, size, response_format: 'b64_json' }),
+        body: JSON.stringify({
+          model,
+          prompt,
+          n: 1,
+          size,
+          ...(isGptImage
+            ? { output_format: 'png', ...(transparent ? { background: 'transparent' } : {}) }
+            : { response_format: 'b64_json' }),
+        }),
         signal: requestSignal,
       });
       if (!response.ok) throw new Error(`image API status ${response.status}`);

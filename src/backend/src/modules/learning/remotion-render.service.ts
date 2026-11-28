@@ -201,6 +201,13 @@ export class RemotionRenderService implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
+    // 启动自检：Remotion 工程目录必须是真实目录（Windows 上 git symlink 会被检出成文本文件）
+    if (!existsSync(path.join(this.remotionDir, 'package.json'))) {
+      this.logger.error(
+        `[onModuleInit] Remotion project not found at ${this.remotionDir} (missing package.json). ` +
+          'If this path is a git symlink checked out as a text file on Windows, enable core.symlinks or point to src/video-remotion.',
+      );
+    }
     // P1-3: Clean orphan narration MP3 files left from prior sessions.
     // On startup no renders are in progress, so all narration-*.mp3 files
     // in public/ (excluding bg-music.mp3) are stale leftovers.
@@ -1696,13 +1703,10 @@ export class RemotionRenderService implements OnModuleInit {
         slide.animationTemplate?.id === SCIENCE_WHITEBOARD_TEMPLATE_ID;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          if (isWhiteboard) {
-            const speech = await this.voiceService.textToSpeechWithTiming(slide.narration);
-            buffer = speech.buffer;
-            wordBoundaries = speech.wordBoundaries || [];
-          } else {
-            buffer = await this.voiceService.textToSpeech(slide.narration);
-          }
+          // 所有场景都取词边界：字幕/动作节拍按真实发音对齐，而不是只有白板场景有
+          const speech = await this.voiceService.textToSpeechWithTiming(slide.narration);
+          buffer = speech.buffer;
+          wordBoundaries = speech.wordBoundaries || [];
           // Zero-byte responses are a persistent failure (TTS engine down or
           // misconfigured). Retrying won't help — fail fast and fall through
           // to the silent-placeholder path.
@@ -1729,6 +1733,12 @@ export class RemotionRenderService implements OnModuleInit {
       }
 
       if (!buffer || (Buffer.isBuffer(buffer) && buffer.length === 0)) {
+        // 静默出无声片是质量事故：默认直接失败交给重试；仅在显式允许时才估算时长出片。
+        if (String(process.env.VIDEO_TTS_ALLOW_SILENT || '').toLowerCase() !== 'on') {
+          throw new Error(
+            `TTS failed for slide "${slide.title}" after retries; refusing to render a silent slide (set VIDEO_TTS_ALLOW_SILENT=on to allow)`,
+          );
+        }
         // Fallback: estimate duration from text length (≈4 chars/s for Chinese TTS)
         const chars = slide.narration.replace(/\s+/g, '').length;
         const estimatedSeconds = Math.max(3, chars / 4);
@@ -1746,9 +1756,13 @@ export class RemotionRenderService implements OnModuleInit {
       const filename = `narration-${hash}.mp3`;
       await fs.writeFile(path.join(publicDir, filename), buffer);
 
-      const durationFrames = this.parseMp3DurationFrames(buffer);
+      // 优先用 ffprobe 读真实时长（VBR 下按首帧估算会有偏差），拿不到再回退帧头估算
+      const probedSec = await this.probeAudioDurationSec(path.join(publicDir, filename));
+      const durationFrames = probedSec
+        ? Math.max(6 * 30, Math.ceil(probedSec * 30) + Math.ceil(0.3 * 30) + Math.ceil(0.5 * 30))
+        : this.parseMp3DurationFrames(buffer);
       const subtitlePages =
-        isWhiteboard && wordBoundaries.length > 0
+        wordBoundaries.length > 0
           ? buildSubtitleCues(slide.narration, wordBoundaries, {
               fps: 30,
               sceneFrames: durationFrames,
@@ -1840,6 +1854,36 @@ export class RemotionRenderService implements OnModuleInit {
    * then calculates total frames from file size. Falls back to a byte-rate
    * heuristic if the file is malformed. Adds 0.3 s lead-in + 0.5 s tail buffer.
    */
+  /** 用 ffprobe 读取音频真实时长（秒）；ffprobe 缺失或失败返回 null，由调用方回退估算。 */
+  private probeAudioDurationSec(filePath: string): Promise<number | null> {
+    return new Promise((resolve) => {
+      try {
+        const proc = spawn(
+          'ffprobe',
+          ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', filePath],
+          { windowsHide: true },
+        );
+        let out = '';
+        const timer = setTimeout(() => {
+          proc.kill();
+          resolve(null);
+        }, 10_000);
+        proc.stdout?.on('data', (d: Buffer) => (out += d.toString()));
+        proc.on('error', () => {
+          clearTimeout(timer);
+          resolve(null);
+        });
+        proc.on('close', () => {
+          clearTimeout(timer);
+          const sec = parseFloat(out.trim());
+          resolve(Number.isFinite(sec) && sec > 0 ? sec : null);
+        });
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
   private parseMp3DurationFrames(mp3Buffer: Buffer): number {
     const FPS = 30;
     const LEAD_IN_FRAMES = Math.ceil(0.3 * FPS); // 9 frames — slide entrance anim

@@ -132,12 +132,20 @@ const RENDERER_SCHEMA_VERSION = String(
   process.env.VIDEO_RENDERER_SCHEMA_VERSION ?? 'prop-v7',
 ).trim();
 
-const FALLBACK_RENDER_ENGINES: RenderAttemptEngine[] = [
-  'agent-remotion',
-  'dynamic-remotion',
-  'remotion',
-  'hyperframes',
-];
+/**
+ * auto 模式下的默认引擎链：只走确定性的内置模板路径。
+ *
+ * agent-remotion（LLM 现写 TSX + 截图 + vision QA 循环）预估 15 分钟、结果不稳定，
+ * 且素材仍是同一批本地插画，画面上限没有提升，还会挤掉后备引擎的预算，
+ * 所以降为实验开关：VIDEO_AGENT_REMOTION=on 才加入默认链首位。
+ * hyperframes 不再进入默认链，仍可通过显式 renderEngine 指定。
+ */
+function defaultRenderEngines(): RenderAttemptEngine[] {
+  const base: RenderAttemptEngine[] = ['dynamic-remotion', 'remotion'];
+  return String(process.env.VIDEO_AGENT_REMOTION || '').trim().toLowerCase() === 'on'
+    ? ['agent-remotion', ...base]
+    : base;
+}
 
 @Injectable()
 export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
@@ -1800,7 +1808,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
 
     if (!this.agentRemotion?.isAvailable) {
       this.logger.warn(
-        `[generateByAgentRemotion] taskId=${task.id} skipped: agent engine unavailable (LLM not configured or VIDEO_AGENT_REMOTION=off)`,
+        `[generateByAgentRemotion] taskId=${task.id} skipped: agent engine unavailable (experimental: set VIDEO_AGENT_REMOTION=on and configure LLM)`,
       );
       return null;
     }
@@ -3240,7 +3248,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     if (engine === 'agent-remotion') {
       return ['agent-remotion', 'dynamic-remotion', 'remotion', 'hyperframes'];
     }
-    return [...FALLBACK_RENDER_ENGINES];
+    return defaultRenderEngines();
   }
 
   private isThirdPartyEnabled(): boolean {

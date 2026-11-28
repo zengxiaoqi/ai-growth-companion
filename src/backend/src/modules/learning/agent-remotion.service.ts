@@ -145,7 +145,11 @@ export class AgentRemotionService {
   ) {}
 
   get isAvailable(): boolean {
-    return process.env.VIDEO_AGENT_REMOTION !== 'off' && this.llmClient.isConfigured;
+    // 实验开关：默认关闭，显式 VIDEO_AGENT_REMOTION=on 才启用（见 docs/design/ai-course-video-quality-analysis.md §5.1）
+    return (
+      String(process.env.VIDEO_AGENT_REMOTION || '').trim().toLowerCase() === 'on' &&
+      this.llmClient.isConfigured
+    );
   }
 
   async renderToVideo(

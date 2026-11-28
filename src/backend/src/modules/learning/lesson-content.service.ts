@@ -884,7 +884,11 @@ export class LessonContentService implements OnModuleInit {
       parentPrompt: string;
     },
   ): Promise<string> {
-    if (this.courseGenerationAgent) {
+    // course-designer agent 只是让 LLM 转调 generateCoursePack 一次：多一次 LLM 调用，
+    // 还可能改写参数。默认直接调用工具，COURSE_DESIGNER_AGENT=on 才走 agent。
+    const useAgent =
+      String(process.env.COURSE_DESIGNER_AGENT || '').trim().toLowerCase() === 'on';
+    if (useAgent && this.courseGenerationAgent) {
       try {
         const coursePack = await this.courseGenerationAgent.generateCoursePack({
           ...args,
@@ -901,10 +905,6 @@ export class LessonContentService implements OnModuleInit {
           `[contentId=${contentId}] course-designer agent failed, falling back to legacy course pack tool: ${error?.message || 'unknown'}`,
         );
       }
-    } else {
-      this.logger.warn(
-        `[contentId=${contentId}] course-designer agent unavailable, using legacy course pack tool`,
-      );
     }
 
     return this.generateCoursePackTool.execute(args);

@@ -20,7 +20,7 @@ import { CHINESE_CHARACTERS_VIDEO } from "./data/chinese-characters";
 import { MONKEY_VIDEO } from "./data/monkey-video";
 import { WHITEBOARD_DEMO_SLIDE } from "./data/whiteboard-demo";
 import { ActionPreview } from "./compositions/ActionPreview";
-import { ACTION_PREVIEW_DEFAULT } from "./data/action-preview";
+import { ACTION_PREVIEW_DEFAULT } from "./stage/action-preview";
 
 // NumbersVideo: intro + 10*scene + outro - 11 transitions
 // = 90 + 10*210 + 90 - 11*12 = 2148

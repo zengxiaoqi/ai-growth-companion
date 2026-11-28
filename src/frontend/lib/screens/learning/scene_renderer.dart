@@ -95,9 +95,11 @@ class SceneRenderer extends StatelessWidget {
     final bgType = visual?.background?.type ?? BackgroundType.day;
     final themeColor = visual?.background?.themeColor;
     final textColor = _textColor(bgType);
+    final steps = visual?.steps ?? const <LessonSceneStep>[];
+    final hasSteps = steps.isNotEmpty;
 
-    // 如果有模板ID，使用模板渲染（占位）
-    if (visual?.templateId != null) {
+    // 有模板ID且没有步骤卡时，使用模板渲染（占位）；步骤卡优先于占位模板。
+    if (visual?.templateId != null && !hasSteps) {
       return _buildTemplateRenderer(bgType, themeColor, textColor);
     }
 
@@ -137,13 +139,25 @@ class SceneRenderer extends StatelessWidget {
                 // 中间：授权图片（有则展示，无则完全省略）
                 if (scene.image != null && scene.image!.url.isNotEmpty) ...[
                   const SizedBox(height: 8),
-                  _buildSceneImage(scene.image!, textColor),
+                  _buildSceneImage(
+                    scene.image!,
+                    textColor,
+                    height: hasSteps ? 72 : 120,
+                  ),
                 ],
-                // 中间：旁白
-                if (scene.narration.isNotEmpty)
+                // 中间：步骤卡（操作类课程）优先，其次旁白
+                if (hasSteps)
+                  Expanded(
+                    child: _SceneStepsView(
+                      key: ValueKey('scene-steps-${scene.id}'),
+                      steps: steps,
+                      textColor: textColor,
+                    ),
+                  )
+                else if (scene.narration.isNotEmpty)
                   _buildNarration(textColor),
-                // 底部：角色 + 道具
-                _buildBottomSection(textColor),
+                // 底部：角色 + 道具（步骤卡模式下隐藏，给步骤留空间）
+                if (!hasSteps) _buildBottomSection(textColor),
               ],
             ),
           ),
@@ -509,3 +523,128 @@ class SceneRenderer extends StatelessWidget {
   }
 }
 
+
+/// 步骤卡：圆点步骤条 + 当前步文字，点按切换（3-6 岁可点大按钮）
+class _SceneStepsView extends StatefulWidget {
+  const _SceneStepsView({
+    super.key,
+    required this.steps,
+    required this.textColor,
+  });
+
+  final List<LessonSceneStep> steps;
+  final Color textColor;
+
+  @override
+  State<_SceneStepsView> createState() => _SceneStepsViewState();
+}
+
+class _SceneStepsViewState extends State<_SceneStepsView> {
+  int _selected = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final steps = widget.steps;
+    if (steps.isEmpty) return const SizedBox.shrink();
+    final index = _selected.clamp(0, steps.length - 1);
+    final current = steps[index];
+
+    return Center(
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: WrapAlignment.center,
+              children: [
+                for (var i = 0; i < steps.length; i++)
+                  Semantics(
+                    button: true,
+                    selected: i == index,
+                    label: '第${steps[i].index}步：${steps[i].label}',
+                    child: InkWell(
+                      onTap: () => setState(() => _selected = i),
+                      borderRadius: BorderRadius.circular(20),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        constraints: const BoxConstraints(
+                          minWidth: 40,
+                          minHeight: 40,
+                        ),
+                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        decoration: BoxDecoration(
+                          color: i == index
+                              ? AppTheme.primaryColor
+                              : Colors.white.withValues(alpha: 0.6),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          '${steps[i].index}',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: i == index
+                                ? Colors.white
+                                : widget.textColor.withValues(alpha: 0.8),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 160),
+              child: Column(
+                key: ValueKey(current.index),
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '第 ${current.index} 步',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1,
+                      color: widget.textColor.withValues(alpha: 0.6),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    current.label,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w900,
+                      color: widget.textColor,
+                      height: 1.2,
+                    ),
+                  ),
+                  if (current.caption?.isNotEmpty == true) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      current.caption!,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: widget.textColor.withValues(alpha: 0.8),
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

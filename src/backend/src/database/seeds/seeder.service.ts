@@ -8,6 +8,7 @@ import { User } from '../entities/user.entity';
 import { Content } from '../entities/content.entity';
 import { buildStructuredLessonFromCourseJson } from '../../modules/learning/lesson-source-adapter';
 import { validateStructuredLesson } from '../../modules/learning/lesson-quality-gates';
+import { isProcedureCourse } from '../../modules/learning/procedure-plan';
 
 const DOMAIN_LABELS: Record<string, string> = {
   language: '语言',
@@ -135,7 +136,9 @@ export class DatabaseSeederService implements OnModuleInit {
           topic,
           title,
         });
-        const gate = validateStructuredLesson(structuredLesson, 'structural');
+        const gate = validateStructuredLesson(structuredLesson, 'structural', {
+          procedure: isProcedureCourse(data, domain) ? 'required' : 'none',
+        });
         if (!gate.ok) {
           // Keep the course visible instead of dropping it from a fresh DB; the
           // content doctor reports these so the source JSON can be fixed.

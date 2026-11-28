@@ -3,6 +3,11 @@ import {
   buildFallbackActivity,
 } from './deterministic-activity';
 import { assembleStructuredLesson } from './lesson-assembler';
+import {
+  buildProcedurePlan,
+  MIN_PROCEDURE_STEPS,
+  type ProcedurePlan,
+} from './procedure-plan';
 
 export type AdaptAgeGroup = '3-4' | '5-6';
 
@@ -136,6 +141,54 @@ function buildContentScenes(
   return scenes;
 }
 
+function cloneScene(scene: Record<string, any>): Record<string, any> {
+  return {
+    ...scene,
+    ...(scene?.visual && typeof scene.visual === 'object'
+      ? { visual: { ...scene.visual } }
+      : {}),
+  };
+}
+
+/**
+ * Attaches explicit procedure steps to one existing scene (welcome/summary
+ * scenes stay untouched and the scene count never changes). The step visual
+ * only extends the chosen scene; narration/audio stay as authored so
+ * pre-generated narration assets keep matching their text.
+ */
+function applyProcedureSteps(
+  scenes: Record<string, any>[],
+  plan: ProcedurePlan,
+): Record<string, any>[] {
+  if (plan.steps.length < MIN_PROCEDURE_STEPS || scenes.length === 0) return scenes;
+  const hasFrame = scenes.length >= 3;
+  const pool: number[] = [];
+  for (let index = hasFrame ? 1 : 0; index < (hasFrame ? scenes.length - 1 : scenes.length); index++) {
+    pool.push(index);
+  }
+  if (pool.length === 0) {
+    for (let index = 0; index < scenes.length; index++) pool.push(index);
+  }
+
+  let targetIndex = pool[Math.floor(pool.length / 2)];
+  if (plan.topicTitle) {
+    const matched = pool.find(
+      (index) => toText(scenes[index]?.title || scenes[index]?.scene) === plan.topicTitle,
+    );
+    if (matched !== undefined) targetIndex = matched;
+  }
+
+  const target = scenes[targetIndex];
+  scenes[targetIndex] = {
+    ...target,
+    visual: {
+      ...(target?.visual && typeof target.visual === 'object' ? target.visual : {}),
+      steps: plan.steps,
+    },
+  };
+  return scenes;
+}
+
 function buildVisualStory(
   data: Record<string, any>,
   options: AdaptLegacyCourseOptions,
@@ -143,11 +196,12 @@ function buildVisualStory(
   const originals = Array.isArray(data.visualStory?.scenes)
     ? data.visualStory.scenes.filter(Boolean)
     : [];
+  const plan = buildProcedurePlan(data);
 
   if (originals.length >= 3) {
     return {
       style: toText(data.visualStory?.style) || 'colorful-educational',
-      scenes: originals,
+      scenes: applyProcedureSteps(originals.map(cloneScene), plan),
     };
   }
 
@@ -168,7 +222,10 @@ function buildVisualStory(
 
   return {
     style: toText(data.visualStory?.style) || 'colorful-educational',
-    scenes: [intro, ...buildContentScenes(data, options), summary],
+    scenes: applyProcedureSteps(
+      [intro, ...buildContentScenes(data, options), summary],
+      plan,
+    ),
   };
 }
 

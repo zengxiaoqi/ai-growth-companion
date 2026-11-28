@@ -17,18 +17,22 @@ export interface LessonQualityStats {
   practiceItemCount: number;
   mediaCount: number;
   genericQuestionCount: number;
+  procedureStepCount: number;
 }
 
 export interface LessonQualityReport {
   tier: LessonQualityTier;
   ok: boolean;
   issues: LessonQualityIssue[];
+  warnings: LessonQualityIssue[];
   stats: LessonQualityStats;
 }
 
 export interface ValidateLessonOptions {
   mediaPolicy?: LessonMediaPolicy;
   allowedExternalUrls?: string[];
+  /** Marks hands-on courses whose watch step should carry procedure cards. */
+  procedure?: 'required' | 'none';
 }
 
 const REQUIRED_STEP_IDS = ['watch', 'read', 'write', 'practice'] as const;
@@ -95,6 +99,7 @@ export function validateStructuredLesson(
   options: ValidateLessonOptions = {},
 ): LessonQualityReport {
   const issues: LessonQualityIssue[] = [];
+  const warnings: LessonQualityIssue[] = [];
   const add = (code: string, message: string, stepId?: string) => {
     if (issues.some((issue) => issue.code === code && issue.stepId === stepId)) return;
     issues.push({ code, message, stepId });
@@ -106,11 +111,12 @@ export function validateStructuredLesson(
     practiceItemCount: 0,
     mediaCount: 0,
     genericQuestionCount: 0,
+    procedureStepCount: 0,
   };
 
   if (!lesson || typeof lesson !== 'object') {
     add('LESSON_MISSING', '课程内容为空或不是对象');
-    return { tier, ok: false, issues, stats };
+    return { tier, ok: false, issues, warnings, stats };
   }
   if (lesson.type !== 'structured_lesson') {
     add('LESSON_TYPE', `课程类型应为 structured_lesson，实际为 ${String(lesson.type)}`);
@@ -165,6 +171,22 @@ export function validateStructuredLesson(
   );
   if (watchScenes.length > 0 && nonGenericScenes.length === 0) {
     add('WATCH_GENERIC', '看步骤全部是通用片头/片尾旁白，缺少本课内容', 'watch');
+  }
+
+  const procedureStepCount = watchScenes.reduce((max: number, scene: any) => {
+    const steps = Array.isArray(scene?.visual?.steps) ? scene.visual.steps : [];
+    const valid = steps.filter((step: any) => String(step?.label || '').trim()).length;
+    return Math.max(max, valid);
+  }, 0);
+  stats.procedureStepCount = procedureStepCount;
+  if (options.procedure === 'required' && procedureStepCount < 3) {
+    // Not an issue on purpose: legacy courses without step data must keep
+    // seeding as structured lessons; doctor surfaces the gap for content work.
+    warnings.push({
+      code: 'PROCEDURE_STEPS_MISSING',
+      message: `操作类课程缺少步骤卡：看步骤最多只有 ${procedureStepCount} 步（需要 ≥3）`,
+      stepId: 'watch',
+    });
   }
 
   const read = stepById.get('read');
@@ -267,5 +289,5 @@ export function validateStructuredLesson(
     }
   }
 
-  return { tier, ok: issues.length === 0, issues, stats };
+  return { tier, ok: issues.length === 0, issues, warnings, stats };
 }

@@ -83,6 +83,33 @@ class SceneItem {
   }
 }
 
+/// 场景步骤（操作类课程的步骤卡）
+class LessonSceneStep {
+  final int index;
+  final String label;
+  final String? caption;
+  final SceneImageMedia? asset;
+
+  const LessonSceneStep({
+    required this.index,
+    required this.label,
+    this.caption,
+    this.asset,
+  });
+
+  factory LessonSceneStep.fromJson(Map<String, dynamic> json) {
+    return LessonSceneStep(
+      index: int.tryParse(json['index']?.toString() ?? '') ?? 0,
+      label: json['label']?.toString() ?? '',
+      caption: json['caption']?.toString(),
+      asset: json['asset'] is Map
+          ? SceneImageMedia.fromJson(
+              Map<String, dynamic>.from(json['asset'] as Map))
+          : null,
+    );
+  }
+}
+
 /// 场景音频（授权录音）
 class SceneAudioMedia {
   final String url;
@@ -154,6 +181,7 @@ class SceneVisual {
   final SceneBackground? background;
   final List<SceneCharacter> characters;
   final List<SceneItem> items;
+  final List<LessonSceneStep> steps;
   final List<String> effects;
   final String? caption;
   final SceneMedia? media;
@@ -164,6 +192,7 @@ class SceneVisual {
     this.background,
     this.characters = const [],
     this.items = const [],
+    this.steps = const [],
     this.effects = const [],
     this.caption,
     this.media,
@@ -182,6 +211,13 @@ class SceneVisual {
           [],
       items: (json['items'] as List?)
               ?.map((e) => SceneItem.fromJson(e))
+              .toList() ??
+          [],
+      steps: (json['steps'] as List?)
+              ?.whereType<Map>()
+              .map((e) =>
+                  LessonSceneStep.fromJson(Map<String, dynamic>.from(e)))
+              .where((step) => step.label.isNotEmpty)
               .toList() ??
           [],
       effects: (json['effects'] as List?)

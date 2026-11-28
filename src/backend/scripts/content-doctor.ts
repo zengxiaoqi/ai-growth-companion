@@ -20,6 +20,7 @@ import {
   resolveCourseAssetsDir,
   verifyLessonMediaAssets,
 } from '../src/common/course-assets';
+import { isProcedureCourse, suggestProcedureSteps } from '../src/modules/learning/procedure-plan';
 
 type AgeFolder = { folder: string; ageGroup: '3-4' | '5-6' };
 
@@ -29,9 +30,11 @@ type Row = {
   title: string;
   domain: string;
   deterministicPractice: boolean;
+  procedureRequired: boolean;
   ok: boolean;
   stats: ReturnType<typeof validateStructuredLesson>['stats'];
   issues: Array<{ code: string; message: string; stepId?: string }>;
+  warnings: Array<{ code: string; message: string; stepId?: string }>;
 };
 
 const AGE_FOLDERS: AgeFolder[] = [
@@ -86,9 +89,11 @@ function loadRows(contentDir: string, tier: LessonQualityTier): Row[] {
           title: '',
           domain: '',
           deterministicPractice: false,
+          procedureRequired: false,
           ok: false,
-          stats: { stepCount: 0, watchSceneCount: 0, practiceItemCount: 0, mediaCount: 0, genericQuestionCount: 0 },
+          stats: { stepCount: 0, watchSceneCount: 0, practiceItemCount: 0, mediaCount: 0, genericQuestionCount: 0, procedureStepCount: 0 },
           issues: [{ code: 'JSON_INVALID', message: String(error?.message || error) }],
+          warnings: [],
         });
         continue;
       }
@@ -105,6 +110,7 @@ function loadRows(contentDir: string, tier: LessonQualityTier): Row[] {
         });
         const report = validateStructuredLesson(built.lesson, tier, {
           mediaPolicy: readMediaPolicy(data),
+          procedure: isProcedureCourse(data, domain) ? 'required' : 'none',
         });
         if (assetsDir) {
           const assetIssues = verifyLessonMediaAssets(built.lesson, assetsDir);
@@ -119,9 +125,11 @@ function loadRows(contentDir: string, tier: LessonQualityTier): Row[] {
           title,
           domain,
           deterministicPractice: built.deterministicPractice,
+          procedureRequired: isProcedureCourse(data, domain),
           ok: report.ok,
           stats: report.stats,
           issues: report.issues,
+          warnings: report.warnings,
         });
       } catch (error: any) {
         rows.push({
@@ -130,9 +138,11 @@ function loadRows(contentDir: string, tier: LessonQualityTier): Row[] {
           title,
           domain,
           deterministicPractice: false,
+          procedureRequired: false,
           ok: false,
-          stats: { stepCount: 0, watchSceneCount: 0, practiceItemCount: 0, mediaCount: 0, genericQuestionCount: 0 },
+          stats: { stepCount: 0, watchSceneCount: 0, practiceItemCount: 0, mediaCount: 0, genericQuestionCount: 0, procedureStepCount: 0 },
           issues: [{ code: 'BUILD_FAILED', message: String(error?.message || error) }],
+          warnings: [],
         });
       }
     }
@@ -151,17 +161,53 @@ function main() {
   const rows = loadRows(contentDir, tier);
   const passed = rows.filter((row) => row.ok).length;
   const failed = rows.length - passed;
+  const procedureRows = rows.filter((row) => row.procedureRequired);
+  const procedureCovered = procedureRows.filter((row) => row.stats.procedureStepCount >= 3);
+  const procedureMissing = procedureRows.filter((row) => row.stats.procedureStepCount < 3);
 
   if (json) {
-    console.log(JSON.stringify({ tier, total: rows.length, passed, failed, rows }, null, 2));
+    console.log(
+      JSON.stringify(
+        {
+          tier,
+          total: rows.length,
+          passed,
+          failed,
+          procedure: {
+            total: procedureRows.length,
+            covered: procedureCovered.length,
+            missing: procedureMissing.map((row) => row.id),
+          },
+          rows,
+        },
+        null,
+        2,
+      ),
+    );
   } else {
     console.log(`Content doctor (${tier}) — ${contentDir}`);
     for (const row of rows) {
-      const stat = `scenes=${row.stats.watchSceneCount} practice=${row.stats.practiceItemCount} media=${row.stats.mediaCount}`;
+      const stat = `scenes=${row.stats.watchSceneCount} steps=${row.stats.procedureStepCount} practice=${row.stats.practiceItemCount} media=${row.stats.mediaCount}`;
       const flag = row.ok ? 'PASS' : 'FAIL';
       console.log(`${flag}  ${row.id.padEnd(12)} ${row.file}  ${stat}`);
       for (const issue of row.issues) {
         console.log(`      - [${issue.code}] ${issue.message}${issue.stepId ? ` (${issue.stepId})` : ''}`);
+      }
+      for (const warning of row.warnings) {
+        console.log(`      ~ [${warning.code}] ${warning.message}${warning.stepId ? ` (${warning.stepId})` : ''}`);
+      }
+    }
+    if (procedureRows.length > 0) {
+      console.log(
+        `\n步骤覆盖：${procedureCovered.length}/${procedureRows.length} 门操作类课程已有步骤卡。`,
+      );
+      if (procedureMissing.length > 0) {
+        const suggestions = suggestProcedureSteps(procedureMissing[0].domain);
+        console.log(
+          `待补步骤：${procedureMissing.map((row) => row.id).join(', ')}${
+            suggestions.length > 0 ? `（参考通用步骤：${suggestions.join(' → ')}）` : ''
+          }`,
+        );
       }
     }
     console.log(`\n${passed}/${rows.length} passed, ${failed} failed.`);

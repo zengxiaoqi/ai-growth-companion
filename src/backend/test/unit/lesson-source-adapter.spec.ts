@@ -72,3 +72,57 @@ describe('lesson source adapter', () => {
     expect(built.deterministicPractice).toBe(false);
   });
 });
+describe('lesson source adapter procedure steps', () => {
+  it('attaches the four folding steps to the theme scene without changing scene count', () => {
+    const data = readCourse('5-6-years/17-craft.json');
+    const adapted = adaptLegacyCourse(data, {
+      ageGroup: '5-6',
+      domain: 'art',
+      topic: 'craft',
+      title: '手工制作',
+    });
+
+    const scenes = adapted.coursePack.visualStory.scenes;
+    expect(scenes.length).toBe(data.visualStory.scenes.length);
+    const themed = scenes.find((scene: any) =>
+      Array.isArray(scene?.visual?.steps) && scene.visual.steps.length > 0,
+    );
+    expect(themed).toBeTruthy();
+    expect(themed.visual.steps.map((step: any) => step.label)).toEqual([
+      '准备正方形纸',
+      '对折成三角形',
+      '两边向中线折',
+      '翻过来折翅膀',
+    ]);
+    // Narration/audio stay as authored so pre-generated clips keep matching.
+    expect(themed.narration).toBe('我们一起看看《折纸飞机》。飞得很远的纸飞机');
+    expect(themed.media?.audio?.url).toContain('/course-assets/art_103/');
+  });
+
+  it('derives steps from activities for the music course', () => {
+    const adapted = adaptLegacyCourse(readCourse('5-6-years/16-music.json'), MUSIC_OPTIONS);
+    const scenes = adapted.coursePack.visualStory.scenes;
+    const withSteps = scenes.filter(
+      (scene: any) => Array.isArray(scene?.visual?.steps) && scene.visual.steps.length >= 3,
+    );
+
+    expect(withSteps).toHaveLength(1);
+    expect(withSteps[0].visual.steps.map((step: any) => step.label)).toEqual([
+      '听音乐',
+      '跟着节奏轻轻拍手',
+      '想象音乐里的画面',
+    ]);
+  });
+
+  it('leaves courses without procedure data untouched', () => {
+    const adapted = adaptLegacyCourse(readCourse('3-4-years/01-colors.json'), {
+      ageGroup: '3-4',
+      domain: 'language',
+      topic: 'colors',
+      title: '颜色宝宝',
+    });
+
+    const scenes = adapted.coursePack.visualStory.scenes;
+    expect(scenes.some((scene: any) => Array.isArray(scene?.visual?.steps))).toBe(false);
+  });
+});

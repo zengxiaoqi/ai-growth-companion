@@ -55,10 +55,18 @@ export interface SceneMedia {
   image?: SceneImageMedia;
 }
 
+export interface SceneStep {
+  index: number;
+  label: string;
+  caption?: string;
+  asset?: SceneImageMedia;
+}
+
 export interface SceneVisual {
   background?: SceneBackground;
   characters?: SceneCharacter[];
   items?: SceneItem[];
+  steps?: SceneStep[];
   effects?: string[];
   caption?: string;
   media?: SceneMedia;
@@ -293,6 +301,32 @@ function sanitizeItems(value: any): SceneItem[] | undefined {
   return items.length > 0 ? items.slice(0, 12) : undefined;
 }
 
+function sanitizeSteps(value: any): SceneStep[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const steps = value
+    .map((entry: any, index: number): SceneStep | null => {
+      const label = toText(entry?.label);
+      if (!label) return null;
+      const assetUrl = toText(entry?.asset?.url);
+      return {
+        index: toSafeInt(entry?.index, index + 1, 1, 99),
+        label,
+        caption: toText(entry?.caption) || undefined,
+        ...(assetUrl
+          ? {
+              asset: {
+                url: assetUrl,
+                alt: toText(entry?.asset?.alt) || undefined,
+                licenseRef: toText(entry?.asset?.licenseRef) || undefined,
+              },
+            }
+          : {}),
+      };
+    })
+    .filter((entry): entry is SceneStep => entry !== null);
+  return steps.length > 0 ? steps.slice(0, 8) : undefined;
+}
+
 function sanitizeSceneMedia(raw: any): SceneMedia | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const media: SceneMedia = {};
@@ -324,6 +358,7 @@ function sanitizeVisual(raw: any): SceneVisual | undefined {
     background: sanitizeBackground(raw.background),
     characters: sanitizeCharacters(raw.characters),
     items: sanitizeItems(raw.items),
+    steps: sanitizeSteps(raw.steps),
     effects: toStringArray(raw.effects),
     caption: toText(raw.caption) || undefined,
     media: sanitizeSceneMedia(raw.media),
@@ -336,6 +371,7 @@ function sanitizeVisual(raw: any): SceneVisual | undefined {
   return visual.background ||
     visual.characters ||
     visual.items ||
+    visual.steps?.length ||
     visual.effects?.length ||
     visual.caption ||
     visual.media ||
@@ -1287,6 +1323,7 @@ export function buildWatchTemplateHint(
   const visual: SceneVisual = {
     background: authored?.background || inferWatchBackground(source),
     caption: toText(scene?.onScreenText || scene?.caption || authored?.caption) || undefined,
+    steps: authored?.steps,
     characters:
       authored?.characters ||
       (characterLabels.length > 0

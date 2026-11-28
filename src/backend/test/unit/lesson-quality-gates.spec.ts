@@ -115,3 +115,47 @@ describe('lesson quality gates', () => {
     expect(report.issues.map((issue) => issue.code)).toContain('EXTERNAL_URL');
   });
 });
+describe('lesson quality gates procedure coverage', () => {
+  function lessonFrom(
+    relativePath: string,
+    options: { ageGroup: '3-4' | '5-6'; topic: string; title: string },
+  ): Record<string, any> {
+    const data = JSON.parse(fs.readFileSync(path.join(contentDir, relativePath), 'utf-8'));
+    return buildStructuredLessonFromCourseJson(data, { domain: 'art', ...options }).lesson;
+  }
+
+  it('reports procedure steps for art_103 without warnings', () => {
+    const report = validateStructuredLesson(
+      lessonFrom('5-6-years/17-craft.json', {
+        ageGroup: '5-6',
+        topic: 'craft',
+        title: '手工制作',
+      }),
+      'structural',
+      { procedure: 'required' },
+    );
+
+    expect(report.ok).toBe(true);
+    expect(report.stats.procedureStepCount).toBe(4);
+    expect(report.warnings).toEqual([]);
+  });
+
+  it('warns instead of failing when a hands-on course has no usable steps', () => {
+    const report = validateStructuredLesson(
+      lessonFrom('3-4-years/13-fingerprint.json', {
+        ageGroup: '3-4',
+        topic: 'fingerprint',
+        title: '手指画',
+      }),
+      'structural',
+      { procedure: 'required' },
+    );
+
+    expect(report.warnings.map((warning) => warning.code)).toContain(
+      'PROCEDURE_STEPS_MISSING',
+    );
+    expect(report.issues.map((issue) => issue.code)).not.toContain(
+      'PROCEDURE_STEPS_MISSING',
+    );
+  });
+});

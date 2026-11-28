@@ -48,7 +48,12 @@ export class RetryStrategy {
    * Execute a function with retry and exponential backoff.
    * Returns the result on success, throws on final failure.
    */
-  async execute<T>(fn: () => Promise<T>, label: string = 'operation'): Promise<T> {
+  async execute<T>(
+    fn: () => Promise<T>,
+    label: string = 'operation',
+    signal?: AbortSignal,
+  ): Promise<T> {
+    signal?.throwIfAborted();
     let lastError: any;
     let delay = this.options.baseDelayMs;
 
@@ -56,6 +61,7 @@ export class RetryStrategy {
       try {
         return await fn();
       } catch (error: any) {
+        signal?.throwIfAborted();
         lastError = error;
         if (!this.isRetryable(error)) {
           this.logger.warn(`${label} failed (non-retryable): ${error.message}`);
@@ -69,7 +75,7 @@ export class RetryStrategy {
         this.logger.warn(
           `${label} attempt ${attempt} failed: ${error.message}, retrying in ${delay}ms...`,
         );
-        await this.sleep(delay);
+        await this.sleep(delay, signal);
         delay = Math.min(delay * this.options.backoffMultiplier, this.options.maxDelayMs);
       }
     }
@@ -77,7 +83,18 @@ export class RetryStrategy {
     throw lastError;
   }
 
-  private sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+  private sleep(ms: number, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    return new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(signal?.reason);
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
   }
 }

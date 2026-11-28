@@ -8,6 +8,7 @@
 import type { ITool } from './tool.interface';
 import type { IAgent } from './agent.interface';
 import type { ISkill } from './skill.interface';
+import type { AgeGroup } from '../types';
 import type { ToolResult, ToolExecutionContext } from '../types';
 
 // --- Tool Registry ---
@@ -56,5 +57,9 @@ export interface ISkillRegistry {
   /** Load skill definitions from multiple directories */
   loadSkillDirectories(dirPaths: string[]): Promise<void>;
   /** Get skills matching an agent's allowedSkills list */
-  getSkillsForAgent(allowedSkills?: string[]): ISkill[];
+  getSkillsForAgent(allowedSkills?: string[], ageGroup?: AgeGroup | 'parent'): ISkill[];
+  /** Select allowed skills whose metadata matches the user's intent */
+  findByIntent?(input: string, allowedSkills?: string[], ageGroup?: AgeGroup | 'parent'): ISkill[];
+  /** Check the server-owned agent skill scope */
+  canAccessSkill?(id: string, allowedSkillIds?: string[]): boolean;
 }

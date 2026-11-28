@@ -89,6 +89,7 @@ export const parentAdvisorDefinition: AgentDefinition = {
     'enqueueTeachingVideo',
     'listAssignments',
     'loadSkill',
+    'readSkillResource',
     'playMusic',
   ],
 

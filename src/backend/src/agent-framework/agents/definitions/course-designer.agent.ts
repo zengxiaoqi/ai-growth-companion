@@ -47,7 +47,8 @@ function buildCourseDesignerPrompt(context: AgentContext): string {
 export const courseDesignerDefinition: AgentDefinition = {
   type: 'course-designer',
   name: '课程设计师',
-  description: '专业课程设计师，生成四步骨架（看→理解→输出→练）的结构化课程包，输出步按领域为写/画/演/做',
+  description:
+    '专业课程设计师，生成四步骨架（看→理解→输出→练）的结构化课程包，输出步按领域为写/画/演/做',
 
   buildSystemPrompt: buildCourseDesignerPrompt,
 
@@ -66,6 +67,7 @@ export const courseDesignerDefinition: AgentDefinition = {
     'renderWhiteboardVideo',
     'reviewVideoQuality',
     'loadSkill',
+    'readSkillResource',
   ],
 
   disallowedTools: [],

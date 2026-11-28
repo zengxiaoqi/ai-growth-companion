@@ -282,10 +282,16 @@ export class OrchestratorService implements OnApplicationBootstrap {
     }
 
     let systemPrompt = selected.definition.buildSystemPrompt(context);
-    systemPrompt = this.injectSkills(systemPrompt, selected.definition.allowedSkills);
+    systemPrompt = this.injectSkills(
+      systemPrompt,
+      selected.definition.allowedSkills,
+      input,
+      context.ageGroup,
+    );
     systemPrompt = this.injectCareCue(systemPrompt, context);
     const gate = await this.resolveIntentGate(selected.definition, input, context);
     const toolDefinitions = gate.defs;
+    const scopedContext = this.withSkillScope(context, selected.definition.allowedSkills);
 
     let finalContent = '';
     let finalDone: Extract<StreamEvent, { type: 'done' }> | null = null;
@@ -294,7 +300,7 @@ export class OrchestratorService implements OnApplicationBootstrap {
       history,
       toolDefinitions,
       selected.definition.maxIterations,
-      context,
+      scopedContext,
       async (event) => {
         await this.persistMessage(context, 'tool', event.result, {
           toolName: event.toolName,
@@ -327,12 +333,18 @@ export class OrchestratorService implements OnApplicationBootstrap {
 
   /** 碎碎念闲聊模式开关：由调用方通过 context.metadata.chatMode 传入 */
   private isCasualMode(context: AgentContext): boolean {
-    return normalizeChatMode((context.metadata as Record<string, any> | undefined)?.chatMode) === 'casual';
+    return (
+      normalizeChatMode((context.metadata as Record<string, any> | undefined)?.chatMode) ===
+      'casual'
+    );
   }
 
   /** 英语陪练模式开关：由调用方通过 context.metadata.chatMode 传入 */
   private isEnglishMode(context: AgentContext): boolean {
-    return normalizeChatMode((context.metadata as Record<string, any> | undefined)?.chatMode) === 'english';
+    return (
+      normalizeChatMode((context.metadata as Record<string, any> | undefined)?.chatMode) ===
+      'english'
+    );
   }
 
   /**
@@ -435,9 +447,7 @@ export class OrchestratorService implements OnApplicationBootstrap {
       lines.push(
         '- 每个工具的描述写了什么时候该用，孩子的请求匹配时就调用对应工具，调用后把结果用口语讲给孩子听。',
       );
-      lines.push(
-        '- 讲故事时可以把故事讲完整，这时不受"40 字"限制，但语气依然温柔口语。',
-      );
+      lines.push('- 讲故事时可以把故事讲完整，这时不受"40 字"限制，但语气依然温柔口语。');
       lines.push(
         '- 点歌等卡片类工具成功后只用一句话回应，比如"给你放《歌名》啦～"，卡片会自动出现并播放，不要念链接或列表。',
       );
@@ -448,7 +458,9 @@ export class OrchestratorService implements OnApplicationBootstrap {
       '禁止事项：',
       '- 不要出题、讲课、安排任务、生成课程/练习/游戏/视频，也不要提学习计划。',
       '- 不要用列表、标题、加粗、代码块等任何格式，只输出纯文本短句。',
-      hasTools ? '- 除了讲故事，不要一次把话说完，不要长篇大论。' : '- 不要一次把话说完，不要长篇大论。',
+      hasTools
+        ? '- 除了讲故事，不要一次把话说完，不要长篇大论。'
+        : '- 不要一次把话说完，不要长篇大论。',
       '- 不要说"作为AI""我能帮您"这类客服腔。',
     );
 
@@ -717,8 +729,14 @@ export class OrchestratorService implements OnApplicationBootstrap {
       const runHistory: LlmMessage[] = [...history, { role: 'user', content: taskPrompt }];
 
       let collabSystemPrompt = collaboratorDef.buildSystemPrompt(context);
-      collabSystemPrompt = this.injectSkills(collabSystemPrompt, collaboratorDef.allowedSkills);
+      collabSystemPrompt = this.injectSkills(
+        collabSystemPrompt,
+        collaboratorDef.allowedSkills,
+        taskPrompt,
+        context.ageGroup,
+      );
       const collabTools = this.getFilteredToolDefinitions(collaboratorDef);
+      const collabContext = this.withSkillScope(context, collaboratorDef.allowedSkills);
 
       yield {
         type: 'thinking',
@@ -734,7 +752,7 @@ export class OrchestratorService implements OnApplicationBootstrap {
         runHistory,
         collabTools,
         collaboratorDef.maxIterations,
-        context,
+        collabContext,
         async (e) => {
           await this.persistMessage(context, 'tool', e.result, { toolName: e.toolName });
         },
@@ -776,8 +794,14 @@ export class OrchestratorService implements OnApplicationBootstrap {
       const runHistory: LlmMessage[] = [...history, { role: 'user', content: integrationPrompt }];
 
       let primarySystemPrompt = primaryDef.buildSystemPrompt(context);
-      primarySystemPrompt = this.injectSkills(primarySystemPrompt, primaryDef.allowedSkills);
+      primarySystemPrompt = this.injectSkills(
+        primarySystemPrompt,
+        primaryDef.allowedSkills,
+        integrationPrompt,
+        context.ageGroup,
+      );
       const primaryTools = this.getFilteredToolDefinitions(primaryDef);
+      const primaryContext = this.withSkillScope(context, primaryDef.allowedSkills);
 
       yield {
         type: 'thinking',
@@ -792,7 +816,7 @@ export class OrchestratorService implements OnApplicationBootstrap {
         runHistory,
         primaryTools,
         primaryDef.maxIterations,
-        context,
+        primaryContext,
         async (e) => {
           await this.persistMessage(context, 'tool', e.result, { toolName: e.toolName });
         },
@@ -981,16 +1005,25 @@ export class OrchestratorService implements OnApplicationBootstrap {
     override?: { defs: LlmToolDefinition[] | undefined },
   ): Promise<ExecutionResult> {
     let systemPrompt = definition.buildSystemPrompt(context);
-    systemPrompt = this.injectSkills(systemPrompt, definition.allowedSkills);
+    const latestInput = [...history]
+      .reverse()
+      .find((message) => message.role === 'user' && typeof message.content === 'string');
+    systemPrompt = this.injectSkills(
+      systemPrompt,
+      definition.allowedSkills,
+      typeof latestInput?.content === 'string' ? latestInput.content : '',
+      context.ageGroup,
+    );
     systemPrompt = this.injectCareCue(systemPrompt, context);
     const toolDefinitions = override ? override.defs : this.getFilteredToolDefinitions(definition);
+    const scopedContext = this.withSkillScope(context, definition.allowedSkills);
 
     return this.executorService.runLoop(
       systemPrompt,
       history,
       toolDefinitions,
       definition.maxIterations,
-      context,
+      scopedContext,
       async (event) => {
         await this.persistMessage(context, 'tool', event.result, {
           toolName: event.toolName,
@@ -1067,25 +1100,45 @@ export class OrchestratorService implements OnApplicationBootstrap {
     return { defs: intersected };
   }
 
-  private injectSkills(systemPrompt: string, allowedSkills?: string[]): string {
+  private withSkillScope(context: AgentContext, allowedSkills?: string[]): AgentContext {
+    return {
+      ...context,
+      metadata: {
+        ...(context.metadata || {}),
+        allowedSkillIds: allowedSkills || [],
+      },
+    };
+  }
+
+  private injectSkills(
+    systemPrompt: string,
+    allowedSkills?: string[],
+    input?: string,
+    ageGroup?: AgentContext['ageGroup'],
+  ): string {
     if (!allowedSkills || allowedSkills.length === 0) return systemPrompt;
 
-    const skills = this.skillRegistry.getSkillsForAgent(allowedSkills);
+    const skills =
+      input === undefined
+        ? this.skillRegistry.getSkillsForAgent(allowedSkills, ageGroup)
+        : this.skillRegistry.findByIntent(input, allowedSkills, ageGroup);
     if (skills.length === 0) return systemPrompt;
 
     const index = skills
-      .map((s) => {
-        const d = s.definition;
-        const vars = d.variables
-          .filter((v) => v.required)
-          .map((v) => v.name)
+      .map((skill) => {
+        const definition = skill.definition;
+        const vars = definition.variables
+          .filter((variable) => variable.required)
+          .map((variable) => variable.name)
           .join(', ');
-        return `- **${d.id}**: ${d.description}${vars ? ` (required: ${vars})` : ''}`;
+        return `- **${definition.id}**: ${definition.description}${vars ? ` (required: ${vars})` : ''}`;
       })
       .join('\n');
 
-    this.logger.debug(`Injecting skill index: ${skills.map((s) => s.definition.id).join(', ')}`);
-    return `${systemPrompt}\n\n---\n\n# Available Skills\n\nCall \`loadSkill\` with a skillId to get the full instructions when needed.\n\n${index}`;
+    this.logger.debug(
+      `Injecting skill index: ${skills.map((skill) => skill.definition.id).join(', ')}`,
+    );
+    return `${systemPrompt}\n\n---\n\n# Available Skills\n\nCall \`loadSkill\` with a skillId to get the full instructions when needed. Use \`readSkillResource\` for referenced files.\n\n${index}`;
   }
 
   /**

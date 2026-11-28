@@ -66,6 +66,8 @@ export interface LlmCallOptions {
    * undefined 时取 timeoutMs。用于区分"慢但活着"和"彻底卡住"。
    */
   idleTimeoutMs?: number;
+  /** Parent cancellation signal; combined with the per-call timeout (earliest wins). */
+  signal?: AbortSignal;
 }
 
 /** Configuration for the LLM client */
@@ -98,6 +100,7 @@ export interface ILlmClient {
     idleTimeoutMs?: number,
     /** 输出预算覆盖；undefined 时用该 provider 的配置值 */
     maxTokensOverride?: number,
+    options?: LlmCallOptions,
   ): AsyncGenerator<string>;
 
   /** Model for the casual (碎碎念) chat mode, when configured via LLM_MODEL_CASUAL */

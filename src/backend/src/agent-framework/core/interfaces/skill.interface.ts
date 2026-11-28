@@ -26,19 +26,55 @@ export interface SkillVariable {
 export interface SkillRule {
   /** Rule file name (e.g. "audio.md") */
   name: string;
+  /** Skill-relative path using forward slashes */
+  path?: string;
   /** Rule file content (Markdown) */
   content: string;
 }
 
+export type SkillResourceKind = 'reference' | 'script' | 'asset' | 'rule' | 'document';
+
+export interface SkillResource {
+  path: string;
+  kind: SkillResourceKind;
+  size: number;
+}
+
+export interface SkillDiagnostic {
+  level: 'warning' | 'error';
+  source: string;
+  message: string;
+}
+
+export interface SkillSource {
+  path: string;
+  origin: string;
+  priority: number;
+}
+
+export interface SkillResourceContent {
+  path: string;
+  content: string;
+  size: number;
+  totalChars: number;
+  offset: number;
+  nextOffset?: number;
+  truncated: boolean;
+}
+
 /** Static definition of a skill — can be loaded from Markdown or JSON */
 export interface SkillDefinition {
-  /** Unique skill identifier (derived from directory name for Markdown skills) */
+  /** Canonical skill identifier (the standard frontmatter name) */
   id: string;
   /** Filesystem directory this skill was loaded from, when available */
   sourceDir?: string;
-  /** Human-readable name */
+  /** Discovery source and precedence */
+  source?: SkillSource;
+  /** Human-readable display name */
   name: string;
-  /** What this skill does */
+  /** Standard skill title when a legacy display name was adapted */
+  title?: string;
+  /** What this skill does and when to use it */
   description: string;
   /** Keywords/patterns that trigger this skill */
   triggers: string[];
@@ -50,12 +86,23 @@ export interface SkillDefinition {
   variables: SkillVariable[];
   /** Tools this skill requires */
   requiredTools?: string[];
+  /** Tools declared by the skill; advisory only, never a permission grant */
+  allowedTools?: string[];
+  /** Optional routing hint retained from generic skill metadata */
+  whenToUse?: string;
+  argumentHint?: string;
+  arguments?: unknown[];
+  model?: string;
+  /** Unmodified standard frontmatter metadata */
+  metadata?: Record<string, unknown>;
   /** Chain to another skill after completion */
   chainTo?: string;
   /** Age groups this skill applies to (empty = all) */
   ageGroups?: AgeGroup[];
   /** Supporting rule files from rules/ directory */
   rules?: SkillRule[];
+  /** Skill-relative resources discovered without loading their contents */
+  resources?: SkillResource[];
 }
 
 /** Context available during skill execution */
@@ -80,4 +127,9 @@ export interface ISkill {
   ): Promise<ExecutionResult>;
   /** Ensure body + rules are loaded (lazy-load for Markdown skills) */
   ensureContentLoaded?(): void;
+  /** Read a text resource relative to the skill directory */
+  readResource?(
+    relativePath: string,
+    options?: { offset?: number; limit?: number },
+  ): SkillResourceContent;
 }

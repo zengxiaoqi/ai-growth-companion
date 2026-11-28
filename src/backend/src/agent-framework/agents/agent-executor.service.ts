@@ -119,6 +119,9 @@ export class AgentExecutorService {
     let gameData: unknown = undefined;
     let musicData: unknown = undefined;
     let lastIterationHadToolCall = false;
+    let emptyToolTurnRetries = 0;
+    let promptTokens = 0;
+    let completionTokens = 0;
 
     for (let iteration = 0; iteration < maxIterations; iteration++) {
       this.logger.log(`Agent iteration ${iteration + 1}/${maxIterations}`);
@@ -136,13 +139,36 @@ export class AgentExecutorService {
       // 历史变换钩子：调用方可在每次请求前压缩/注入消息（如创作引擎把磁盘上的
       // 完整文件经 user 消息注入——网关会截断 assistant tool_calls 大参数）。
       const modelMessages = beforeModelCall ? await beforeModelCall(fullMessages) : fullMessages;
+      context.abortSignal?.throwIfAborted();
+      const modelCallStartedAt = Date.now();
       const response = await this.llmClient.chatCompletion(
         modelMessages,
         toolDefinitions,
         maxTokensOverride,
         forceToolChoice,
         modelOverride,
+        { signal: context.abortSignal },
       );
+      context.abortSignal?.throwIfAborted();
+      if (response.usage) {
+        promptTokens += response.usage.promptTokens;
+        completionTokens += response.usage.completionTokens;
+      }
+      if ((context.metadata as Record<string, any> | undefined)?.authoring) {
+        this.logger.log(JSON.stringify({
+          event: 'video_author_model_call',
+          conversationId: context.conversationId,
+          iteration: iteration + 1,
+          model: modelOverride ?? 'provider_default',
+          mode: 'non_streaming',
+          latencyMs: Date.now() - modelCallStartedAt,
+          firstTokenMs: null,
+          promptTokens: response.usage?.promptTokens ?? null,
+          completionTokens: response.usage?.completionTokens ?? null,
+          toolCalls: response.toolCalls?.length ?? 0,
+          finishReason: response.finishReason ?? null,
+        }));
+      }
 
       // Check for tool calls from LlmResponse
       if (response.toolCalls && response.toolCalls.length > 0) {
@@ -154,6 +180,7 @@ export class AgentExecutorService {
         });
 
         for (const toolCall of response.toolCalls) {
+          context.abortSignal?.throwIfAborted();
           const toolName = toolCall.function.name;
           let toolArgs: Record<string, any>;
           try {
@@ -201,6 +228,7 @@ export class AgentExecutorService {
             ageGroup: context.ageGroup,
             conversationId: context.conversationId,
             extra: context.metadata,
+            abortSignal: context.abortSignal,
           };
           // Caller-supplied guard: reject a call without executing it (workflow gates).
           if (toolGuard) {
@@ -221,6 +249,7 @@ export class AgentExecutorService {
             }
           }
 
+          context.abortSignal?.throwIfAborted();
           const normalizedToolArgs = this.normalizeToolArgs(toolName, toolArgs, context);
           const result = await this.toolRegistry.execute(
             toolName,
@@ -283,7 +312,6 @@ export class AgentExecutorService {
       }
 
       // No tool calls this iteration
-      lastIterationHadToolCall = false;
 
       // If tools are available and this is the first iteration, the LLM may have
       // skipped tool usage. Retry with a stronger prompt nudge — but only for
@@ -310,7 +338,19 @@ export class AgentExecutorService {
       }
 
       // --- Final answer (no tool calls) ---
-      if (!response.content) break;
+      if (!response.content) {
+        if (toolDefinitions?.length && lastIterationHadToolCall && emptyToolTurnRetries < 1) {
+          emptyToolTurnRetries += 1;
+          fullMessages.push({
+            role: 'user',
+            content: '上一轮没有返回内容或工具调用。请根据已有工具结果继续：需要修正时调用相应工具，已完成时直接给出最终文字。',
+          });
+          lastIterationHadToolCall = false;
+          continue;
+        }
+        break;
+      }
+      lastIterationHadToolCall = false;
       let finalReply = stripThinking(response.content);
 
       // Safety filter
@@ -323,11 +363,8 @@ export class AgentExecutorService {
         wasFiltered: safeResult.wasFiltered,
         gameData,
         musicData,
-        tokenUsage: response.usage
-          ? {
-              prompt: response.usage.promptTokens,
-              completion: response.usage.completionTokens,
-            }
+        tokenUsage: promptTokens + completionTokens > 0
+          ? { prompt: promptTokens, completion: completionTokens }
           : undefined,
       };
     }
@@ -336,6 +373,9 @@ export class AgentExecutorService {
     return {
       response: MAX_ITERATIONS_FALLBACK,
       toolCalls: toolCallLog,
+      tokenUsage: promptTokens + completionTokens > 0
+        ? { prompt: promptTokens, completion: completionTokens }
+        : undefined,
     };
   }
 
@@ -399,7 +439,9 @@ export class AgentExecutorService {
           undefined,
           forceToolChoice,
           modelOverride,
+          { signal: context.abortSignal },
         );
+        context.abortSignal?.throwIfAborted();
         assistantContent = response.content;
         assistantToolCalls = response.toolCalls;
         if (!assistantContent && (!assistantToolCalls || assistantToolCalls.length === 0)) break;
@@ -448,6 +490,7 @@ export class AgentExecutorService {
         });
 
         for (const toolCall of assistantToolCalls) {
+          context.abortSignal?.throwIfAborted();
           const toolName = toolCall.function.name;
           let toolArgs: Record<string, any>;
           try {
@@ -496,8 +539,10 @@ export class AgentExecutorService {
             ageGroup: context.ageGroup,
             conversationId: context.conversationId,
             extra: context.metadata,
+            abortSignal: context.abortSignal,
           };
 
+          context.abortSignal?.throwIfAborted();
           const normalizedToolArgs = this.normalizeToolArgs(toolName, toolArgs, context);
           yield { type: 'tool_start', toolName, toolArgs: normalizedToolArgs };
           const result = await this.toolRegistry.execute(
@@ -612,7 +657,11 @@ export class AgentExecutorService {
         fullMessages,
         undefined,
         modelOverride,
+        undefined,
+        undefined,
+        { signal: context.abortSignal },
       )) {
+        context.abortSignal?.throwIfAborted();
         if (!chunk) continue;
         streamedText += chunk;
         buffer += chunk;

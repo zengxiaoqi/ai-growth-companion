@@ -1,30 +1,32 @@
 ---
-name: 活动验证
+name: activity-validation
 description: 验证生成的活动内容是否符合主题要求
-triggers:
-  - 验证活动
-  - 检查活动
-  - validate
-variables:
-  - name: topic
-    type: string
-    required: true
-    description: 原始主题
-  - name: activityType
-    type: string
-    required: true
-    description: 活动类型
-  - name: activityData
-    type: string
-    required: true
-    description: 活动JSON数据
-  - name: ageGroup
-    type: string
-    required: true
-    description: 年龄组
-ageGroups:
-  - "3-4"
-  - "5-6"
+metadata:
+  lingxi:
+    triggers:
+      - 验证活动
+      - 检查活动
+      - validate
+    variables:
+      - name: topic
+        type: string
+        required: true
+        description: 原始主题
+      - name: activityType
+        type: string
+        required: true
+        description: 活动类型
+      - name: activityData
+        type: string
+        required: true
+        description: 活动JSON数据
+      - name: ageGroup
+        type: string
+        required: true
+        description: 年龄组
+    ageGroups:
+      - "3-4"
+      - "5-6"
 ---
 
 # 活动验证

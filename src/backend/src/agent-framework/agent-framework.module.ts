@@ -40,6 +40,7 @@ import { RenderWhiteboardVideoTool } from './tools/impl/render-whiteboard-video'
 import { RenderStillsTool } from './tools/impl/render-stills';
 import { VisualQaTool } from './tools/impl/visual-qa';
 import { LoadSkillTool } from './tools/impl/load-skill';
+import { ReadSkillResourceTool } from './tools/impl/read-skill-resource';
 import { GenerateBentoDocumentTool } from './tools/impl/generate-bento-document';
 
 // Agent definitions
@@ -89,7 +90,12 @@ import { englishPracticeDefinition } from './agents/definitions/english-practice
           skillRegistry,
           intentClassifier,
         ),
-      inject: [AgentRegistryService, AgentExecutorService, SkillRegistryService, IntentClassifierService],
+      inject: [
+        AgentRegistryService,
+        AgentExecutorService,
+        SkillRegistryService,
+        IntentClassifierService,
+      ],
     },
     {
       provide: SubAgentFactory,
@@ -110,6 +116,7 @@ import { englishPracticeDefinition } from './agents/definitions/english-practice
     RenderStillsTool,
     VisualQaTool,
     LoadSkillTool,
+    ReadSkillResourceTool,
     GenerateBentoDocumentTool,
   ],
   exports: [

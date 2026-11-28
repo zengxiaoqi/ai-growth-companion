@@ -864,6 +864,40 @@ describe('AgentExecutorService runLoopStream', () => {
     });
   });
 
+  describe('non-streaming tool-turn recovery', () => {
+    it('retries once when the model returns an empty turn after a tool result', async () => {
+      llmClient.chatCompletion
+        .mockResolvedValueOnce(toolCallResponse('generateQuiz', {}, {
+          usage: { promptTokens: 100, completionTokens: 20 },
+        }))
+        .mockResolvedValueOnce({ content: null, toolCalls: [] })
+        .mockResolvedValueOnce(finalResponse('已根据工具结果完成。', {
+          usage: { promptTokens: 120, completionTokens: 10 },
+        }));
+
+      const result = await executor.runLoop('system', [], toolDefinitions, 4, context);
+
+      expect(llmClient.chatCompletion).toHaveBeenCalledTimes(3);
+      expect(llmClient.chatCompletion.mock.calls[2][0].at(-1)).toMatchObject({
+        role: 'user',
+        content: expect.stringContaining('上一轮没有返回内容'),
+      });
+      expect(result.response).toBe('已根据工具结果完成。');
+      expect(result.tokenUsage).toEqual({ prompt: 220, completion: 30 });
+    });
+
+    it('stops after one empty-turn retry instead of looping indefinitely', async () => {
+      llmClient.chatCompletion
+        .mockResolvedValueOnce(toolCallResponse('generateQuiz', {}))
+        .mockResolvedValue({ content: null, toolCalls: [] });
+
+      const result = await executor.runLoop('system', [], toolDefinitions, 5, context);
+
+      expect(llmClient.chatCompletion).toHaveBeenCalledTimes(3);
+      expect(result.response).toContain('思考了很久');
+    });
+  });
+
   describe('english practice mode', () => {
     const englishDefs: LlmToolDefinition[] = [
       {

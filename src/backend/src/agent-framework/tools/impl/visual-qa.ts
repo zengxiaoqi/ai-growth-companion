@@ -74,7 +74,7 @@ export class VisualQaTool extends BaseTool<VisualQaArgs> {
     this.qa = new VisualQaService(llmClient);
   }
 
-  async execute(args: VisualQaArgs, _context: ToolExecutionContext): Promise<ToolResult> {
+  async execute(args: VisualQaArgs, context: ToolExecutionContext): Promise<ToolResult> {
     const topic = String(args?.topic || '').trim();
     const scenes = Array.isArray(args?.scenes) ? args.scenes : [];
     if (!topic || !scenes.length) return this.fail('topic and scenes are required');
@@ -90,6 +90,7 @@ export class VisualQaTool extends BaseTool<VisualQaArgs> {
         ageGroup: args?.ageGroup,
         scenes,
         persistDir: args?.persistDir,
+        signal: context.abortSignal,
       });
       this.logger.log(`[visualQa] topic="${topic}" score=${verdict.score} passed=${verdict.passed}`);
       return this.ok(this.compactVerdict(verdict));

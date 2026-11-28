@@ -1,36 +1,38 @@
 ---
-name: 测验生成
+name: quiz-generation
 description: 根据主题生成适合年龄的选择题测验
-triggers:
-  - 测验
-  - 测试
-  - 考考我
-  - 出题
-  - quiz
-variables:
-  - name: topic
-    type: string
-    required: true
-    description: 测验主题
-  - name: count
-    type: number
-    required: false
-    defaultValue: 3
-    description: 题目数量
-  - name: difficulty
-    type: number
-    required: false
-    defaultValue: 1
-    description: 难度1-3
-  - name: ageGroup
-    type: string
-    required: true
-    description: 年龄组
-requiredTools:
-  - generateQuiz
-ageGroups:
-  - "3-4"
-  - "5-6"
+metadata:
+  lingxi:
+    triggers:
+      - 测验
+      - 测试
+      - 考考我
+      - 出题
+      - quiz
+    variables:
+      - name: topic
+        type: string
+        required: true
+        description: 测验主题
+      - name: count
+        type: number
+        required: false
+        defaultValue: 3
+        description: 题目数量
+      - name: difficulty
+        type: number
+        required: false
+        defaultValue: 1
+        description: 难度1-3
+      - name: ageGroup
+        type: string
+        required: true
+        description: 年龄组
+    requiredTools:
+      - generateQuiz
+    ageGroups:
+      - "3-4"
+      - "5-6"
 ---
 
 # 测验生成

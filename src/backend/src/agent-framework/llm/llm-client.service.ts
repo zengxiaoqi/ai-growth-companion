@@ -337,6 +337,64 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
     return 300_000;
   }
 
+  private abortError(reason?: unknown): Error {
+    if (reason instanceof Error && reason.name === 'AbortError') return reason;
+    if (reason instanceof Error) {
+      return Object.assign(reason, { name: 'AbortError' });
+    }
+    return Object.assign(new Error(reason == null ? 'The operation was aborted' : String(reason)), {
+      name: 'AbortError',
+    });
+  }
+
+  /** Combine parent cancellation and a deadline without leaving listeners/timers behind. */
+  private createCallSignal(
+    parent: AbortSignal | undefined,
+    timeoutMs: number,
+    timeoutMessage: string,
+  ): { signal: AbortSignal; dispose: () => void } {
+    const controller = new AbortController();
+    const onAbort = () => controller.abort(this.abortError(parent?.reason));
+    if (parent?.aborted) onAbort();
+    else parent?.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => {
+      const timeout = new Error(timeoutMessage);
+      timeout.name = 'TimeoutError';
+      controller.abort(timeout);
+    }, timeoutMs);
+    return {
+      signal: controller.signal,
+      dispose: () => {
+        clearTimeout(timer);
+        parent?.removeEventListener('abort', onAbort);
+      },
+    };
+  }
+
+  /** The real request also receives signal; this guarantees prompt rejection if a provider ignores it. */
+  private awaitWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+    signal.throwIfAborted();
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => reject(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
+      promise.then(
+        (value) => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(value);
+        },
+        (error) => {
+          signal.removeEventListener('abort', onAbort);
+          reject(error);
+        },
+      );
+    });
+  }
+
+  private async awaitReady(signal?: AbortSignal): Promise<void> {
+    if (signal) await this.awaitWithSignal(this.ready, signal);
+    else await this.ready;
+  }
+
   async chatCompletion(
     messages: LlmMessage[],
     tools?: LlmToolDefinition[],
@@ -345,7 +403,7 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
     modelOverride?: string,
     options?: LlmCallOptions,
   ): Promise<LlmResponse> {
-    await this.ready;
+    await this.awaitReady(options?.signal);
     this.logger.debug(`chatCompletion model=${modelOverride ?? this.config.model}`);
     const safeMessages = this.sanitizeToolMessageSequence(messages);
     if (this.piAiEnabled) {
@@ -367,9 +425,11 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
     modelOverride?: string,
     idleTimeoutMs?: number,
     maxTokensOverride?: number,
+    options?: LlmCallOptions,
   ): AsyncGenerator<string> {
-    await this.ready;
-    const idle = idleTimeoutMs ?? this.callTimeoutMs;
+    await this.awaitReady(options?.signal);
+    options?.signal?.throwIfAborted();
+    const idle = options?.idleTimeoutMs ?? options?.timeoutMs ?? idleTimeoutMs ?? this.callTimeoutMs;
     this.logger.debug(`chatCompletionStream model=${modelOverride ?? this.config.model} idle=${idle}ms`);
     const safeMessages = this.sanitizeToolMessageSequence(messages);
     if (this.piAiEnabled) {
@@ -379,6 +439,7 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
         modelOverride,
         idle,
         maxTokensOverride,
+        options,
       );
       return;
     }
@@ -388,6 +449,7 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
       modelOverride,
       idle,
       maxTokensOverride,
+      options,
     );
   }
 
@@ -415,6 +477,7 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
       options?.model,
       idle,
       options?.maxTokens,
+      options,
     )) {
       chunks.push(delta);
     }
@@ -534,6 +597,9 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
       temperature: options.temperature ?? 0.2,
       maxTokens: options.maxTokens ?? 12000,
       model: options.model,
+      timeoutMs: options.timeoutMs,
+      idleTimeoutMs: options.idleTimeoutMs,
+      signal: options.signal,
     });
   }
 
@@ -602,6 +668,7 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
           const retryResult = stripThinking(retry.content ?? '');
           return retryResult;
         } catch (err: any) {
+          if (err?.name === 'AbortError' || options?.signal?.aborted) throw err;
           this.logger.debug(`generate() retry failed: ${err.message}`);
         }
       }
@@ -647,6 +714,7 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
         const result = await this.callProvider(entry, messages, tools, maxTokensOverride, options);
         return result;
       } catch (err: any) {
+        if (options?.signal?.aborted || err?.name === 'AbortError') throw err;
         lastError = err;
         this.logger.warn(
           `Provider ${entry.config.id} failed: ${err.message}${candidates.length > 1 ? ', trying next...' : ''}`,
@@ -717,25 +785,25 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
     };
 
     const TIMEOUT_MS = options?.timeoutMs ?? this.callTimeoutMs;
-    const result = await Promise.race([
-      this.models.complete(entry.model, context, {
-        maxTokens: maxTokensOverride ?? entry.config.maxTokens,
-        temperature: options?.temperature ?? entry.config.temperature,
-        timeoutMs: TIMEOUT_MS,
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      }),
-      new Promise<never>((_, reject) =>
-        setTimeout(
-          () =>
-            reject(
-              new Error(`LLM call timed out (${TIMEOUT_MS}ms) for provider ${entry.config.id}`),
-            ),
-          TIMEOUT_MS,
-        ),
-      ),
-    ]);
-
-    return this.fromPiAiResponse(result);
+    const call = this.createCallSignal(
+      options?.signal,
+      TIMEOUT_MS,
+      `LLM call timed out (${TIMEOUT_MS}ms) for provider ${entry.config.id}`,
+    );
+    try {
+      const result = await this.awaitWithSignal(
+        this.models.complete(entry.model, context, {
+          maxTokens: maxTokensOverride ?? entry.config.maxTokens,
+          temperature: options?.temperature ?? entry.config.temperature,
+          timeoutMs: TIMEOUT_MS,
+          signal: call.signal,
+        }),
+        call.signal,
+      );
+      return this.fromPiAiResponse(result);
+    } finally {
+      call.dispose();
+    }
   }
 
   /**
@@ -748,7 +816,9 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
     modelOverride?: string,
     idleTimeoutMs?: number,
     maxTokensOverride?: number,
+    options?: LlmCallOptions,
   ): AsyncGenerator<string> {
+    options?.signal?.throwIfAborted();
     if (!this.models || this.entries.length === 0) {
       throw new Error('pi-ai not initialized');
     }
@@ -770,6 +840,7 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
       maxTokens: maxTokensOverride ?? entry.config.maxTokens,
       temperature: entry.config.temperature,
       timeoutMs: TIMEOUT_MS,
+      signal: options?.signal,
     });
 
     const iterator = stream[Symbol.asyncIterator]();
@@ -779,6 +850,7 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
           iterator,
           TIMEOUT_MS,
           `LLM stream stalled for ${TIMEOUT_MS}ms (provider ${entry.config.id})`,
+          options?.signal,
         );
         if (done) break;
         if (value.type === 'text_delta') {
@@ -817,12 +889,10 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
     iterator: AsyncIterator<T>,
     idleTimeoutMs: number,
     message: string,
+    parentSignal?: AbortSignal,
   ): Promise<IteratorResult<T>> {
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(message)), idleTimeoutMs);
-    });
-    return Promise.race([iterator.next(), timeout]).finally(() => clearTimeout(timer));
+    const call = this.createCallSignal(parentSignal, idleTimeoutMs, message);
+    return this.awaitWithSignal(iterator.next(), call.signal).finally(() => call.dispose());
   }
 
   // ─── Type conversion: LlmMessage ↔ pi-ai Message ─────────────────
@@ -1099,27 +1169,31 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
     return this.retryStrategy.execute(async () => {
       const TIMEOUT_MS = options?.timeoutMs ?? this.callTimeoutMs;
       const effectiveMaxTokens = maxTokensOverride ?? this.config.maxTokens;
-      const response = (await Promise.race([
-        this.client.chat.completions.create(
-          {
-            model: modelOverride ?? this.config.model,
-            messages: this.toOpenAIMessages(messages),
-            tools: this.toOpenAITools(tools),
-            tool_choice: tools ? 'auto' : undefined,
-            parallel_tool_calls: false,
-            max_tokens: effectiveMaxTokens,
-            temperature: options?.temperature ?? this.config.temperature,
-          },
-          { timeout: TIMEOUT_MS },
-        ),
-        new Promise<never>((_, reject) =>
-          setTimeout(
-            () =>
-              reject(new Error(`LLM call timed out (${TIMEOUT_MS}ms) for ${this.config.model}`)),
-            TIMEOUT_MS,
+      const call = this.createCallSignal(
+        options?.signal,
+        TIMEOUT_MS,
+        `LLM call timed out (${TIMEOUT_MS}ms) for ${this.config.model}`,
+      );
+      let response: ChatCompletion;
+      try {
+        response = await this.awaitWithSignal(
+          this.client.chat.completions.create(
+            {
+              model: modelOverride ?? this.config.model,
+              messages: this.toOpenAIMessages(messages),
+              tools: this.toOpenAITools(tools),
+              tool_choice: tools ? 'auto' : undefined,
+              parallel_tool_calls: false,
+              max_tokens: effectiveMaxTokens,
+              temperature: options?.temperature ?? this.config.temperature,
+            },
+            { timeout: TIMEOUT_MS, ...(options?.signal ? { signal: call.signal } : {}) },
           ),
-        ),
-      ])) as ChatCompletion;
+          call.signal,
+        );
+      } finally {
+        call.dispose();
+      }
 
       const choice = response.choices[0];
       const rawContent = choice?.message?.content ?? null;
@@ -1148,7 +1222,7 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
           ? 'tool_calls'
           : choice?.finish_reason ?? undefined,
       };
-    }, 'chatCompletion');
+    }, 'chatCompletion', options?.signal);
   }
 
   private async *legacyChatCompletionStream(
@@ -1157,7 +1231,9 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
     modelOverride?: string,
     idleTimeoutMs?: number,
     maxTokensOverride?: number,
+    options?: LlmCallOptions,
   ): AsyncGenerator<string> {
+    options?.signal?.throwIfAborted();
     // 与 pi-ai 分支同语义：这是"两次增量之间的静默上限"，不是整条流的总时长。
     const TIMEOUT_MS = idleTimeoutMs ?? this.callTimeoutMs;
     const stream = await this.client.chat.completions.create(
@@ -1170,7 +1246,7 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
         temperature: this.config.temperature,
         stream: true,
       },
-      { timeout: TIMEOUT_MS },
+      { timeout: TIMEOUT_MS, ...(options?.signal ? { signal: options.signal } : {}) },
     );
 
     const iterator = stream[Symbol.asyncIterator]();
@@ -1180,6 +1256,7 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
           iterator,
           TIMEOUT_MS,
           `LLM stream stalled for ${TIMEOUT_MS}ms (model ${modelOverride ?? this.config.model})`,
+          options?.signal,
         );
         if (done) break;
         const content = value.choices[0]?.delta?.content;
@@ -1200,30 +1277,34 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
     maxTokens: number,
     options?: LlmCallOptions,
   ): Promise<LlmResponse> {
-    await this.ready;
+    await this.awaitReady(options?.signal);
     return this.retryStrategy.execute(async () => {
       if (this.piAiEnabled) {
         return this.piAiChatCompletion(messages, undefined, maxTokens, options?.model, options);
       }
       const TIMEOUT_MS = options?.timeoutMs ?? this.callTimeoutMs;
-      const response = (await Promise.race([
-        this.client.chat.completions.create(
-          {
-            model: options?.model ?? this.config.model,
-            messages: this.toOpenAIMessages(messages),
-            max_tokens: maxTokens,
-            temperature: options?.temperature ?? this.config.temperature,
-          },
-          { timeout: TIMEOUT_MS },
-        ),
-        new Promise<never>((_, reject) =>
-          setTimeout(
-            () =>
-              reject(new Error(`LLM call timed out (${TIMEOUT_MS}ms) for ${this.config.model}`)),
-            TIMEOUT_MS,
+      const call = this.createCallSignal(
+        options?.signal,
+        TIMEOUT_MS,
+        `LLM call timed out (${TIMEOUT_MS}ms) for ${this.config.model}`,
+      );
+      let response: ChatCompletion;
+      try {
+        response = await this.awaitWithSignal(
+          this.client.chat.completions.create(
+            {
+              model: options?.model ?? this.config.model,
+              messages: this.toOpenAIMessages(messages),
+              max_tokens: maxTokens,
+              temperature: options?.temperature ?? this.config.temperature,
+            },
+            { timeout: TIMEOUT_MS, ...(options?.signal ? { signal: call.signal } : {}) },
           ),
-        ),
-      ])) as ChatCompletion;
+          call.signal,
+        );
+      } finally {
+        call.dispose();
+      }
 
       const choice = response.choices[0];
       return {
@@ -1236,7 +1317,7 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
             }
           : undefined,
       };
-    }, 'chatCompletion');
+    }, 'chatCompletion', options?.signal);
   }
 
   private tryPartialJsonSalvage(text: string): string | null {

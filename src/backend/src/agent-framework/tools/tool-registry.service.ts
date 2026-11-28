@@ -125,6 +125,7 @@ export class ToolRegistryService implements IToolRegistry, OnModuleInit {
 
   /** Execute a tool by name with structured error handling */
   async execute(name: string, args: any, context: ToolExecutionContext): Promise<ToolResult> {
+    context?.abortSignal?.throwIfAborted();
     const tool = this.tools.get(name);
     if (!tool) {
       this.logger.warn(`Unknown tool called: ${name}`);
@@ -149,6 +150,7 @@ export class ToolRegistryService implements IToolRegistry, OnModuleInit {
       this.logger.log(`Tool ${name} returned: success=${result.success}`);
       return result;
     } catch (error: any) {
+      if (error?.name === 'AbortError' || context?.abortSignal?.aborted) throw error;
       this.logger.error(`Tool ${name} failed: ${error.message}`);
       return { success: false, error: `工具执行失败: ${error.message}` };
     }

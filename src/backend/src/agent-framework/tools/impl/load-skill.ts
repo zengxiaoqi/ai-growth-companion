@@ -24,7 +24,7 @@ export class LoadSkillTool extends BaseTool<LoadSkillArgs, string> {
   readonly metadata: ToolMetadata = {
     name: 'loadSkill',
     description:
-      '加载指定技能的完整指导内容。当你需要按照某个技能（如 hyperframes、remotion-video-creation、gsap 等）的具体规范来工作时，调用此工具获取完整规则和模板。',
+      '加载指定技能的完整指导内容和资源索引。需要阅读 references、scripts 或 rules 中的文件时，再调用 readSkillResource。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -46,38 +46,54 @@ export class LoadSkillTool extends BaseTool<LoadSkillArgs, string> {
     super();
   }
 
-  async execute(args: LoadSkillArgs, _context: ToolExecutionContext): Promise<ToolResult<string>> {
+  async execute(args: LoadSkillArgs, context: ToolExecutionContext): Promise<ToolResult<string>> {
     const skillId = args?.skillId?.trim();
     if (!skillId) return this.fail('skillId is required');
 
+    const allowedSkillIds = context?.extra?.allowedSkillIds;
+    if (!this.skillRegistry.canAccessSkill(skillId, allowedSkillIds)) {
+      return this.fail(`Skill is not allowed for this agent: "${skillId}"`);
+    }
     const skill = this.skillRegistry.get(skillId);
     if (!skill) {
       const available = this.skillRegistry
-        .getAll()
-        .map((s) => s.definition.id)
+        .getSkillsForAgent(Array.isArray(allowedSkillIds) ? allowedSkillIds : undefined)
+        .map((item) => item.definition.id)
         .join(', ');
       return this.fail(`Skill not found: "${skillId}". Available: ${available}`);
+    }
+    const ageGroups = skill.definition.ageGroups;
+    if (
+      ageGroups?.length &&
+      context?.ageGroup !== 'parent' &&
+      !ageGroups.includes(context?.ageGroup as (typeof ageGroups)[number])
+    ) {
+      return this.fail(`Skill "${skillId}" does not apply to age group ${context?.ageGroup}`);
     }
 
     skill.ensureContentLoaded?.();
 
-    const parts: string[] = [];
     const def = skill.definition;
-
-    if (def.body) {
-      parts.push(def.body);
-    }
+    const parts: string[] = [];
+    if (def.body) parts.push(def.body);
     if (def.rules && def.rules.length > 0) {
       for (const rule of def.rules) {
         parts.push(`---\n## Rule: ${rule.name}\n\n${rule.content}`);
       }
     }
+    if (parts.length === 0) return this.fail(`Skill "${skillId}" has no content.`);
 
-    if (parts.length === 0) {
-      return this.fail(`Skill "${skillId}" has no content.`);
-    }
-
+    const resources = (def.resources || [])
+      .map((resource) => `- ${resource.path} (${resource.kind}, ${resource.size} bytes)`)
+      .join('\n');
+    const header = [
+      `Skill: ${def.id}`,
+      def.description,
+      resources
+        ? `Resources (read on demand with readSkillResource):\n${resources}`
+        : 'Resources: none',
+    ].join('\n\n');
     this.logger.log(`Loaded skill content: ${skillId} (${parts.join('').length} chars)`);
-    return this.ok(parts.join('\n\n'));
+    return this.ok(`${header}\n\n---\n\n${parts.join('\n\n')}`);
   }
 }

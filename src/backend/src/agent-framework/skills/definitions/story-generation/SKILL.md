@@ -1,33 +1,35 @@
 ---
-name: 故事生成
+name: story-generation
 description: 生成适合年龄的教育故事
-triggers:
-  - 故事
-  - 讲故事
-  - 听故事
-  - story
-variables:
-  - name: topic
-    type: string
-    required: true
-    description: 故事主题
-  - name: characterCount
-    type: number
-    required: false
-    defaultValue: 2
-    description: 角色数量
-  - name: wordCount
-    type: number
-    required: false
-    defaultValue: 200
-    description: 字数
-  - name: ageGroup
-    type: string
-    required: true
-    description: 年龄组
-ageGroups:
-  - "3-4"
-  - "5-6"
+metadata:
+  lingxi:
+    triggers:
+      - 故事
+      - 讲故事
+      - 听故事
+      - story
+    variables:
+      - name: topic
+        type: string
+        required: true
+        description: 故事主题
+      - name: characterCount
+        type: number
+        required: false
+        defaultValue: 2
+        description: 角色数量
+      - name: wordCount
+        type: number
+        required: false
+        defaultValue: 200
+        description: 字数
+      - name: ageGroup
+        type: string
+        required: true
+        description: 年龄组
+    ageGroups:
+      - "3-4"
+      - "5-6"
 ---
 
 # 故事生成

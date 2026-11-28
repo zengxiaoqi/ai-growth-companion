@@ -17,6 +17,8 @@ export interface ToolExecutionContext {
   conversationId: string;
   /** Additional context from the calling agent */
   extra: Record<string, any>;
+  /** Cancellation signal owned by the calling agent/task. */
+  abortSignal?: AbortSignal;
 }
 
 /** Standard tool result envelope */

@@ -157,7 +157,8 @@ export class WriteFileTool extends BaseTool<WriteFileArgs> {
     requiresAgeGroup: false,
   };
 
-  async execute(args: WriteFileArgs, _context: ToolExecutionContext): Promise<ToolResult> {
+  async execute(args: WriteFileArgs, context: ToolExecutionContext): Promise<ToolResult> {
+    context.abortSignal?.throwIfAborted();
     const filePath = this.toText(args?.path);
     if (!filePath) return this.fail('path is required');
 
@@ -182,12 +183,15 @@ export class WriteFileTool extends BaseTool<WriteFileArgs> {
         await fs.mkdir(path.dirname(resolved), { recursive: true });
       }
 
+      context.abortSignal?.throwIfAborted();
       await fs.writeFile(resolved, content, 'utf-8');
+      context.abortSignal?.throwIfAborted();
       const size = Buffer.byteLength(content, 'utf-8');
 
       this.logger.log(`Wrote ${size} bytes to ${resolved}`);
       return this.ok({ path: resolved, size });
     } catch (error: unknown) {
+      if ((error as any)?.name === 'AbortError' || context.abortSignal?.aborted) throw error;
       return this.fail(`Write failed: ${error instanceof Error ? error.message : 'unknown'}`);
     }
   }

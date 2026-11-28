@@ -137,6 +137,7 @@ export const childCompanionDefinition: AgentDefinition = {
     'generateQuiz',
     'recordLearning',
     'loadSkill',
+    'readSkillResource',
     'playMusic',
   ],
 

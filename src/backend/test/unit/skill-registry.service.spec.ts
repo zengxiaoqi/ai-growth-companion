@@ -1,7 +1,8 @@
 import * as path from 'path';
 import { loadSkillsFromDirectory } from '../../src/agent-framework/skills/markdown-skill-loader';
+import { SkillRegistryService } from '../../src/agent-framework/skills/skill-registry.service';
 import { SkillExecutor } from '../../src/agent-framework/skills/skill-executor';
-import { videoGeneratorDefinition } from '../../src/agent-framework/agents/definitions/video-generator.agent';
+import { courseDesignerDefinition } from '../../src/agent-framework/agents/definitions/course-designer.agent';
 
 describe('Remotion skill registration', () => {
   const logger = {
@@ -13,7 +14,7 @@ describe('Remotion skill registration', () => {
     jest.clearAllMocks();
   });
 
-  it('loads remotion-video-creation from the rules skill directory without enqueue skill override', () => {
+  it('loads and renders remotion-video-creation from the rules skill directory', async () => {
     const repoSkillsDir = path.resolve(process.cwd(), '../../skills');
     const definitions = loadSkillsFromDirectory(repoSkillsDir, logger);
 
@@ -22,22 +23,25 @@ describe('Remotion skill registration', () => {
     );
     expect(remotionSkills).toHaveLength(1);
 
-    const remotionSkill = remotionSkills[0];
-    expect(path.normalize(remotionSkill.sourceDir || '')).toBe(
+    const registry = new SkillRegistryService();
+    await registry.loadSkillDirectories([{ path: repoSkillsDir, origin: 'test', priority: 0 }]);
+    const remotionSkill = registry.get('remotion-video-creation')!;
+    expect(path.normalize(remotionSkill.definition.sourceDir || '')).toBe(
       path.normalize(path.join(repoSkillsDir, 'remotion-video-creation')),
     );
-    expect(remotionSkill.rules?.map((rule) => rule.name)).toEqual(
-      expect.arrayContaining(['assets.md', 'images.md', 'compositions.md']),
+    expect(remotionSkill.definition.resources?.map((resource) => resource.path)).toEqual(
+      expect.arrayContaining(['rules/assets.md', 'rules/images.md', 'rules/compositions.md']),
     );
 
-    const rendered = new SkillExecutor().renderSkillForPrompt(remotionSkill);
+    remotionSkill.ensureContentLoaded?.();
+    const rendered = new SkillExecutor().renderSkillForPrompt(remotionSkill.definition);
     expect(rendered).toContain('<Img');
     expect(rendered).toContain('staticFile');
     expect(rendered).toContain('Importing assets in Remotion');
   });
 
-  it('keeps video-generator pointed at the Remotion rules skill only', () => {
-    expect(videoGeneratorDefinition.allowedSkills).toContain('remotion-video-creation');
-    expect(videoGeneratorDefinition.allowedSkills).not.toContain('remotion-video-creation-agent');
+  it('keeps course-designer pointed at the Remotion rules skill only', () => {
+    expect(courseDesignerDefinition.allowedSkills).toContain('remotion-video-creation');
+    expect(courseDesignerDefinition.allowedSkills).not.toContain('remotion-video-creation-agent');
   });
 });

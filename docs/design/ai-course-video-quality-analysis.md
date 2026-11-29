@@ -370,7 +370,7 @@ agent-remotion 的方向没有错，问题是它目前投入产出比最差，�
 
 - 队列的长时间稳定性：重试、缓存命中、并发与断点续跑只跑了单条链路。
 - 有美术资产的路径（固定 IP 角色、透明背景主体、配乐）未接入；本轮 QA blocker 里有相当一部分（手、五角星、兔子等主体缺失）只能靠资产根治，emoji 词表只能缓解。
-- agent-remotion 引擎未实跑；dynamic-remotion 未成功出片。
+- agent-remotion 引擎未实跑。（dynamic-remotion 已在第二轮复测中成功出片，见下节。）
 
 ### 暂缓项（以及原因）
 
@@ -407,10 +407,48 @@ agent-remotion 的方向没有错，问题是它目前投入产出比最差，�
 
 未处理：`math.shape-builder` 参数为空时画成圆/三角/方形。这是该模板自身的参数推导问题，与 `action.*` 无关，留作下一步。
 
-另外两个与本批修复无关、但在验证中发现的问题：
+另外两个与本批修复无关、但在验证中发现的问题（均已在 2026-11-29 提交修复）：
 
-- 已提交的 `remotion-render.service.ts`（来自 `ee56bb3`）调用 `textToSpeechWithTiming` 时传了 4 个参数，只有工作区里尚未提交的 `voice.service.ts` 支持第 4 个参数。干净检出时后端编译不过，需要尽快提交或回退这两个 voice 文件。
-- `test/smoke.spec.ts` 在 Windows 上稳定失败于 `afterAll` 删除临时数据库（EBUSY，文件仍被占用），2 个用例本身通过。在干净的 HEAD 上同样复现，与本批改动无关。
+- 已提交的 `remotion-render.service.ts`（来自 `ee56bb3`）调用 `textToSpeechWithTiming` 时传了 4 个参数，只有工作区里尚未提交的 `voice.service.ts` 支持第 4 个参数。干净检出时后端编译不过，需要尽快提交或回退这两个 voice 文件。（已提交 voice 改动，`tsc --noEmit` 通过。）
+- `test/smoke.spec.ts` 在 Windows 上稳定失败于 `afterAll` 删除临时数据库（EBUSY，文件仍被占用），2 个用例本身通过。在干净的 HEAD 上同样复现，与本批改动无关。（已改为 `rmSync` 重试并容忍 EBUSY/EPERM，`npm run test:smoke` 2/2 通过。）
+
+### 复测（2026-11-29 第二轮，真实 LLM + 真实渲染）
+
+环境：sensenova-6.8-flash、真实 Edge TTS、本机 Remotion 720p，代码为 `89dbcb9` 之后的 HEAD。用一节新生成的社交课「在幼儿园学会分享」（content 85，6 幕分镜，自评审 89 分）跑了两条链路：任务 52（engine=auto，引擎顺序 `dynamic-remotion → remotion`）与任务 53（强制 `dynamic-remotion`）。
+
+| 环节 | 任务 52 | 任务 53 |
+| --- | --- | --- |
+| preflight | 通过（0 错误） | 通过（0 错误）——**第二批修复生效** |
+| 渲染 | 完成，6 幕，产出 mp4 | 完成，6 幕，产出 mp4——**dynamic-remotion 能出片了** |
+| QA 首轮 | 37 分 / 25 issues / 7 blocker | 45 分 / 21 issues / 7 blocker |
+| 参数修复轮 | 重渲 34 分，低于原片被弃 | 未触发 |
+| 门禁 | block（未交付） | block（未交付） |
+
+结论：**「能不能出片」= 能；「质检能不能过线」= 还不能。** 两片失败点高度一致，且与主题无关：
+
+| 模板 | 出现幕数（52/53） | 得分 | 现象 |
+| --- | --- | --- | --- |
+| `language.story-scene` | 5/2 | 20–38 | 画面只有默认蓝色圆脸 + 树 + 房子，旁白讲的小熊/小兔/积木/小汽车/滑梯全部缺席（blocker） |
+| `action.compare` | 0/1 | 35 | 两张"一个人玩 / 一起玩"纯文字对比卡，无角色无道具（blocker） |
+| `action.steps` | 0/1 | 35 | 四张步骤卡只有编号和动词，无滑梯、无小兔小熊（blocker） |
+| `action.classify` | 0/1 | 55 | 苹果/饼干分篮正确，但旁白里的小狗/小熊/小兔未出现 |
+| `action.recap` | 1/1 | 68/82 | 小熊 + 勾选清单正常；"指定屏幕文字"未显示、条目无图形（major） |
+
+**根因 1（主因）：原生模板遮蔽了已经推导出的舞台演出。** `buildDynamicSceneProps` 确实为这些幕推导出了 interaction/props/sceneGraph（日志：场景 2–5「演出有 N 个动作无法串演…只播 handover/slide」，说明动作模型存在），但 `SceneLayer` 的渲染顺序是 `hasNativeTemplate ? NativeTemplateStage : figure/3d/vector/puppet/ActionStage/graph`（`video-generation-agent.service.ts` 约 5480 行），只要分镜给了任何已知模板 ID，Puppet2D/VectorPerformanceStage/SceneGraphStage 一律不执行。推导层与渲染层各自完整，但从未接通。
+
+**根因 2：`language.story-scene` 的参数无人补。** 该模板的三个参数（`bgType/characters/items`）全部 `required: false`，分镜模型给了 `params: {}` 也能通过 sanitize（只有 `action.*` 做了参数校验）；渲染端 `params.characters ?? [data.emoji || "boy"]`、`params.items ?? ["tree","house"]`，于是必然落到"默认圆脸 + 树 + 房子"。抽帧证据：`storage/qa/53/round-0/scene-1/frame-01.png`。
+
+**根因 3：`action.*` 的主体推导只看 sceneGraph，不看演员。** `normalizeActionParams` 的 `subjectHints` 取 sceneGraph 节点标签：compare 拿到概念词"一个人玩/一起玩"（无 emoji），steps 拿到动词（无 emoji），classify 拿到"苹果/饼干"而 `performance.actors` 里的小狗/小熊/小兔没有进入 params。质检 prompt 要求"旁白主体必须在画面里"，这些幕就整片变成 blocker。
+
+本批已确认生效：preflight 放行（两个任务均无 preflight 错误）、recap 的 sceneGraph 主体派生（任务 53 第 6 幕画出小熊，82 分）、`RENDERED_QA_VERSION` 失效旧结论。本轮**未覆盖**：补充页相关修复（两条链路都只渲染了 6 幕分镜，没有走 TopicVideo 的补充页）、`action.show/count` 的 emoji 词表（本节未选用这两个模板）。
+
+建议的下一步（按最小改动优先）：
+
+1. **模板无有效参数时不要走原生模板**：`language.story-scene` 参数为空（或只有 `bgType`）时退回 interaction/world 舞台。判定只加在 `hasNativeTemplate` 一处，可开关回滚；本课日志已证明 5 幕都有可执行的 interaction，直接能补上"小熊/小兔/滑梯"。
+2. **渲染期统一补参**：`ActionScene` 目前只把 `title` 传给 `normalizeActionParams`；应把 `sceneGraph` 标签、`performance.actors`、`props` 一并作为 `subjectHints`，让 compare/steps 拿到真实演员和道具，而不是概念词。
+3. 模板参数契约：对"画面主体靠参数"的模板（story-scene、compare、steps）把主体设成必填，或把参数补全放进分镜 sanitize，与 `action.*` 一致。
+
+复测产物：`storage/qa/52/round-{0,1}/`、`storage/qa/53/round-0/`（verdict + 抽帧），成片在 `src/backend/storage/lesson-videos/`（均 gitignored）。
 
 ---
 

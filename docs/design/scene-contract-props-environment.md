@@ -1,205 +1,266 @@
-# 场景契约扩展方案：道具状态、位置关系、数量、时段与编号轨道
+# 场景契约扩展方案：道具状态、承载关系、数量、时段与编号轨道（不写死版）
 
-> 状态：方案稿，未实施。
+> 状态：方案稿 v2，未实施。替代 v1（`15eb4d7`）。
 > 依据：第四轮复测（任务 57/58，`b8687d2`）的 QA verdict（`storage/qa/57`、`storage/qa/58`），以及当前代码阅读。
-> 关联：`docs/design/ai-course-video-quality-analysis.md` §七（复测记录），本文是其中"F 类问题"的单独方案。
+> 关联：`docs/design/ai-course-video-quality-analysis.md` §七（复测记录）。本文处理其中的"F 类"契约缺口，并返工 `b8687d2`。
+
+## 〇、硬约束：不写死
+
+v1 里写死了这些东西：承载物名词表（树、桌子、绘本、篮子、夜空）、按物品列的资产清单、"手"的特例、夜晚关键词正则、"X 上的 Y"句式正则。`b8687d2` 也往模板词表里补了词。v2 全部去掉，并把规则写成可检查的约束：
+
+1. **不新增任何名词表、关键词表、句式表**。代码里不出现"某个具体物品/场景/主题叫什么"的中文字面量。提示词文本不受此限。
+2. **只允许两类枚举**：
+   - **画法**：渲染器会的几何操作或布局方式，比如 `split`、`container`、`night`。它们和主题无关，和现有的 `GRAPH_SIGNS`、`ACTION_MODES` 是同一种东西。
+   - **语法常量**：阿拉伯数字和中文数字的写法。这是数字的书写系统，和课程内容无关。
+3. **语义由分镜显式声明，后端只核对引用**。后端不从旁白里"猜"时段、数量和位置；能核对的，只核对分镜声明和旁白原文能否逐字对上。
+4. **图形相关的参数从实际画出来的图上计算**。挂点、部位位置从道具图的 alpha 通道计算，不手填坐标，也不按物品名配坐标。
+
+**守卫测试**：新增单测，扫描本方案新增和改动的契约文件（`stage/*`、`video/scene-contract*.ts`、`native-template-fit.ts`），断言除注释外没有中文字面量。白名单只有数字写法常量。这条约束写成测试，是为了让以后的改动也被它约束。
 
 ## 一、为什么要做
 
-第四轮复测里，preflight 和 arbiter 都已经在真实链路生效，分数从 37/45 升到 61/56（修复轮 61），但离 70 的门槛还差一截。QA 的 blocker 分成两种：
-
-- 一种是小修能解决的：字形缺失、人物被画成狼、字幕压字、模板和旁白语义不符。这些在主文档里另行处理。
-- 另一种是**分镜根本没法表达、渲染器根本没法画**的东西。修复轮对这些无能为力：58 号修复前后，这几条 blocker 原样保留。
-
-第二种就是本方案要解决的问题：
+第四轮复测里，preflight 和 arbiter 都已经在真实链路生效，分数从 37/45 升到 61/56（修复轮 61），离 70 分的门槛还有差距。下面这些 blocker 是分镜写不出来、渲染器也画不出来的，修复轮前后原样保留：
 
 | 任务/幕 | QA blocker（摘要） | 缺的能力 |
 | --- | --- | --- |
-| 57-5 | 旁白"苹果切成四份，你一块我一块"，画面是一整个苹果 | 道具**状态**（切成 N 份） |
-| 57-4 | 旁白"绘本里的小鸭子在游泳"，小鸭被画在绘本外的池塘里，绘本合着 | **位置关系**（在书里）+ 状态（翻开） |
-| 58-3 | "树上的苹果"，苹果摆在草地上，没有树 | **位置关系**（在树上） |
-| 58-5 | "夜晚的天空中有小星星"，画面是白天、太阳、草地 | **时段**（夜晚） |
-| 58-6 | "五只小鸭、五个苹果"各画 1 个；"五根手指"画成 ☝️ | **数量** + 手指手势 |
-| 58-1 | "一只手有五根手指"，画面没有手 | 手指计数图形 |
-| 58-4 | "格子上的数字 1、2、3、4、5"，五个格子都是空的 | **编号轨道** |
+| 57-5 | 旁白说"苹果切成四份"，画面是一整个苹果 | 道具状态（切分） |
+| 57-4 | "绘本里的小鸭子"，小鸭画在绘本外面，绘本是合着的 | 承载关系（在里面）+ 状态（翻开） |
+| 58-3 | "树上的苹果"，苹果摆在草地上，画面里没有树 | 承载关系（在上面） |
+| 58-5 | "夜晚的天空中有小星星"，画面却是白天 | 时段 |
+| 58-6 | "五只小鸭、五个苹果"各只画了 1 个；"五根手指"画成 ☝️ | 数量、部位计数 |
+| 58-1 | "一只手有五根手指"，画面里没有手 | 部位计数 |
+| 58-4 | "格子上的数字 1、2、3、4、5"，五个格子都是空的 | 编号轨道 |
 
-7 个 blocker 中，58 号就占了 6 个，这是数学课过线绕不开的部分。
+## 二、现状
 
-## 二、现状：契约里没有这些字段
-
-契约分三层：LLM 分镜 → 后端归一化 → 渲染器 props。下表列出现有字段和缺口。
-
-| 能力 | 分镜层 | 后端归一化 | 渲染层 | 结论 |
-| --- | --- | --- | --- | --- |
-| 道具状态 | `props[]` 只有 `name/place/heightRatio/holder`（提示词见 `generate-video-content.ts` 约 L307） | `DeclaredProp` 只有 `{id,label,heightRatio,place,holder}`（`video/prop-contract.ts` L31-39），不认识的字段直接丢 | `prop-glyph.tsx` 只画单一图形 | 三层都没有 |
-| 位置关系 | `place: hand/floor/worn`，提示词写明"暂只支持 hand 与 floor" | `PROP_PLACES` 是封闭集合（L25） | Puppet2D 的 `PuppetCarry`（手持）与 `props[]`（落地） | 没有 on/in/anchor |
-| 时段/天空 | 无字段 | 夜晚只是 venue 的一个取值，靠关键词检测（`scene-venue.ts` `SPOKEN_HABITAT` 里的夜晚/月光/星空/天黑），并且和森林、草地互斥 | **已有零件**：`themes.ts` 的 `night` 主题（`moon-stars`）、`ParallaxBackground` 画星星和月亮、`StorySceneScene` 的 `bgType: day/night`、`venue-recipes.ts` 的 night 配方 | 只差契约字段和传递 |
-| 数量 | 无字段 | 无 | `action.count` 画 N 个同款 emoji（上限 10）；`math.counting-objects` 有 `targetCount`；`action.recap` 的 `points` 是 `string[]`，整幕只用 `subjects[0]` 一个图标 | 只有专用模板认数量，普通道具和回顾不认 |
-| 手指计数 | 无 | 无 | 只有词表映射 `手指: ☝️`（`emoji-lexicon.ts` L32），没有手形渲染 | 没有 |
-| 编号轨道 | 无 | 无 | `math.number-line` 是数轴跳跃（`startNum/endNum/highlightNum/character/hopSequence`），不是带数字的格子；action.* 的 9 种模式里没有轨道 | 没有 |
-
-另外有两处同步成本，设计时必须算进去：
-
-1. **提示词有三份**：`generate-video-content.ts`、`quick-video.service.ts`（L234-274）、`generate-course-pack.ts`（L411-467）各写了一份 props 契约。
-2. **类型有两份**：`video-generation-agent.service.ts` 约 L1740-1900 用模板字符串手抄了一份 `GeneratedScene`，写进生成的 `GeneratedLesson.tsx`。之前已经出过两次事故：漏抄 `point`（TS2367）和漏抄 `partner`（TS2339），都让 dynamic-remotion 整条引擎放弃。新字段必须两边同时加。
-
-## 三、设计原则
-
-沿用现有契约已经验证过的做法，不另起一套：
-
-1. **只用封闭集合**。状态、位置、时段都是枚举，数量是 1-10 的整数。不让 LLM 写坐标、帧数或比例；理由和 `GRAPH_SWELLS` 只有 grow/shrink 一样：一旦允许自由数值，画面就会失控。
-2. **宽容读、严格出**。沿用 `normalizeDeclaredProps` 的风格：中英文别名都接受，非法值丢弃或回落默认值，不猜。
-3. **渲染端是唯一来源**。纯 TS 契约写在 `src/video-remotion/src/stage/`，通过 `npm run sync:three-stage` 的 `PURE_STAGE_FILES` 拷贝给后端，保证"后端放行 == 渲染端能画"。
-4. **缺字段时行为与旧版逐像素一致**。老分镜和老缓存任务重渲不能变。
-5. **有开关可回滚**。新增 `SCENE_CONTRACT_V2`（默认 off，灰度后改 on），关掉后完全回到现有行为。
-6. **先改 dynamic-remotion 链路**。TopicVideo 和 agent-remotion 暂不跟进，在第六节列为后续。
-
-## 四、契约设计
-
-### 4.1 场景环境：`setting`
-
-```jsonc
-"setting": {
-  "timeOfDay": "day | dusk | night",   // 缺省 day
-  "sky": "clear | cloudy | rainy"      // 可选，缺省 clear
-}
-```
-
-- **和 venue 正交**。venue 回答"在哪"，timeOfDay 回答"什么时候"，所以"森林里的夜晚"可以表达。`scene-venue.ts` 里的 `night` venue 保留为兼容读：命中后改写成 `{venue: lessonVenue, timeOfDay: night}`。
-- **继承规则和 venue 一致**：没有线索的幕继承上一幕，避免"白天 → 夜晚 → 白天"来回跳。
-- **渲染映射**：
-  - action.* 路径：`timeOfDay=night` 时用 night 主题的天空和配色，地面层保留本幕 venue 的类型，配色压暗。需要在 `themes.ts` 加 `applyTimeOfDay(theme, tod)`，返回派生主题。
-  - Puppet2D/WorldLayer：给 `venue-recipes.ts` 的天空层加 tod 参数，复用 `NIGHT_SKY`。
-  - math.* 模板：`counting-objects` 等用的是纯色背景（`data.bgColor`），夜晚时换深色背景并叠星点。文字颜色跟主题的 `ink` 走，保证可读。
-- **确定性补全**：旁白或画面描述出现"夜晚/晚上/星空/月亮出来/天黑"，并且分镜没写 setting 时，后端补上 `night`，打 info 日志。这一步只补 night，不从"星星"一词推断，因为"五角星"会误判。
-
-### 4.2 道具状态：`props[].state`
-
-```jsonc
-{ "name": "苹果", "place": "floor", "state": "split", "pieces": 4, "stateFrom": 1 }
-{ "name": "绘本", "place": "floor", "state": "open", "shows": "小鸭子" }
-```
-
-| state | 附加字段 | 画法 | 首批资产 |
+| 能力 | 分镜层 | 后端 | 渲染层 |
 | --- | --- | --- | --- |
-| `whole`（缺省） | — | 现状 | — |
-| `split` | `pieces` 2-8 | 图形按扇区或块切开，块之间留缝，可以分发到 holder | 苹果、蛋糕、饼干、披萨、西瓜（扇区切分适用于所有圆形食物） |
-| `open` | `shows`（≤6 字，名词） | 书、盒子、篮子打开，`shows` 的图标画在内页或开口里 | 绘本、礼物盒、篮子 |
-| `empty` / `full` | — | 容器内容的有无 | 杯子、篮子、盘子 |
+| 道具状态 | `props[]` 只有 `name/place/heightRatio/holder` | `DeclaredProp`（`video/prop-contract.ts` L31-39），认不出的字段直接丢掉 | `prop-glyph.tsx` 只画整个道具 |
+| 承载关系 | `place: hand/floor/worn`，提示词写了"暂只支持 hand 与 floor" | `PROP_PLACES` 是封闭集合 | 只能手持或放在地上 |
+| 时段 | 无 | 夜晚是 venue 的一种取值，靠 `scene-venue.ts` 的 `SPOKEN_HABITAT` 关键词识别 | 已有零件：`themes.ts` 的 night 主题（moon-stars）、`ParallaxBackground` 的星空、`venue-recipes.ts` 的 night 配方 |
+| 数量 | 无 | 无 | 只有 `action.count`、`math.counting-objects` 认数量；`action.recap` 整幕只用一个图标 |
+| 部位计数 | 无 | 无 | 只有词表映射 `手指: ☝️` |
+| 编号轨道 | 无 | 无 | `math.number-line` 是数轴，不是格子 |
 
-- `stateFrom`：从第几个 beat（句子序号）开始切换状态。比如"先是一整个，切开以后……"就从整个变成切开。缺省为从头就是这个状态。只允许一次切换，不做多段动画。
-- **资产策略**：`split` 用通用的扇区或网格切分算法，作用在任意圆形或方形道具的 SVG 上，不需要每种食物各做一套切开图。`open` 需要专门资产（书、盒、篮），首批 3 个，其它道具声明 `open` 时回落到 `whole` 并打 warn。
-- **emoji 道具不能切**。道具只有 emoji、没有 SVG 时，`split` 退化为"N 个小号同款图标排成一圈"，并在日志里记为降级。
+可以直接复用的基础设施：
 
-### 4.3 位置关系：`props[].place` 扩展 + `anchor`
+- **按任意名字生成道具图**：`prop-resolver.ts` 的解析顺序是内置 → 素材库 → 现场生成 → 占位件；`asset-gen.service.ts` 会把生成的 SVG 光栅化。
+- **alpha 测量**：`measureContentBox`（`asset-gen.service.ts` L234）从像素里量出内容包围盒。本方案的挂点和部位计算，就是在这一步多算几个几何量。
+- **纯 TS 契约同步到后端**：`npm run sync:three-stage` 的 `PURE_STAGE_FILES`。
 
-```jsonc
-{ "name": "苹果", "place": "on", "anchor": "苹果树", "count": 5 }
-{ "name": "小鸭子", "place": "in", "anchor": "绘本" }
-```
+同步成本（实施时必须一起改）：
 
-- `place` 新增 `on`、`in`、`beside`，保留现有的 `hand`、`floor`、`worn`。
-- `anchor` 指向同幕另一个道具的 name，或指向一个内置**承载物**：
-  - 树（苹果树、大树）：树冠上有 3-8 个挂点。
-  - 桌子：桌面有一排放置位。
-  - 绘本：只有在 `open` 状态下才有内页插图位。
-  - 篮子、盘子、盒子：开口内有堆叠位。
-  - 夜空：只在 `timeOfDay=night` 时可用，天空区域有随机但确定的散布位。
-- **挂点（slot）由承载物资产定义**，和 `prop-art.ts` 的 `anchorX/anchorY` 同一种做法：每个承载物附带一组归一化坐标，渲染时按 count 取前 N 个。LLM 只写"在哪个承载物上"，不写坐标。
-- **校验**：anchor 找不到时，如果它是内置承载物名就自动补一个承载物道具，否则把 place 降为 floor，并写一条 coverage 问题（见 §五）。
-- 道具上限 `MAX_PROPS_PER_SCENE=3` 不变，自动补进来的承载物计入上限。
+- 提示词有三份：`generate-video-content.ts`、`quick-video.service.ts`、`generate-course-pack.ts`。
+- `video-generation-agent.service.ts` 里有一份手抄的 `GeneratedScene` 类型。之前漏抄 `point`、`partner` 时，曾让 dynamic-remotion 整条引擎放弃。
 
-### 4.4 数量：`props[].count`
+## 三、契约设计
+
+### 3.1 时段：`setting`（每幕必填）
 
 ```jsonc
-{ "name": "小鸭", "place": "floor", "count": 5 }
+"setting": { "timeOfDay": "day | dusk | night" }
 ```
 
-- 整数 1-10，缺省 1。
-- **普通道具**：floor 按一排或两排排开（复用 `CountLayout` 的排布算法，抽成 `stage/count-layout.ts` 纯函数，两边共用）；on/in 按承载物的挂点排；hand 上限 3，超过时改为 floor，避免一只手里塞五个苹果。
-- **action.recap 的 points 升级**：`points: string[]` 改为 `Array<string | {text, emoji?, count?}>`，读的时候兼容字符串。每条回顾带自己的图标和数量，"五只小鸭"画 5 个 🦆（≤5 时单行小号）。这一项改的是 `action-params.ts`，属于纯契约，会自动同步到后端。
-- **数量和旁白对齐**：旁白里的"数字/中文数字 + 量词 + 名词"（五只小鸭、5 个苹果、四份）在后端用确定性正则抽出来，和 `count`/`pieces` 比对，见 §五。
+- **必填，不推断**。分镜缺这个字段或取值非法时，生成阶段把它写进重试反馈（`formatCoverageFeedback`）。三次都没写，就按 `day` 处理并打 warn。后端不读旁白里的任何词。
+- **和 venue 无关**。venue 决定"在哪"，timeOfDay 决定"什么时候"，所以"森林里的夜晚"能够表达。
+- **渲染**：
+  - action.* 路径：`themes.ts` 新增 `applyTimeOfDay(theme, tod)`，输出派生主题。天空换成 moon-stars 或 sunset，各层颜色按统一的明度系数压暗，`ink` 随之调整。这是对颜色的通用变换，不为每个主题手写夜间版本。
+  - Puppet2D/WorldLayer：配方的天空层接收 tod 参数。
+  - math.* 模板：用同一个变换函数处理 `bgColor` 和文字颜色。
+- **兼容老分镜**：没有 `setting` 的老分镜维持现状（venue 关键词识别）。`SPOKEN_HABITAT` 里的 night 词条只保留给老分镜用，不再扩充。新分镜走声明路径，不经过它。
 
-### 4.5 手指计数：内置道具 `hand`
+### 3.2 道具状态：`props[].state`
 
-- 新增内置矢量道具 `hand`，参数 `fingers: 0-5`，按顺序伸指，支持逐指 reveal：每念一个数伸一根，时间点复用 `actionAnchors` 的逐字时间轴。
-- 词表层面：`手指` 不再映射 ☝️，改为映射内置 `hand` 道具；只出现单个"手指"、没有数量时仍然伸 1 根。词表改动属于小修，列在主文档里。
-- 分镜写 `{ "name": "手", "count": 5 }` 或 `{ "name": "手指", "count": 5 }` 时，都归一化成 `hand(fingers=5)`。这是 `hand` 唯一的特殊规则。
+```jsonc
+{ "name": "苹果", "state": "split", "pieces": 4, "stateFrom": 1 }
+{ "name": "绘本", "state": "open", "shows": "小鸭子" }
+```
 
-### 4.6 编号轨道：新动作模式 `action.track`
+| state | 参数 | 通用实现（作用在任意道具图上） |
+| --- | --- | --- |
+| `whole`（缺省） | — | 现状 |
+| `split` | `pieces` 2-8 | 以内容包围盒中心为圆心，把道具图切成 N 个扇区。每块用 SVG `clipPath` 裁出来，沿径向拉开缝隙。有 holder 时，切出的块可以分发给不同角色 |
+| `open` | `shows`：一个道具名 | **通用"容器 + 内页"拼合**：道具图压暗做底；在内容包围盒中心放一个内页面板（尺寸按包围盒比例计算）；`shows` 按普通道具名走 `prop-resolver` 解析成图，画在面板里 |
+| `empty` / `full` | `contents`（`full` 时用，一个道具名） | 和 `open` 同一套拼合，内容物堆在开口区域（见 §3.3 的 container 挂点） |
+
+- `stateFrom`：从第几句旁白开始切换状态（只切换一次）。缺省表示从头就是这个状态。
+- **没有按物品准备的素材**。苹果和蛋糕走同一个扇区切分；绘本和礼物盒走同一套容器拼合。代价是切开后看不到果肉这类细节，这是通用方案的上限，在 §六说明。
+- **只有 emoji 的道具**没有矢量轮廓，`split` 会降级成"N 个小号同款图标围成一圈"，并记为降级。
+
+### 3.3 承载关系：`place: on | in` + `anchor` + 承载方的 `affords`
+
+```jsonc
+"props": [
+  { "name": "苹果树", "affords": "canopy" },
+  { "name": "苹果", "place": "on", "anchor": "苹果树", "count": 5 },
+  { "name": "绘本", "state": "open", "affords": "page" },
+  { "name": "小鸭子", "place": "in", "anchor": "绘本" }
+]
+```
+
+- **任何道具都可以做承载方**，只要声明 `affords`。它的取值是几何类别，不是名词：
+
+| affords | 挂点怎么算（在承载方道具图的 alpha 通道上） |
+| --- | --- |
+| `surface` | 沿内容包围盒的顶边轮廓（每一列最上方的不透明像素）等距取点，被承载物"站"在这些点上 |
+| `container` | 在包围盒上半部的不透明区域里，按行优先网格取点，被承载物"装"在里面 |
+| `canopy` | 在上半部最大的连通不透明区域内做泊松盘采样（种子固定，结果确定），被承载物"挂"在这些点上 |
+| `page` | 必须配合 `state: open`，挂点就是 §3.2 内页面板的网格 |
+| `sky` | 不对应道具，是场景级承载方：只要写 `anchor: "@sky"`，就在天空区域（地平线以上）做泊松盘采样 |
+
+- **计算时机**：装配阶段，和 `measureContentBox` 在同一次光栅化里完成，输出 `art.slots: [{x, y}]`（画布内的归一化坐标）。渲染端只负责摆放，是纯函数，结果确定。
+- **校验**（只看结构，不看语义）：
+  - `anchor` 必须是本幕另一个道具的 `name`，或者是 `@sky`。
+  - 被引用的道具必须声明了 `affords`。
+  - 不满足时把 `place` 降为 `floor`，并写入覆盖问题（§四），交给生成阶段重试。
+- **降级**：光栅化失败，或者算出的挂点少于 `count`，就按包围盒做均匀网格。日志里记成 `slots-fallback`，让 QA 抽帧可以对上原因。
+- 数量上限不变（`MAX_PROPS_PER_SCENE=3`）。承载方也是一个普通道具，计入上限。
+
+### 3.4 数量：`props[].count`
+
+```jsonc
+{ "name": "小鸭", "count": 5 }
+```
+
+- 整数，1-10，缺省 1。
+- **排布**：
+  - `floor`：用 `CountLayout` 现有的排布算法（一行或两行）。这段算法抽成 `stage/count-layout.ts`，两端共用。
+  - `on/in`：放在承载方前 N 个挂点上。
+  - `hand`：最多 3 个，超过时降为 `floor`。
+- **回顾页的条目也带数量**：`action.recap` 的 `points` 从 `string[]` 改成 `Array<string | {text, prop?, count?}>`，读的时候兼容老格式。条目里的 `prop` 按道具名解析成图，画 `count` 个。
+
+### 3.5 部位计数：`props[].parts`（取代"手"的特例）
+
+```jsonc
+{ "name": "小手", "parts": 5 }
+{ "name": "五角星", "parts": 5 }
+```
+
+- **含义**：给道具上的 N 个部位依次标号。手指、星星的角、花瓣，都是同一条规则。
+- **部位位置从图上计算**：
+  1. 在 alpha 通道上取外轮廓，算凸包。
+  2. 在凸包顶点里，按"离内容中心的距离"挑出最突出的 N 个尖端，相邻尖端之间要求最小角距。
+  3. 按方位角排序。
+  4. 输出 `art.parts: [{x, y}]`。
+- **渲染**：在每个部位旁画一个编号圆章（1…N），时间点按逐字时间轴对齐：念到第几个数，就亮第几个圆章。没有时间轴时，在本幕时长里均分。
+- **生成图的提示**：道具声明了 `parts` 时，`prop-resolver` 生成图片的提示词会要求"部位张开、彼此分离"（比如五指张开），保证凸包算法能找到尖端。这是对所有 `parts` 道具一视同仁的通用要求，不针对手。
+- **降级**：找到的尖端少于 N 个时，圆章改为沿轮廓等距排列，记为 `parts-fallback`。
+- **"手"不做任何特殊处理**。`emoji-lexicon` 里 `手指 → ☝️` 的映射对新分镜不生效：声明了 `parts` 的道具一律走生成图，不走 emoji。
+
+### 3.6 编号轨道：新动作模式 `action.track`
 
 ```jsonc
 "animationTemplate": {
   "id": "action.track",
   "params": {
-    "cells": ["1", "2", "3", "4", "5"],      // 2-10 格，每格 ≤3 字
-    "runner": "青蛙",                          // 可选，跳格的角色
-    "path": [0, 1, 2, 3, 4],                  // 可选，缺省顺序跳完
-    "highlight": [3, 4]                       // 可选，强调的格子（"4 在 5 前面"）
+    "cells": ["1", "2", "3", "4", "5"],
+    "runner": "青蛙",
+    "path": [0, 1, 2, 3, 4],
+    "highlight": [3, 4]
   }
 }
 ```
 
-- 选择 action.* 的第 10 种模式，而不是给 `math.number-line` 加参数，原因有三：
-  1. action.* 已经有 2.5D 舞台、主角条、reveal 节拍和 DSL 校验，加一种布局的边际成本最低。
-  2. `normalizeActionParams` 已经同步到后端，arbiter 和 `checkActionTemplate` 都能直接复用。
-  3. 格子不只用于数学，语文的"字卡排队"、社会的"排队顺序"也能用。
-- 跳格时间轴：每跳一格对应旁白里念到的一个数，没有 TTS 时间轴时均分。
-- **58-4 的实际渲染路径还没确认**：QA 说格子是空的，但我没查这一幕最终走的是哪个模板。实施前要先查清楚，如果是 `math.number-line` 某个参数没生效，那属于小修。
+- 格子内容由分镜自由填写，最多 10 格，每格不超过 3 个字。`runner` 按道具名或角色名解析。不写死任何内容。
+- 放在 action.* 里，直接复用 2.5D 舞台、主角条、reveal 节拍，以及已经同步到后端的 `normalizeActionParams` 校验。
+- 跳格节奏：每跳一格，对应 `cells[i]` 的文字在旁白时间轴上被念到的那一帧。这是在时间轴里逐字定位分镜自己写的字符串，不是关键词表。念不到时均分。
+- **实施前要先确认 58-4 实际走的是哪条渲染路径**。如果只是 `math.number-line` 的参数没生效，就先当作小修处理。
 
-## 五、校验与覆盖审计：`scene-contract-coverage.ts`
+## 四、覆盖校验：`scene-contract-coverage.ts`
 
-参考 `scene-subject-coverage.ts`、`auditGraphNarration` 的做法，新增一个纯函数模块，在两个地方用：
+只做两类检查，都不需要语义词表：
 
-```ts
-auditSceneContract(scene, { narration, visualDescription, title }): {
-  issues: Array<{ kind: 'quantity' | 'state' | 'placement' | 'time-of-day' | 'track'; detail: string }>;
-  repairs: Array<{ kind: string; detail: string }>;   // 能确定性补上的
+| 检查 | 规则 | 不通过时 |
+| --- | --- | --- |
+| **结构完整** | `setting.timeOfDay` 必填；`anchor` 能找到对应道具；被引用的承载方声明了 `affords`；`state: open` 的 `shows` 非空；`pieces/count/parts` 在取值范围内 | 生成阶段：作为重试反馈；装配阶段：降级并打日志 |
+| **数字闭合** | 旁白里出现的每个基数（阿拉伯数字、中文数字，`2-10`），都必须等于本幕某个道具的 `count`、`pieces`、`parts`，或 `action.track` 的格数，或数量类模板参数（`count`、`targetCount`）之一。序数（"第 N"）和念出来的数数序列（"一、二、三"）不算 | 生成阶段：重试反馈，写明"旁白里的 5 没有对应的声明"；装配阶段：只记录，不修改 |
+
+- 数字识别只用数字书写系统：`0-9`、`零一二两三四五六七八九十`，序数前缀"第"，以及顿号分隔的连续序列。这是语法常量，不涉及量词表和名词表。
+- **"X 上的 Y""切成 N 份"这类语义不做正则匹配**。改为在生成重试时，让模型逐条对照自己写的旁白检查契约：重试提示里列出本幕旁白和已声明的契约，要求补全缺失的状态、承载关系和数量。最后由 QA 兜底。
+- 校验结果（`contractCoverage`）写进 `qaEvidence` 落盘。QA 失败时可以分清是"契约没写"还是"写了没画出来"。
+- **没有致命路径**。上一轮刚修掉"preflight 判死整任务"，这里不重新引入。
+
+## 五、`b8687d2` 返工：模板匹配改为显式引用
+
+### 5.1 问题
+
+`b8687d2` 修好了"整任务判死"，但它判断"模板是否匹配本幕"的依据仍然是每个模板一份的关键词正则（`TEMPLATE_TOPIC_PATTERNS`），再加上 `MATH_DOMAIN_TOPIC` 和 `SOCIAL_DOMAIN_TOPIC` 两张领域词表。那次两个误杀之所以修好，是因为我补了"快乐、数一数、一共"这几个词，下一节课换个说法还会漏。`preflightStoryboard` 里的 `templateCarriesSubject` 也有一组同类的领域正则（`/字|词|故事|…/`、`/数|加减|形状|…/`、`/情绪|朋友|…/`）。
+
+### 5.2 新规则：`templateReason`
+
+```jsonc
+"animationTemplate": {
+  "id": "science.water-cycle",
+  "params": {},
+  "templateReason": "水蒸气飞到天上变成了云"
 }
 ```
 
-| 旁白信号（确定性正则） | 期望契约 | 不一致时 |
-| --- | --- | --- |
-| `[数字/中文数字][只个颗根条朵块份]` + 名词，名词命中某个道具或 recap 条目 | 该道具 `count` 或 `pieces` 等于这个数 | 生成阶段：作为重试反馈；装配阶段：直接改 count（只改已声明的道具） |
-| 切成/分成/掰成 N 份/块/半 | 某个道具 `state=split, pieces=N` | 同上 |
-| X 上的 Y、Y 挂在 X 上、X 里的 Y、Y 在 X 里 | `Y.place=on/in, anchor=X` | 生成阶段反馈；装配阶段不猜 |
-| 夜晚/晚上/星空/天黑/月亮出来 | `setting.timeOfDay=night` | 装配阶段直接补 |
-| 格子/跳格子 + 一串数字 | `action.track` 的 cells 含这些数 | 生成阶段反馈 |
+- 分镜选用**知识模板**（画的是固定内容的模板：science.*、art.*、math.*、social.* 里不靠参数决定主体的那些）时，必须填写 `templateReason`。它是本幕旁白里的一句原文，说明这个模板画的是哪一句。
+- 哪些模板算"知识模板"，由模板注册表 `animation-templates.ts` 的元数据字段 `contentBound: true` 标记，不是代码里的一张名单。新增模板时在注册处声明即可。
+- **后端只核对引用**：`templateReason` 去掉标点后长度至少 4 个字，并且是本幕 `narration` 去掉标点后的子串。
+  - 通过：保留模板。
+  - 不通过（缺失、改写、编造）：模板让位，`reason: unquoted`。
+- **课程主题不再参与判断**。"彩虹课里的一幕讲水循环"如果旁白真的讲了水循环，模板就能保留；内容是否离题由分镜质量门和 QA 负责，不由模板词表负责。
 
-- **生成阶段**：接入 `generate-video-content.ts` 现有的覆盖反馈重试（`formatCoverageFeedback`，`MAX_ATTEMPTS=3`）。这条路径成本最低：LLM 改的是自己写的分镜。
-- **装配阶段**（`buildDynamicSceneProps`）：只做确定性补全（时段、已声明道具的数量和份数），其余写进日志，并作为 `contractCoverage` 随 `qaEvidence` 一起落盘，QA 失败时可以直接看出是"契约没写"还是"写了没画出来"。
-- **不做致命校验**。preflight 上一轮刚把"规则不一致导致整任务判死"的问题修掉，这里不再引入新的致命路径。
+### 5.3 这条规则能核对什么、不能核对什么
+
+- **能核对**：模型是否把模板挂在本幕真实存在的一句旁白上。它挡住的是"随手挂个模板"和"旁白根本没讲"这两种情况，也就是 54/55/56 那类误配的主要来源。
+- **不能核对**：引用的那句话和模板是否真的相关。比如模型在情绪脸模板上引用了"小熊带来一辆小汽车"，这条检查会放行。这类错配交给 QA 抽帧（rubric 第 1 条）兜底。
+- 这种"语义检查变弱"是有意的：关键词表会持续漏词、误杀，而且不可维护；引用核对是确定的、可解释的，失败原因能直接写进日志。
+
+### 5.4 改动清单
+
+| 位置 | 改动 |
+| --- | --- |
+| `video/native-template-fit.ts` | 删除 `TEMPLATE_TOPIC_PATTERNS`、`MATH_DOMAIN_TOPIC`、`SOCIAL_DOMAIN_TOPIC`。`checkNativeTemplateFit` 改为 `checkTemplateReason(templateId, templateReason, narration)`，返回 `ok` 或 `missing-reason`、`unquoted` |
+| `animation-templates.ts` | 模板元数据加 `contentBound`，把原词表覆盖的 14 个模板标为 true |
+| `generate-video-content.ts` | `sanitizeAnimationTemplate` 保留 `templateReason`，并用同一个函数核对，不通过就丢弃模板；三份提示词都加上 `templateReason` 的说明 |
+| `video-generation-agent.service.ts` | `auditNativeTemplateFit` 改为调用新函数。`preflightStoryboard` 里的 `templateCarriesSubject` 删掉全部领域正则，改为"知识模板 + 引用核对通过"即视为承载了主体；`action.*` 和 story-scene 维持原有的参数校验和仲裁 |
+| `native-template-arbiter.ts` | `sceneText/topic` 入参换成 `templateReason/narration` |
+| `remotion-render.service.ts` | TopicVideo 链路接入同一个函数（`b8687d2` 没覆盖这条链路） |
+| 单测 | `native-template-fit.spec.ts` 重写；`video-generation-agent.service.spec.ts` 里"彩虹课配水循环"那条用例改成"旁白没讲水循环 → 引用不到 → 让位"，"旁白讲了水循环 → 保留"另加一条；新增第〇节的守卫测试 |
+
+### 5.5 老分镜
+
+库里的老分镜没有 `templateReason`。处理方式由开关 `TEMPLATE_REASON_REQUIRED` 决定：
+
+- `off`（灰度期默认）：缺 `templateReason` 时保留模板，只打 `unverified` 日志，行为和 `b8687d2` 之前一致，不再读词表。
+- `on`：缺 `templateReason` 时让位。老课重新生成分镜后会自动带上。
+
+灰度结束后切到 `on`。两种取值下都不保留任何关键词表。
 
 ## 六、实施分期
 
-| 里程碑 | 内容 | 能消掉的 blocker（估计） | 主要改动 |
-| --- | --- | --- | --- |
-| M1 时段 + 数量 | §4.1 setting；§4.4 count 与 recap points 升级；§五里的时段和数量审计 | 58-5、58-6 的数量部分 | `themes.ts`（applyTimeOfDay）、`action-params.ts`、`stage/count-layout.ts`、`scene-venue.ts`、`prop-contract.ts`、ActionScene、CountingObjectsScene 背景、三份提示词、模板手抄类型 |
-| M2 状态 + 位置 | §4.2 split/open；§4.3 on/in/anchor 与承载物挂点；对应审计 | 57-4、57-5、58-3 | `prop-contract.ts`、`prop-resolver.ts`、`prop-art.ts`（切分算法、承载物资产和挂点）、`prop-glyph.tsx`、Puppet2D 落地道具、ActionScene 的 Glyph |
-| M3 手指 + 轨道 | §4.5 hand 道具；§4.6 action.track | 58-1、58-4、58-6 的手指部分 | 新 SVG 资产 `hand`、`action-params.ts` 新模式、ActionScene 新布局、`animation-templates.ts` 注册、提示词模板说明 |
-| M4 闭环 | 覆盖审计接入生成重试和 qaEvidence；TopicVideo 链路跟进 | 降低回归 | `scene-contract-coverage.ts`、`generate-video-content.ts`、`lesson-video-queue.service.ts`、`remotion-render.service.ts` |
+| 里程碑 | 内容 | 对应 blocker（估计） |
+| --- | --- | --- |
+| M0 返工 | §五全部内容 + 第〇节守卫测试 | 不直接涨分；去掉写死的词表，并让 TopicVideo 链路用上同一套规则 |
+| M1 时段 + 数量 | §3.1、§3.4、§四的数字闭合 | 58-5、58-6 的数量部分 |
+| M2 部位 + 轨道 | §3.5 凸包尖端、§3.6 `action.track` | 58-1、58-4、58-6 的手指部分 |
+| M3 状态 + 承载 | §3.2 扇区切分与容器拼合；§3.3 `affords` 挂点 | 57-4、57-5、58-3 |
+| M4 闭环 | 覆盖校验接入生成重试和 `qaEvidence` | 降低回归 |
 
-建议顺序是 M1 → M3 → M2。M1 几乎只是接通现有零件；M3 对数学课收益最大；M2 需要新资产和挂点数据，工作量最大。
+建议顺序：M0 → M1 → M2 → M3 → M4。M0 先做，是为了后面每一项都建立在"不写死"的规则上。M3 依赖光栅化挂点计算，风险最高，放在后面。
 
-**每个里程碑的验收方式**：
+每期的验收方式：
 
-1. 单测：归一化（非法值、别名、上限）、审计正则（数量词、切分、方位、时段）、旧分镜零差异（缺字段时 props 输出与改动前一致）。
-2. 离线回归：用任务 57/58 的库存分镜（必要时手工补上新字段）跑 `ActionPreview` 和动态合成抽帧，对照上面表里的 blocker 逐条检查。
-3. 契约检查：`npm run sync:three-stage`；后端和 video-remotion 都跑 `tsc --noEmit`；`npm run check:lesson-template`，确保手抄类型和渲染端一致。
-4. 真实复测：同一组课程（85 分享课、84 数学课），对比逐幕分数和 blocker 数。
+1. **单测**：归一化的非法值和上限；挂点、凸包在合成像素上的结果（用 `measureContentBox` 现有的测试方式）；数字闭合；缺新字段时逐像素零差异；守卫测试。
+2. **离线回归**：用任务 57/58 的库存分镜（补上新字段）抽帧，对照第一节的 blocker 表逐条检查。
+3. **契约检查**：`npm run sync:three-stage`；后端和 video-remotion 都跑 `tsc --noEmit`；`npm run check:lesson-template`。
+4. **真实复测**：85 分享课和 84 数学课，对比逐幕分数和 blocker 数。
 
-## 七、风险与取舍
+开关：新契约由 `SCENE_CONTRACT_V2`（默认 off）控制，引用核对由 `TEMPLATE_REASON_REQUIRED` 控制。两个都关闭时，渲染结果和现在一致（M0 删掉词表之后，"不读词表"本身就是新行为，没法完全回到旧版）。
 
-- **LLM 不写新字段**。提示词变长后，模型可能忽略新字段。缓解：§五的确定性补全兜住时段和数量；位置和状态靠生成重试反馈；同时把三份提示词里的 props 契约抽成一份共享片段，只维护一处。
-- **资产工作量**。树冠挂点、摊开的书、礼物盒、手是新的矢量资产，需要手工制作或校对。首批限定 5 个承载物加 1 只手；其余道具声明了 on/in 时回落到 floor。
-- **渲染路径多**。同一个道具可能出现在 Puppet2D、ActionScene、math 模板三处。M1/M2 先保证 Puppet2D 和 ActionScene；math 模板只接时段背景，不接通用道具。
-- **emoji 的上限**。split、open 在只有 emoji 的道具上做不到，只能降级。这也是主文档里"3D 资产化"和"IP 角色"的同一个上限，本方案不解决风格问题。
-- **QA 的评判口径**。QA 是 vision 模型，措辞不稳定。§五把"契约是否覆盖旁白"变成确定性检查，部分目的就是让失败原因可解释，不只依赖 QA 的措辞。
-- **新增开关**。`SCENE_CONTRACT_V2=off` 时：分镜里出现的新字段在 sanitize 阶段保留但不读，提示词不加新字段，渲染与现状一致。
+## 七、风险与代价
+
+- **挂点和部位可能算偏**。通用几何依赖生成图的质量：树冠不连通、手指没张开，都会导致降级。降级会被记录，QA 抽帧可以对上。准确度不如手工挂点，这是去掉写死的代价。
+- **切分效果有上限**。扇区切分不会画出果肉、切面这类细节；容器拼合不会画出真实的书页翻折。风格上限没变，和主文档里的"3D 资产化、IP 角色"是同一个问题。
+- **语义检查变弱**。引用核对只证明"旁白里有这句话"，不证明"这句话和模板相关"，相关性交给 QA。
+- **模型漏填新字段**。时段是必填项，有重试兜底；承载关系、状态靠重试时的自查补全；数字闭合能稳定抓出"说了五个、画了一个"。
+- **生成延迟**。`parts` 和 `affords` 道具都要光栅化测量。现在已经为 `measureContentBox` 光栅化过一次，挂点和部位在同一次里算，不多一次光栅化。图片生成的次数随道具数增加，上限仍然是每幕 3 个。
 
 ## 八、待确认
 
-1. 58-4（格子没有数字）实际走的是哪个模板、哪组参数。如果只是参数没生效，就从 M3 移到小修。
-2. 承载物首批清单（树、桌子、绘本、篮子、夜空）是否够用，需要用另外 3-5 节真实课程的分镜统计一下 on/in 的高频名词。
-3. `setting.sky` 的 rainy 是否要进首批。现有 `RainOverlay` 可以复用，但目前没有对应的 QA 问题。
-4. 资产由谁制作：程序化 SVG（快，但风格偏几何），还是美术出图（慢，统一风格）。
+1. 58-4（格子里没有数字）实际走的是哪个模板、哪些参数。
+2. `TEMPLATE_REASON_REQUIRED` 的灰度节奏：先开一节课，还是新生成的分镜直接用 `on`。
+3. `parts` 生成图的"部位张开"要求，是否会让某些道具的画风变奇怪（比如花瓣全部张开）。需要用 5-10 个样本先在 gallery 里看一遍。

@@ -516,6 +516,8 @@ agent-remotion 的方向没有错，问题是它目前投入产出比最差，�
 
 未验证：TTS、渲染、QA 分数需要真实复测；TopicVideo 链路（`remotion-render.service.ts`）暂未接入内容匹配仲裁，它本来就不经过这道 preflight。
 
+> 返工说明：本批用每个模板一份的关键词正则（`TEMPLATE_TOPIC_PATTERNS`）加上领域词表判断匹配，而且误杀是靠补词修好的，这属于写死。后续改为由分镜显式填写 `templateReason`（引用本幕旁白原文），后端只核对引用是否真实存在，并删除全部词表。见 `docs/design/scene-contract-props-environment.md` §五。
+
 #### 真实复测（第四轮，2026-11-29，验证 `b8687d2`）
 
 重建 dist 后重启后端（新进程），真实 LLM + 真实 TTS，engine 强制 `dynamic-remotion`，复用 `storage/action-measure/verify-round3.mjs`：
@@ -551,7 +553,7 @@ TopicVideo 链路本轮未覆盖（两次都走 `dynamic-remotion`）。产物�
 
 ## 八、建议落地顺序
 
-> 第四轮复测里"道具状态/位置/数量/时段/编号轨道"这类契约缺口（F 类）单独成文：`docs/design/scene-contract-props-environment.md`。
+> 第四轮复测里"道具状态/承载关系/数量/时段/编号轨道"这类契约缺口（F 类），以及 `b8687d2` 关键词表的返工，单独成文：`docs/design/scene-contract-props-environment.md`（v2，不写死）。
 
 1. P0-1 收敛引擎 + P0-3 音画对齐：改动面小，稳定性和观感立刻提升。
 2. P0-2 开启透明背景文生图 + P0-4 preflight：画面"讲的就是那个东西"。

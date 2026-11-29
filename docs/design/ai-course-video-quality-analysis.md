@@ -551,6 +551,8 @@ TopicVideo 链路本轮未覆盖（两次都走 `dynamic-remotion`）。产物�
 
 ## 八、建议落地顺序
 
+> 第四轮复测里"道具状态/位置/数量/时段/编号轨道"这类契约缺口（F 类）单独成文：`docs/design/scene-contract-props-environment.md`。
+
 1. P0-1 收敛引擎 + P0-3 音画对齐：改动面小，稳定性和观感立刻提升。
 2. P0-2 开启透明背景文生图 + P0-4 preflight：画面"讲的就是那个东西"。
 3. 组合式场景 DSL + 2.5D 视差/运镜（见 5.3）：解决"死板"。

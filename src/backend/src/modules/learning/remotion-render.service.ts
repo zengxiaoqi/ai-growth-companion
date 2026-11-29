@@ -1659,7 +1659,32 @@ export class RemotionRenderService implements OnModuleInit {
 
   private toText(value: unknown, fallback = ''): string {
     if (value == null) return fallback;
-    const text = String(value).replace(/\s+/g, ' ').trim();
+    let source: unknown = value;
+    if (typeof value === 'object') {
+      // 课程包里 keywords/questions 有时是对象（{word, pinyin}、{question, options...}）。
+      // 直接 String() 会渲染成 "[object Object]"；取常见文本字段，取不到就用兜底值。
+      const record = value as Record<string, unknown>;
+      const picked = Array.isArray(value)
+        ? value[0]
+        : [
+            'text',
+            'word',
+            'keyword',
+            'term',
+            'label',
+            'name',
+            'question',
+            'sentence',
+            'instruction',
+            'prompt',
+            'title',
+          ]
+            .map((key) => record[key])
+            .find((candidate) => typeof candidate === 'string' && candidate.trim());
+      if (picked == null || typeof picked === 'object') return fallback;
+      source = picked;
+    }
+    const text = String(source).replace(/\s+/g, ' ').trim();
     return text || fallback;
   }
 

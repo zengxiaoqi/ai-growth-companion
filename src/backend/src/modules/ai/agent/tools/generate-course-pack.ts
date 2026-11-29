@@ -263,18 +263,23 @@ export class GenerateCoursePackTool {
       : [];
 
     if (this.shouldUseFallbackScenes(existingScenes, normalized)) {
-      this.logger.warn(
-        `media pack replaced visualStory (incoming=${existingScenes.length}, templates=[${existingScenes
-          .map((scene: any) =>
-            String(
-              typeof scene?.animationTemplate === 'string'
-                ? scene.animationTemplate
-                : scene?.animationTemplate?.id || '-',
-            ),
-          )
-          .join(',')}])`,
-      );
-      next.visualStory.scenes = this.buildTopicSceneFallback(normalized);
+      const repaired = this.repairSceneCoverage(existingScenes, normalized);
+      if (repaired) {
+        next.visualStory.scenes = repaired;
+      } else {
+        this.logger.warn(
+          `media pack replaced visualStory (incoming=${existingScenes.length}, templates=[${existingScenes
+            .map((scene: any) =>
+              String(
+                typeof scene?.animationTemplate === 'string'
+                  ? scene.animationTemplate
+                  : scene?.animationTemplate?.id || '-',
+              ),
+            )
+            .join(',')}])`,
+        );
+        next.visualStory.scenes = this.buildTopicSceneFallback(normalized);
+      }
     }
     // Inject animation templates into scenes that don't have them yet
     if (Array.isArray(next.visualStory.scenes)) {
@@ -1281,6 +1286,84 @@ ${this.outputModuleSchemaBlock(args.domain)}
         coachTip: '可以继续追问“为什么”。',
       },
     ];
+  }
+
+  /**
+   * 单元覆盖不足时的定点修复：只把"可有可无"的那一幕换成覆盖缺失单元的幕，
+   * 其余模型已选好的幕（含 action.* 模板）原样保留。
+   *
+   * 此前缺任何一个单元都会整组重写：实测里一节数学课 5 幕有 4 幕是 action.*，
+   * 仅因 units=[手指,五角星,数字,数数] 缺了"数数"二字就被全部丢弃。
+   * 返回 null 表示不适合定点修复（幕数太少、内容空泛、缺的单元太多、找不到可替换的幕），
+   * 调用方走原来的整组回退。
+   */
+  private repairSceneCoverage(
+    scenes: Array<Record<string, any>>,
+    args: NormalizedArgs,
+  ): Array<Record<string, any>> | null {
+    if (scenes.length < 4) return null;
+    const units = this.resolveTeachingUnits(args);
+    if (units.length < 2) return null;
+
+    const weakCount = scenes.filter((scene) =>
+      this.isWeakTeachingContent(
+        [scene.scene, scene.narration, scene.onScreenText, scene.imagePrompt],
+        args.topic,
+      ),
+    ).length;
+    if (weakCount >= Math.ceil(scenes.length / 2)) return null;
+
+    const textOf = (scene: Record<string, any>) =>
+      Object.values(scene || {})
+        .map((value) => this.toText(value))
+        .join(' ');
+    const missing = units.filter((unit) => !scenes.some((scene) => textOf(scene).includes(unit)));
+    if (missing.length === 0) return scenes;
+    // 缺得太多说明整组都偏题，定点补不回来
+    if (missing.length > Math.ceil(units.length / 2)) return null;
+
+    const donors = this.buildTopicSceneFallback(args);
+    const result = [...scenes];
+    for (const unit of missing) {
+      const donor = donors.find((candidate) => textOf(candidate).includes(unit));
+      if (!donor) return null;
+      const donorScene = this.injectAnimationTemplates([donor], args)[0];
+
+      // 可替换 = 它覆盖的每个单元，另有别的幕也覆盖
+      const expendable = result
+        .map((scene, index) => ({ scene, index }))
+        .filter(({ scene, index }) =>
+          units
+            .filter((u) => textOf(scene).includes(u))
+            .every((u) => result.some((other, j) => j !== index && textOf(other).includes(u))),
+        );
+      if (expendable.length > 0) {
+        const isAction = (scene: Record<string, any>) =>
+          String(
+            typeof scene.animationTemplate === 'string'
+              ? scene.animationTemplate
+              : scene.animationTemplate?.id || '',
+          ).startsWith('action.');
+        // 先换掉没选 action.* 的幕；同类里换覆盖单元最少的
+        expendable.sort((a, b) => {
+          const byAction = Number(isAction(a.scene)) - Number(isAction(b.scene));
+          if (byAction !== 0) return byAction;
+          return (
+            units.filter((u) => textOf(a.scene).includes(u)).length -
+            units.filter((u) => textOf(b.scene).includes(u)).length
+          );
+        });
+        result[expendable[0].index] = donorScene;
+      } else if (result.length < 8) {
+        result.push(donorScene);
+      } else {
+        return null;
+      }
+    }
+    this.logger.warn(
+      `fallback gate: repaired scene coverage in place (missing=[${missing.join(',')}]), kept the other model-authored scenes`,
+    );
+    return result;
   }
 
   private shouldUseFallbackScenes(

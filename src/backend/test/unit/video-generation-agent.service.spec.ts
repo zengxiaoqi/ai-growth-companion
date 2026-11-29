@@ -126,6 +126,36 @@ describe('VideoGenerationAgentService', () => {
     expect(errors.join('\n')).toContain('does not match topic');
   });
 
+  it('preflight accepts a math.* template for one scene of a broad math unit (五角星 in 认识数字5和数数)', () => {
+    const service = createService();
+    const errors = service.preflightStoryboard({
+      title: '认识数字5和数数',
+      topic: '认识数字5和数数',
+      domain: 'math',
+      totalDurationSec: 18,
+      sceneCount: 1,
+      scenes: [
+        {
+          id: 'scene-4',
+          sequence: 4,
+          title: '五角星',
+          concept: '五角星',
+          narration: '五角星有五个角，我们一起来数一数。',
+          onScreenText: '五角星',
+          visualDescription: '一颗金色的五角星',
+          durationSec: 6,
+          transitionToNext: 'fade',
+          emphasis: 'intro',
+          animationTemplate: { id: 'math.shape-builder', params: {} },
+        },
+      ],
+      visualTheme: { primaryPalette: '#fff', accentColor: '#00B4D8', mood: 'playful' },
+      narrativeArc: 'intro',
+    } as any);
+
+    expect(errors.join('\n')).not.toContain('does not match topic');
+  });
+
   it('allows bespoke authoring to ignore native template selection without bypassing figure validation', () => {
     const service = createService();
     const storyboard = {

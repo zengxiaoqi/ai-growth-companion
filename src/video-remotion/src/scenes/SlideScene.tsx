@@ -180,8 +180,11 @@ export const HeroLayout: React.FC<{ data: TeachingSlide }> = ({ data }) => {
         <div
           style={{
             display: "flex",
+            flexWrap: "wrap",
+            justifyContent: "center",
             gap: 20,
             marginTop: 24,
+            maxWidth: "90%",
             opacity: itemsOpacity,
           }}
         >
@@ -244,12 +247,16 @@ const GridLayout: React.FC<{ data: TeachingSlide }> = ({ data }) => {
       <div
         style={{
           fontFamily: FONT_FAMILY,
-          fontSize: 52,
+          // 长标题按字数缩小并限宽换行，720p 下不会超出右边界
+          fontSize: Math.max(32, 52 - Math.max(0, data.title.length - 8) * 2),
           fontWeight: 900,
           color: data.accentColor,
           opacity: titleOpacity,
           marginBottom: 32,
           textShadow: `0 3px 12px ${data.accentColor}33`,
+          maxWidth: "88%",
+          textAlign: "center",
+          overflowWrap: "anywhere",
         }}
       >
         {data.title}
@@ -284,6 +291,10 @@ const GridLayout: React.FC<{ data: TeachingSlide }> = ({ data }) => {
                   fontSize: 18,
                   fontWeight: 700,
                   color: data.accentColor,
+                  maxWidth: itemSize * 1.4,
+                  textAlign: "center",
+                  overflowWrap: "anywhere",
+                  lineHeight: 1.2,
                 }}
               >
                 {item.label}
@@ -322,18 +333,21 @@ const ListLayout: React.FC<{ data: TeachingSlide }> = ({ data }) => {
       <div
         style={{
           fontFamily: FONT_FAMILY,
-          fontSize: 48,
+          fontSize: Math.max(30, 48 - Math.max(0, data.title.length - 8) * 2),
           fontWeight: 900,
           color: data.accentColor,
           opacity: titleOpacity,
           marginBottom: 28,
           textShadow: `0 3px 12px ${data.accentColor}33`,
+          maxWidth: "88%",
+          textAlign: "center",
+          overflowWrap: "anywhere",
         }}
       >
         {data.title}
       </div>
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 12, width: 400 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 12, width: "min(560px, 80%)" }}>
         {items.map((item, i) => {
           const itemSpring = spring({ frame, fps, config: SPRING_CONFIGS.gentle, delay: 15 + i * 10 });
           const itemX = interpolate(itemSpring, [0, 1], [-40, 0], { extrapolateRight: "clamp" });
@@ -359,6 +373,8 @@ const ListLayout: React.FC<{ data: TeachingSlide }> = ({ data }) => {
                   fontSize: 24,
                   fontWeight: 700,
                   color: PALETTE.dark,
+                  overflowWrap: "anywhere",
+                  lineHeight: 1.25,
                 }}
               >
                 {item.label}

@@ -31,19 +31,51 @@ const LEXICON: Record<string, string> = {
   // 人与表情
   老师: "👩‍🏫", 小朋友: "🧒", 孩子: "🧒", 妈妈: "👩", 爸爸: "👨", 笑脸: "😊", 开心: "😊",
   难过: "😢", 生气: "😠", 惊讶: "😮",
+  // 身体
+  手: "✋", 手掌: "✋", 手指: "☝️", 拇指: "👍", 脚: "🦶", 眼睛: "👀", 耳朵: "👂", 鼻子: "👃",
+  嘴巴: "👄", 牙齿: "🦷", 头发: "💇", 心: "❤️", 骨头: "🦴",
+  // 形状与符号
+  五角星: "⭐", 星形: "⭐", 星: "⭐", 圆: "⭕", 方块: "🟦", 菱形: "🔶", 钻石: "💎",
+  // 常见动植物补充
+  蘑菇: "🍄", 仙人掌: "🌵", 玫瑰: "🌹", 郁金香: "🌷", 蜘蛛: "🕷️", 瓢虫: "🐞",
+  毛毛虫: "🐛", 蛋: "🥚", 蝌蚪: "🐸", 天鹅: "🦢", 鹦鹉: "🦜", 兔妈妈: "🐰", 妈妈兔: "🐰",
   // 数与形
   圆形: "⭕", 三角形: "🔺", 正方形: "🟦", 长方形: "▬", 爱心: "❤️",
 };
 
 const SORTED_KEYS = Object.keys(LEXICON).sort((a, b) => b.length - a.length);
 
-/** 精确命中优先；其次取名称中最长的已知词（"一只小老虎" → 老虎）。 */
+const KEYCAP: Record<string, string> = {
+  "0": "0️⃣", "1": "1️⃣", "2": "2️⃣", "3": "3️⃣", "4": "4️⃣",
+  "5": "5️⃣", "6": "6️⃣", "7": "7️⃣", "8": "8️⃣", "9": "9️⃣",
+};
+const CN_DIGIT: Record<string, string> = {
+  零: "0", 一: "1", 二: "2", 两: "2", 三: "3", 四: "4", 五: "5", 六: "6", 七: "7", 八: "8", 九: "9",
+};
+
+/** 名称前的修饰（一只/小/大…）：词典里没有"小手"，但有"手"。 */
+const LEADING_MODIFIER = /^(一只|一个|一颗|一根|一朵|一条|一双|这只|这个|小小的?|大大的?|小|大|新|真的)/;
+
+/**
+ * 精确命中优先；其次去掉前缀修饰再查；再取名称中最长的已知词（"一只小老虎" → 老虎）；
+ * 最后处理数字（"数字5"/"五" → 5️⃣）。查不到返回 ''。
+ */
 export function lookupEmoji(name: string): string {
   const text = String(name || "").trim();
   if (!text) return "";
   if (LEXICON[text]) return LEXICON[text];
-  for (const key of SORTED_KEYS) {
-    if (text.includes(key)) return LEXICON[key];
+  let stripped = text;
+  for (let i = 0; i < 3; i += 1) {
+    const next = stripped.replace(LEADING_MODIFIER, "");
+    if (next === stripped || !next) break;
+    stripped = next;
+    if (LEXICON[stripped]) return LEXICON[stripped];
   }
+  for (const key of SORTED_KEYS) {
+    // 单字词条只允许整词命中（上面已查），否则"手工"会命中✋、"星期"会命中⭐
+    if (key.length >= 2 && stripped.includes(key)) return LEXICON[key];
+  }
+  const digit = stripped.match(/[0-9]/)?.[0] ?? CN_DIGIT[stripped.replace(/^数字/, "").slice(0, 1)];
+  if (digit && /^(数字)?[0-9零一二两三四五六七八九]$/.test(stripped)) return KEYCAP[digit] ?? "";
   return "";
 }

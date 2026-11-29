@@ -581,15 +581,16 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
     const emphasis = this.toText(raw?.emphasis);
     const transition = this.toText(raw?.transitionToNext);
 
-    const animationTemplate = this.sanitizeAnimationTemplate(
-      raw?.animationTemplate,
-      this.toText(raw?.title ?? raw?.scene),
-    );
-    const narration = this.toText(raw?.narration, `我们一起来学习吧。`).slice(0, 200);
-
     // beats 的推导/校验需要知道画面里有哪些可聚焦的主体：
     // graph 用生产同一个 normalize（非法图=null，退回无节点推导），figure 只取标签文字
     const graph = normalizeSceneGraph(raw?.sceneGraph);
+    // action.* 模板缺主体时，用分镜里已声明的 sceneGraph 节点兜底（实测 recap 因此只剩文字清单）
+    const animationTemplate = this.sanitizeAnimationTemplate(
+      raw?.animationTemplate,
+      this.toText(raw?.title ?? raw?.scene),
+      graph ? graph.nodes.map((node) => node.label) : undefined,
+    );
+    const narration = this.toText(raw?.narration, `我们一起来学习吧。`).slice(0, 200);
     const figureLabels = Array.isArray(raw?.figure?.labels)
       ? raw.figure.labels
           .map((l: any) => this.toText(l?.text))
@@ -645,6 +646,7 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
   private sanitizeAnimationTemplate(
     raw: any,
     title?: string,
+    subjectHints?: string[],
   ): { id: string; params: Record<string, any> } | undefined {
     if (!raw || typeof raw !== 'object') return undefined;
     const id = this.toText(raw?.id);
@@ -652,7 +654,7 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
     const params =
       raw.params && typeof raw.params === 'object' ? (raw.params as Record<string, any>) : {};
     // action.* 模板：参数补不齐就丢弃（回退到无模板的旧路径），不渲染空画面
-    const check = checkActionTemplate(id, params, { title });
+    const check = checkActionTemplate(id, params, { title, subjectHints });
     if (check.kind === 'rejected') return undefined;
     if (check.kind === 'ok') return { id, params: check.params as unknown as Record<string, any> };
     return { id, params };

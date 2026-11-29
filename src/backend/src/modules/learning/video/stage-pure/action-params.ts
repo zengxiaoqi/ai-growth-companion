@@ -142,7 +142,7 @@ const EMPTY_STEP: ActionStep = { text: "", emoji: "" };
 export function normalizeActionParams(
   mode: ActionMode,
   raw: unknown,
-  ctx: { title?: string } = {},
+  ctx: { title?: string; subjectHints?: string[] } = {},
 ): NormalizeResult {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, any>;
   const issues: string[] = [];
@@ -162,6 +162,16 @@ export function normalizeActionParams(
   if (subjects.length === 0 && r.subject) {
     const one = subjectOf(r.subject);
     if (one) subjects = [one];
+  }
+  // 分镜里已有的画面主体（sceneGraph 节点等）：词典认得的才采用，最多 4 个
+  if (subjects.length === 0 && ctx.subjectHints?.length) {
+    const hinted = list(ctx.subjectHints, subjectOf, 8)
+      .filter((s) => s.emoji)
+      .slice(0, 4);
+    if (hinted.length > 0) {
+      subjects = hinted;
+      issues.push("subjects missing, derived from scene graph");
+    }
   }
   if (subjects.length === 0 && ctx.title) {
     const one = subjectOf(ctx.title.slice(0, 8));
@@ -236,6 +246,8 @@ export function normalizeActionParams(
   switch (mode) {
     case "show":
       need(subjects.length >= 1, "needs at least 1 subject");
+      // 单个主体就是整幅画面：没有 emoji 只能画一个"字"徽章，比不用模板还差
+      need(!subjects[0] || !!subjects[0].emoji, `subject "${subjects[0]?.name}" needs an emoji`);
       break;
     case "compare":
       need(subjects.length >= 2, "needs 2 subjects");
@@ -243,6 +255,7 @@ export function normalizeActionParams(
     case "count":
       need(subjects.length >= 1, "needs 1 subject to count");
       need(count >= 1, "needs count 1-10");
+      need(!subjects[0] || !!subjects[0].emoji, `subject "${subjects[0]?.name}" needs an emoji`);
       break;
     case "classify":
       need(groups.length === 2, "needs exactly 2 groups with items");

@@ -385,11 +385,32 @@ agent-remotion 的方向没有错，问题是它目前投入产出比最差，�
 
 ### 建议的下一步
 
+> 下面 1–4 项已在 2026-11-29 第二批修复中处理，见下一节；第 5 项仍待定。
+
 1. 放宽 preflight 的模板-主题匹配：分镜场景文本命中即可（或补齐"五角星"等词），否则 dynamic-remotion 永远启动不了。
 2. 补 `action.*` 渲染端缺口：show 无 emoji 时用完整名词或词表兜底、recap 消费 `sceneGraph`、shape-builder 接参数画实际图形。
 3. 修内容闸门的整组替换：缺单元时只补缺的那一幕，别丢弃模型已选的 `action.*`。
 4. QA 抽帧按实际渲染页数而不是分镜场景数，补充页也要审；补充页标题改自适应字号，keyword 对象先规整，消除 `[object Object]`。
 5. 确定 IP 角色和配乐来源，再进入素材库和 3D 阶段。
+
+### 第二批修复（2026-11-29，针对实测问题）
+
+| 实测问题 | 处理 | 验证 |
+| --- | --- | --- |
+| dynamic-remotion 被 preflight 拦下（`math.shape-builder` vs "认识数字5和数数"） | 场景文本必须命中模板；主题匹配对科学类仍严格（彩虹课不能配水循环），对 `math.*` 只要求主题属于数学领域；`shape-builder` 词表补五角星等 | 新增回归用例；原"彩虹配水循环必须拦下"用例仍通过 |
+| 内容闸门整组替换，丢掉已选 `action.*` | 新增 `repairSceneCoverage`：缺单元时只替换"它覆盖的单元别处也覆盖"的那一幕（优先换非 `action.*` 的），幕数不足 4、内容空泛、缺一半以上单元时仍整组回退 | 新增用例：按实测的 units=[手指,五角星,数字,数数] 缺"数数"，修复后 5 幕保留 4 幕 `action.*` |
+| `action.show`"小手"退化成"小"字徽章 | 词典去掉修饰前缀（小/大/一只…）后再查，补身体部位、形状、数字键帽；单字词条只整词命中（避免"手工"→✋）；show/count 的主体无 emoji 时直接拒绝该模板 | 单测覆盖 |
+| `action.recap` 没画出 sceneGraph 里的主体 | `normalizeActionParams` 接收 `subjectHints`（分镜 sceneGraph 节点标签），缺 subjects 时取词典认得的前 4 个；recap 多主体时 2 列排开、依次弹入 | 单测 + 1080p 抽帧目检 |
+| 补充页长标题右溢出 | `SlideScene` 的 hero/grid/list 标题按字数缩字号并限宽换行，条目可换行 | 720p 抽帧目检（长标题 + 8 个条目） |
+| keyword 是对象时显示 `[object Object]` | `remotion-render.service` 的 `toText` 对对象取 text/word/keyword/label/question 等字段，取不到用兜底值 | 相关单测通过 |
+| QA 只审分镜场景数，漏审补充页 | `reviewRenderedVideo` 在时间轴页数多于分镜时，把多出的页按其旁白/标题补成审查对象；`RENDERED_QA_VERSION` 2→3，使旧结论失效 | 相关单测通过 |
+
+未处理：`math.shape-builder` 参数为空时画成圆/三角/方形。这是该模板自身的参数推导问题，与 `action.*` 无关，留作下一步。
+
+另外两个与本批修复无关、但在验证中发现的问题：
+
+- 已提交的 `remotion-render.service.ts`（来自 `ee56bb3`）调用 `textToSpeechWithTiming` 时传了 4 个参数，只有工作区里尚未提交的 `voice.service.ts` 支持第 4 个参数。干净检出时后端编译不过，需要尽快提交或回退这两个 voice 文件。
+- `test/smoke.spec.ts` 在 Windows 上稳定失败于 `afterAll` 删除临时数据库（EBUSY，文件仍被占用），2 个用例本身通过。在干净的 HEAD 上同样复现，与本批改动无关。
 
 ---
 

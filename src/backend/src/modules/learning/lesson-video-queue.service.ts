@@ -1926,10 +1926,25 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
   ): Promise<VisualQaVerdict | null> {
     throwIfVideoAborted(signal);
     if (!this.visualQa) return null;
-    const scenes: Array<Record<string, any>> = Array.isArray(storyboard?.scenes)
+    const storyboardScenes: Array<Record<string, any>> = Array.isArray(storyboard?.scenes)
       ? storyboard.scenes
       : [];
-    if (scenes.length === 0) return null;
+    if (storyboardScenes.length === 0) return null;
+    // 成片页数可能多于分镜场景数：TopicVideo 会在分镜后追加 reading/writing/practice 补充页。
+    // 以前只按分镜场景数循环，最后几页（实测正是标题溢出和 [object Object] 所在的页）从未被抽帧审查。
+    // 时间轴里多出来的页按它自己的旁白/标题补成审查对象。
+    const scenes: Array<Record<string, any>> =
+      timeline && timeline.length > storyboardScenes.length
+        ? [
+            ...storyboardScenes,
+            ...timeline.slice(storyboardScenes.length).map((entry, offset) => ({
+              title: entry.title || `补充页${offset + 1}`,
+              narration: entry.narration,
+              onScreenText: entry.onScreenText,
+              durationSec: entry.durationSec,
+            })),
+          ]
+        : storyboardScenes;
 
     const qaRoot = path.join(this.visualQa.qaDir(task.id), `round-${round}`);
     // task id 在本地重置数据库后可能复用；先清本轮旧证据，避免把上一轮

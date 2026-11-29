@@ -796,12 +796,35 @@ const RecapLayout: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
       })}
       {subject && (
         <>
-          <Shadow ctx={ctx} at={reveals[0]} x={W * 0.84} y={ctx.gy} w={H * 0.3} />
-          <Pop ctx={ctx} at={reveals[0]} x={W * 0.84} y={ctx.gy - H * 0.18 - hop}>
-            <div style={{ transform: `rotate(${tilt}deg)` }}>
-              <Glyph subject={subject} size={H * 0.34} accent={ctx.accent} />
-            </div>
-          </Pop>
+          {params.subjects.length > 1 ? (
+            // 多个主体（来自分镜的 sceneGraph 等）：2 列排开，依次弹入，一起欢呼
+            params.subjects.slice(0, 4).map((s, i) => {
+              const col = i % 2;
+              const row = Math.floor(i / 2);
+              const x = W * (0.79 + col * 0.12);
+              const y = ctx.gy - H * (0.4 - row * 0.24);
+              const at = reveals[Math.min(i, reveals.length - 1)];
+              return (
+                <React.Fragment key={i}>
+                  <Shadow ctx={ctx} at={at} x={x} y={y + H * 0.09} w={H * 0.16} />
+                  <Pop ctx={ctx} at={at} x={x} y={y - (cheer ? hop * (i % 2 ? 0.7 : 1) : 0)}>
+                    <div style={{ transform: `rotate(${cheer ? tilt * (i % 2 ? -1 : 1) : 0}deg)` }}>
+                      <Glyph subject={s} size={H * 0.16} accent={ctx.accent} />
+                    </div>
+                  </Pop>
+                </React.Fragment>
+              );
+            })
+          ) : (
+            <>
+              <Shadow ctx={ctx} at={reveals[0]} x={W * 0.84} y={ctx.gy} w={H * 0.3} />
+              <Pop ctx={ctx} at={reveals[0]} x={W * 0.84} y={ctx.gy - H * 0.18 - hop}>
+                <div style={{ transform: `rotate(${tilt}deg)` }}>
+                  <Glyph subject={subject} size={H * 0.34} accent={ctx.accent} />
+                </div>
+              </Pop>
+            </>
+          )}
           {cheer &&
             [0, 1, 2, 3, 4].map((k) => {
               const a = (k / 5) * Math.PI * 2 + frame / 40;

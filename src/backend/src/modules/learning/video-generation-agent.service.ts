@@ -95,12 +95,15 @@ const TEMPLATE_TOPIC_PATTERNS: Record<string, RegExp> = {
   'art.color-mixing': /颜色|混色|调色|红.*黄|黄.*蓝|蓝.*红/,
   'art.drawing-steps': /画画|绘画|简笔画|折纸|手工/,
   'math.counting-objects': /计数|数数|数量|几个/,
-  'math.shape-builder': /形状|圆形|三角形|正方形|图形/,
+  'math.shape-builder': /形状|圆形|三角形|正方形|长方形|图形|五角星|星形|多边形|菱形|梯形|椭圆|爱心|圆圈/,
   'math.number-line': /数轴|加减|加法|减法|数数/,
   'math.abacus': /算盘|计算|加减/,
   'social.emotion-faces': /情绪|开心|难过|生气|害怕|表情/,
   'social.daily-routine': /作息|习惯|刷牙|洗脸|睡觉|起床|日常/,
 };
+
+/** 数学领域级别的主题判断：宽泛的数学单元下，任意 math.* 模板都可能是某一幕的合理选择 */
+const MATH_DOMAIN_TOPIC = /数|算|形|图|加|减|比|量|分|序|规律|数学|计/;
 
 /**
  * 3D 舞台总开关。置 VIDEO_3D_STAGE=off 后，分镜不再挂 action3d，
@@ -425,8 +428,17 @@ export class VideoGenerationAgentService {
       }
 
       const templatePattern = TEMPLATE_TOPIC_PATTERNS[template];
-      if (options.validateNativeTemplates !== false) {
-        if (templatePattern && (!templatePattern.test(sourceText) || !templatePattern.test(topic))) {
+      if (options.validateNativeTemplates !== false && templatePattern) {
+        // 场景自己的文字必须命中模板（模板画的东西得是旁白讲的东西）。
+        const sceneMatches = templatePattern.test(sceneText);
+        // 整节课主题是否也要命中：科学类现象彼此不可替换（彩虹课不能配水循环），必须命中；
+        // 数学课的主题是"认识数字5和数数"这种宽泛单元，其中一幕讲五角星配 shape-builder 是合理的，
+        // 所以 math.* 只要求主题属于数学领域。此前统一要求命中模板自己的词表，
+        // 使 dynamic-remotion 在 preflight 就永远启动不了。
+        const topicMatches =
+          templatePattern.test(topic) ||
+          (template.startsWith('math.') && MATH_DOMAIN_TOPIC.test(`${topic} ${storyboard?.topic || ''}`));
+        if (!sceneMatches || !topicMatches) {
           errors.push(`${label}: template ${template} does not match topic "${topic}"`);
         }
       }

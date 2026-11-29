@@ -22,7 +22,7 @@ export type ActionTemplateCheck =
 export function checkActionTemplate(
   templateId: unknown,
   rawParams: unknown,
-  ctx: { title?: string } = {},
+  ctx: { title?: string; subjectHints?: string[] } = {},
 ): ActionTemplateCheck {
   const mode = actionModeOfTemplate(templateId);
   if (!mode) return { kind: 'not-action' };

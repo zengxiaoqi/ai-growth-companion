@@ -50,7 +50,7 @@ const TIMELINE_FPS = 30;
  * 或 rubric 后必须递增：checkpoint 里的 finalVerdict 只对生成它的那版口径有效，
  * 否则旧成片的失败结论会跟同一份代码永久绑定，重试在作者闸门短路（task 48 attempt 20 实测）。
  */
-export const RENDERED_QA_VERSION = 2;
+export const RENDERED_QA_VERSION = 3;
 
 function planBeatSamples(
   scenePlan: unknown,

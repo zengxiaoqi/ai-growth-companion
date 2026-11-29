@@ -144,4 +144,33 @@ describe('action.* 教学动作场景', () => {
     expect(lookupEmoji('一只小老虎')).toBe('🐯');
     expect(lookupEmoji('完全不认识的词')).toBe('');
   });
+
+  it('emoji 词典：去掉修饰前缀、身体部位、数字；单字词条不做子串匹配', () => {
+    expect(lookupEmoji('小手')).toBe('✋');
+    expect(lookupEmoji('五角星')).toBe('⭐');
+    expect(lookupEmoji('数字5')).toBe('5️⃣');
+    expect(lookupEmoji('五')).toBe('5️⃣');
+    // "手工"/"星期"不能因为含"手"/"星"命中
+    expect(lookupEmoji('手工课')).toBe('');
+    expect(lookupEmoji('星期天')).toBe('');
+  });
+
+  describe('实测暴露的校验缺口', () => {
+    it('show/count 的主体没有 emoji 时拒绝（画一个字的圆章比不用模板更差）', () => {
+      expect(normalizeActionParams('show', { subjects: [{ name: '拨浪鼓' }] }).fatal).toBe(true);
+      expect(normalizeActionParams('count', { subjects: [{ name: '拨浪鼓' }], count: 3 }).fatal).toBe(true);
+      expect(normalizeActionParams('show', { subjects: [{ name: '小手' }] }).fatal).toBe(false);
+    });
+
+    it('缺 subjects 时用分镜 sceneGraph 的节点标签兜底，只采用词典认得的', () => {
+      const r = normalizeActionParams(
+        'recap',
+        { points: ['认识小手', '认识五角星'] },
+        { subjectHints: ['手指', '五角星', '苹果', '说不清的东西'] },
+      );
+      expect(r.fatal).toBe(false);
+      expect(r.params.subjects.map((s) => s.name)).toEqual(['手指', '五角星', '苹果']);
+      expect(r.issues.join(' ')).toMatch(/scene graph/);
+    });
+  });
 });

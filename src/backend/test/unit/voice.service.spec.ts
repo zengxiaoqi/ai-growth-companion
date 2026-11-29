@@ -117,6 +117,90 @@ describe('VoiceService', () => {
     });
   });
 
+  describe('cancellation propagation', () => {
+    let fetchSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      process.env.TTS_HTTP_FALLBACK = 'true';
+      jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined);
+      jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      fetchSpy?.mockRestore();
+      delete process.env.TTS_HTTP_FALLBACK;
+    });
+
+    it('forwards the caller signal to Edge TTS synthesize', async () => {
+      const controller = new AbortController();
+
+      await service.textToSpeech('取消信号测试', undefined, undefined, controller.signal);
+
+      const instance = (EdgeTTS as unknown as jest.Mock).mock.results[0].value;
+      expect(instance.synthesize.mock.calls[0][2].signal).toBe(controller.signal);
+    });
+
+    it('does not synthesize or fetch when already aborted', async () => {
+      const controller = new AbortController();
+      controller.abort();
+      fetchSpy = jest.spyOn(globalThis, 'fetch');
+
+      await expect(
+        service.textToSpeech('预先取消', undefined, undefined, controller.signal),
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(EdgeTTS).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('passes a combined caller/timeout signal to the HTTP fallback fetch', async () => {
+      const controller = new AbortController();
+      const instance = { synthesize: jest.fn(), toBuffer: jest.fn(), getWordBoundaries: jest.fn() };
+      instance.synthesize.mockRejectedValue(new Error('Edge unavailable'));
+      (EdgeTTS as unknown as jest.Mock).mockImplementationOnce(() => instance);
+      let notifyFetch!: () => void;
+      const fetchStarted = new Promise<void>((resolve) => {
+        notifyFetch = resolve;
+      });
+      fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(
+        (_url, options) => {
+          notifyFetch();
+          return new Promise((_resolve, reject) => {
+            options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+          });
+        },
+      );
+
+      const pending = service.textToSpeech('HTTP 兜底取消', undefined, undefined, controller.signal);
+      await fetchStarted;
+      const requestSignal = fetchSpy.mock.calls[0][1].signal as AbortSignal;
+      expect(requestSignal).not.toBe(controller.signal);
+      expect(requestSignal.aborted).toBe(false);
+      const rejected = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+      controller.abort();
+      await rejected;
+      expect(requestSignal.aborted).toBe(true);
+    });
+
+    it('does not enter HTTP fallback when Edge fails after cancellation', async () => {
+      const controller = new AbortController();
+      const instance = {
+        synthesize: jest.fn(async () => {
+          controller.abort();
+          throw new Error('Edge aborted');
+        }),
+        toBuffer: jest.fn(),
+      };
+      (EdgeTTS as unknown as jest.Mock).mockImplementationOnce(() => instance);
+      fetchSpy = jest.spyOn(globalThis, 'fetch');
+
+      await expect(
+        service.textToSpeech('失败后取消', undefined, undefined, controller.signal),
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(instance.synthesize).toHaveBeenCalledTimes(1);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+  });
+
   describe('speechToText', () => {
     it('should return mock recognition result', async () => {
       const result = await service.speechToText('http://example.com/audio.wav');

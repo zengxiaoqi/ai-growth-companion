@@ -65,8 +65,9 @@ export class VoiceService {
     text: string,
     voice: string = 'zh-CN-XiaoyiNeural',
     rate?: string,
+    signal?: AbortSignal,
   ): Promise<Buffer> {
-    const { buffer } = await this.textToSpeechWithTiming(text, voice, rate);
+    const { buffer } = await this.textToSpeechWithTiming(text, voice, rate, signal);
     return buffer;
   }
 
@@ -81,7 +82,9 @@ export class VoiceService {
     text: string,
     voice: string = 'zh-CN-XiaoyiNeural',
     rate?: string,
+    signal?: AbortSignal,
   ): Promise<TtsWithTimingResult> {
+    signal?.throwIfAborted();
     const clean = this.sanitizeForTTS(text);
     // 语速参数校验：仅接受 ±N% 形式，非法回落默认 +12%（pitch 不变）
     const safeRate = rate && /^[+-]\d{1,3}%$/.test(rate) ? rate : '+12%';
@@ -90,6 +93,7 @@ export class VoiceService {
       .update(JSON.stringify([clean, voice, safeRate, '+2Hz']))
       .digest('hex');
     const cached = await this.readTtsCache(cacheKey);
+    signal?.throwIfAborted();
     if (cached) return cached;
     // Edge TTS 需 V2 令牌 + 旧端点；1.9.1 内置的是已失效的 V1 + 新端点
     installEdgeTtsV2Patch();
@@ -100,17 +104,21 @@ export class VoiceService {
         outputFormat: 'audio-24khz-96kbitrate-mono-mp3',
         rate: safeRate,
         pitch: '+2Hz',
+        signal,
       });
+      signal?.throwIfAborted();
       buffer = tts.toBuffer();
     } catch (error: any) {
+      signal?.throwIfAborted();
       // Edge TTS 依赖外部 WebSocket；失败时留下可诊断日志
       this.logger.error(
         `Edge TTS synthesize failed (voice=${voice}, rate=${safeRate}, len=${clean.length}): ${error?.message || error}`,
       );
       // 服务器出站 WSS 仍可能被网络策略拦截：走 HTTP 兜底，保证先有声音
       if (process.env.TTS_HTTP_FALLBACK === 'false') throw error;
-      buffer = await this.synthesizeViaHttpFallback(clean || '嗯嗯', voice, safeRate);
+      buffer = await this.synthesizeViaHttpFallback(clean || '嗯嗯', voice, safeRate, signal);
     }
+    signal?.throwIfAborted();
 
     let wordBoundaries: WordBoundary[] = [];
     try {
@@ -137,6 +145,7 @@ export class VoiceService {
     }
 
     const result = { buffer, wordBoundaries, durationMs };
+    signal?.throwIfAborted();
     await this.writeTtsCache(cacheKey, result);
     return result;
   }
@@ -150,6 +159,7 @@ export class VoiceService {
     text: string,
     voice: string,
     rate: string,
+    signal?: AbortSignal,
   ): Promise<Buffer> {
     const lan = voice.startsWith('en-') ? 'en' : 'zh';
     const speed = rate.startsWith('-') ? 2 : rate.startsWith('+1') ? 4 : 3;
@@ -161,7 +171,7 @@ export class VoiceService {
       `&spd=${speed}&source=web`;
     const response = await fetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0 lingxi-tts-fallback' },
-      signal: AbortSignal.timeout(20000),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000),
     });
     if (!response.ok) {
       throw new Error(`HTTP TTS fallback status ${response.status}`);

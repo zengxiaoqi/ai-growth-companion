@@ -9,11 +9,27 @@
 
 import { Test } from '@nestjs/testing';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
-import { existsSync, unlinkSync } from 'fs';
+import { rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { AppModule } from '../src/app.module';
 import { ConversationService } from '../src/agent-framework/conversation/conversation.service';
+
+/**
+ * better-sqlite3 在 Windows 上会晚于 app.close() 释放文件句柄，直接 unlink
+ * 会抛 EBUSY 把测试判失败。临时文件删不掉无害，所以重试后仍被占用就跳过。
+ */
+function removeDbFiles(dbPath: string): void {
+  if (!dbPath) return;
+  for (const suffix of ['', '-journal', '-wal', '-shm']) {
+    try {
+      rmSync(`${dbPath}${suffix}`, { force: true, maxRetries: 10, retryDelay: 100 });
+    } catch (error: unknown) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code !== 'EBUSY' && code !== 'EPERM') throw error;
+    }
+  }
+}
 
 describe('App bootstrap smoke test', () => {
   let app: INestApplication;
@@ -27,7 +43,7 @@ describe('App bootstrap smoke test', () => {
     // developer's `lingxi.db` and syncs its schema — a test that rewrites
     // local data is a test nobody dares run.
     tempDbPath = join(tmpdir(), `lingxi-smoke-${process.pid}.db`);
-    if (existsSync(tempDbPath)) unlinkSync(tempDbPath);
+    removeDbFiles(tempDbPath);
     process.env.DB_PATH = tempDbPath;
 
     const moduleFixture = await Test.createTestingModule({
@@ -48,7 +64,7 @@ describe('App bootstrap smoke test', () => {
       }
     }
     delete process.env.DB_PATH;
-    if (tempDbPath && existsSync(tempDbPath)) unlinkSync(tempDbPath);
+    removeDbFiles(tempDbPath);
   });
 
   it('should bootstrap without DI errors', () => {

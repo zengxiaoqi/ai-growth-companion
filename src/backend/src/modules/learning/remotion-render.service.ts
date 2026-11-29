@@ -26,6 +26,8 @@ import type { DynamicRemotionManifest } from './video-generation-agent.service';
 import { checkStaticFiles, checkGeneratedFiles, autoFixErrors } from './remotion-ts-validator';
 import { buildSceneTimeline, type SceneTimelineEntry } from './visual-qa.service';
 import { resolveRemotionProjectDir } from './remotion-paths';
+import { arbitrateNativeTemplate, collectSceneCast } from './video/native-template-arbiter';
+import { findAnimalMentions } from './animal-subjects.config';
 import { throwIfVideoAborted } from './video-reliability';
 
 export type ResolvedComposition = {
@@ -1060,6 +1062,41 @@ export class RemotionRenderService implements OnModuleInit {
     return { id, params: this.asRecord(params) };
   }
 
+  /**
+   * TopicVideo 路径的原生模板仲裁（与动态引擎共用 native-template-arbiter）：
+   * story-scene 参数为空时用本幕的角色/物品补齐，补不了就不用这个模板（回到标准页），
+   * 而不是画"小男孩 + 树 + 房子"；action.* 缺旁白角色时补主角条。
+   */
+  private arbitrateTopicTemplate(
+    template: { id: string; params: Record<string, any> } | undefined,
+    scene: Record<string, any>,
+  ): { id: string; params: Record<string, any> } | undefined {
+    if (!template) return undefined;
+    const labelsOf = (value: unknown) =>
+      Array.isArray(value)
+        ? value.map((entry: any) => this.toText(entry?.label ?? entry?.name ?? entry)).filter(Boolean)
+        : [];
+    // 主角只取本幕旁白里点名的动物：visual.characters 常混着"妈妈/老师"这类泛称，
+    // 分镜作者已经在 params 里选定的角色不该被它们追加
+    const cast = collectSceneCast([
+      findAnimalMentions(`${this.toText(scene?.narration)} ${this.toText(scene?.onScreenText)}`),
+    ]);
+    const result = arbitrateNativeTemplate({
+      template: template.id,
+      templateParams: template.params,
+      cast,
+      propLabels: [...labelsOf(scene?.visual?.items), ...labelsOf(scene?.props)],
+      title: this.toText(scene?.title || scene?.scene),
+    });
+    if (result.decision === 'yield') {
+      this.logger.log(
+        `[arbitrateTopicTemplate] "${this.toText(scene?.title || scene?.scene)}" drops ${template.id}: ${result.reason}`,
+      );
+      return undefined;
+    }
+    return { id: result.template, params: result.templateParams || {} };
+  }
+
   private resolveSceneAnimationTemplate(
     scene: Record<string, any>,
     domain: string,
@@ -1160,7 +1197,10 @@ export class RemotionRenderService implements OnModuleInit {
         ? this.toText(scene?.visual?.caption)
         : this.toText(scene?.title, this.toText(scene?.visual?.caption)));
 
-    const animationTemplate = this.resolveSceneAnimationTemplate(scene, domain);
+    const animationTemplate = this.arbitrateTopicTemplate(
+      this.resolveSceneAnimationTemplate(scene, domain),
+      scene,
+    );
 
     // Build visual scene descriptor from scene data
     const bgType = this.toText(scene?.visual?.background?.type);

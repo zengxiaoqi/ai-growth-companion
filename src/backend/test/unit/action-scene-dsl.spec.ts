@@ -162,6 +162,16 @@ describe('action.* 教学动作场景', () => {
       expect(normalizeActionParams('show', { subjects: [{ name: '小手' }] }).fatal).toBe(false);
     });
 
+    it('compare 的两个主体都要有 emoji；cast 只保留画得出来的角色', () => {
+      expect(normalizeActionParams('compare', { subjects: ['一个人玩', '一起玩'] }).fatal).toBe(true);
+      expect(normalizeActionParams('compare', { subjects: ['大象', '小兔'] }).fatal).toBe(false);
+      const r = normalizeActionParams('steps', {
+        steps: ['洗手', '吃饭'],
+        cast: [{ name: '小熊', emoji: '🐻' }, { name: '咕噜噜' }],
+      });
+      expect(r.params.cast).toEqual([{ name: '小熊', emoji: '🐻' }]);
+    });
+
     it('缺 subjects 时用分镜 sceneGraph 的节点标签兜底，只采用词典认得的', () => {
       const r = normalizeActionParams(
         'recap',

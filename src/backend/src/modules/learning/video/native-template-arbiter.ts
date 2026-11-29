@@ -1,0 +1,214 @@
+/**
+ * 原生模板仲裁：一幕带了已知模板 ID 时，这个模板能不能画出"这一幕的主角"。
+ *
+ * 背景（2026-11-29 复测，任务 52/53）：动态引擎的渲染分支里原生模板排在
+ * puppet / 3D / 关系图之前，只要分镜带任何已知模板，`buildDynamicSceneProps`
+ * 推导出的演出就整幕作废；而 `language.story-scene` 参数全可选，`params: {}`
+ * 会落到"小男孩 + 树 + 房子"的默认值；`action.*` 的主体又可能和旁白里的角色
+ * 毫无关系。QA 的规则是"旁白主体必须在画面里"，这三处都被判 blocker。
+ *
+ * 规则：
+ *  - 只仲裁"主体由参数决定"的模板：`language.story-scene` 与 `action.*`。
+ *    白板、水循环这类本身承载知识的模板保持原优先级，不受影响。
+ *  - 能补就补：story-scene 的 characters/items、action.* 的主角条（cast）。
+ *  - 补不了就让位（yield）：模板改成非原生 ID，渲染落到推导出的演出舞台。
+ *
+ * 纯函数，无 Nest/React 依赖，可直接单测。
+ */
+
+import { ANIMAL_EMOJI_MAP } from '../animal-subjects.config';
+import {
+  actionModeOfTemplate,
+  normalizeActionParams,
+  type ActionParams,
+  type ActionSubject,
+} from './stage-pure/action-params';
+import { lookupEmoji } from './stage-pure/emoji-lexicon';
+
+/** 让位后使用的模板 ID：不在渲染路由表里，所以不会被当作原生模板 */
+export const YIELDED_TEMPLATE_ID = 'dynamic.story-scene';
+
+export const STORY_SCENE_TEMPLATE_ID = 'language.story-scene';
+
+export type CastMember = { id: string; label: string };
+
+export type ArbitrationInput = {
+  template: string;
+  templateParams?: Record<string, any>;
+  /** 本幕主角：演出动作的角色 + 旁白点名的角色，按出现顺序去重 */
+  cast: CastMember[];
+  /** 本幕道具（分镜声明或推导）的名称 */
+  propLabels?: string[];
+  /** 关系图节点标签 */
+  graphLabels?: string[];
+  title?: string;
+  /**
+   * 本幕是否已推导出能演角色的舞台（2D 全身 / 3D / 矢量演员）。
+   * story-scene 只能画角色小图标，有这类舞台时直接让位——同一只小熊，全身骨架远好于图标。
+   */
+  hasDerivedStage?: boolean;
+};
+
+export type ArbitrationResult = {
+  template: string;
+  templateParams?: Record<string, any>;
+  decision: 'keep' | 'filled' | 'yield';
+  reason?: string;
+};
+
+const MAX_CAST = 3;
+
+/** 角色的 emoji：先按动物 id 查，再按中文名查 */
+export function castEmoji(member: CastMember): string {
+  return ANIMAL_EMOJI_MAP[member.id] || lookupEmoji(member.label) || '';
+}
+
+/** 名条用短名："小熊乐乐" 保留，过长截到 4 个字 */
+const castName = (label: string) => String(label || '').trim().slice(0, 4);
+
+const textsOf = (params: ActionParams): ActionSubject[] => [
+  ...params.subjects,
+  ...params.groups.flatMap((group) => group.items),
+  ...params.steps.map((step) => ({ name: step.text, emoji: step.emoji })),
+  ...params.stages.map((stage) => ({ name: stage.text, emoji: stage.emoji })),
+  ...params.options.map((option) => ({ name: option.text, emoji: option.emoji })),
+  { name: params.cause.text, emoji: params.cause.emoji },
+  { name: params.effect.text, emoji: params.effect.emoji },
+  ...params.points.map((point) => ({ name: point, emoji: '' })),
+];
+
+/** 一个名字（中文名、英文 id 或 emoji 本身）对应的 emoji */
+const emojiOfName = (name: string): string => ANIMAL_EMOJI_MAP[name] || lookupEmoji(name) || '';
+
+/** 某个名字是不是指这个角色：id 相同、名字互相包含，或 emoji 相同 */
+function nameMatches(name: string, member: CastMember, emoji = castEmoji(member)): boolean {
+  const text = String(name || '').trim();
+  const label = member.label.trim();
+  if (!text) return false;
+  if (text === member.id) return true;
+  if (label && (text.includes(label) || label.includes(text))) return true;
+  const other = emojiOfName(text);
+  return !!emoji && !!other && other === emoji;
+}
+
+/** 画面上已经有这个角色了吗 */
+function isCovered(member: CastMember, shown: ActionSubject[]): boolean {
+  const emoji = castEmoji(member);
+  return shown.some(
+    (item) => nameMatches(item.name, member, emoji) || (!!emoji && !!item.emoji && item.emoji === emoji),
+  );
+}
+
+const uniqueStrings = (values: unknown[], limit: number): string[] => {
+  const out: string[] = [];
+  for (const value of values) {
+    const text = typeof value === 'string' ? value.trim() : '';
+    if (text && !out.includes(text)) out.push(text);
+    if (out.length >= limit) break;
+  }
+  return out;
+};
+
+function arbitrateStoryScene(input: ArbitrationInput): ArbitrationResult {
+  if (input.hasDerivedStage && input.cast.length > 0) {
+    return {
+      template: YIELDED_TEMPLATE_ID,
+      decision: 'yield',
+      reason: 'scene already has a derived character stage for its cast',
+    };
+  }
+  const params = { ...(input.templateParams || {}) };
+  const original = JSON.stringify(params);
+  const characters = uniqueStrings(Array.isArray(params.characters) ? params.characters : [], 4);
+  const castLabels = input.cast.map((member) => member.label);
+  // 主角没在 characters 里就补进去：旁白讲小熊，画面里就得有小熊
+  for (const member of input.cast) {
+    if (characters.length >= 4) break;
+    if (!characters.some((name) => nameMatches(name, member))) {
+      characters.push(member.label);
+    }
+  }
+  let items = uniqueStrings(Array.isArray(params.items) ? params.items : [], 4);
+  if (items.length === 0) {
+    items = uniqueStrings(
+      [...(input.propLabels || []), ...(input.graphLabels || [])].filter(
+        (label) => !input.cast.some((member) => nameMatches(label, member)),
+      ),
+      3,
+    );
+  }
+  if (characters.length === 0 && items.length === 0) {
+    return {
+      template: YIELDED_TEMPLATE_ID,
+      decision: 'yield',
+      reason: 'story-scene has no characters or items; default boy+tree+house would be off-topic',
+    };
+  }
+  if (characters.length) params.characters = characters;
+  else delete params.characters;
+  if (items.length) params.items = items;
+  const changed = JSON.stringify(params) !== original;
+  return {
+    template: input.template,
+    templateParams: params,
+    decision: changed ? 'filled' : 'keep',
+  };
+}
+
+function arbitrateAction(input: ArbitrationInput, mode: NonNullable<ReturnType<typeof actionModeOfTemplate>>): ArbitrationResult {
+  const result = normalizeActionParams(mode, input.templateParams, {
+    title: input.title,
+    subjectHints: [...(input.graphLabels || []), ...(input.propLabels || [])],
+  });
+  if (result.fatal) {
+    return {
+      template: YIELDED_TEMPLATE_ID,
+      decision: 'yield',
+      reason: result.issues.join('; '),
+    };
+  }
+  const params = result.params;
+  const shown = textsOf(params);
+  const uncovered = input.cast.filter((member) => !isCovered(member, shown)).slice(0, MAX_CAST);
+  if (uncovered.length === 0) {
+    return { template: input.template, templateParams: params as any, decision: 'keep' };
+  }
+  const missingEmoji = uncovered.filter((member) => !castEmoji(member));
+  if (missingEmoji.length > 0) {
+    // 画不出这个角色：与其画一张没有他的卡片，不如让推导出的演出舞台来画
+    return {
+      template: YIELDED_TEMPLATE_ID,
+      decision: 'yield',
+      reason: `cast ${missingEmoji.map((member) => member.label).join('/')} has no glyph`,
+    };
+  }
+  const cast = uncovered.map((member) => ({ name: castName(member.label), emoji: castEmoji(member) }));
+  return {
+    template: input.template,
+    templateParams: { ...params, cast } as any,
+    decision: 'filled',
+  };
+}
+
+/** 对一幕做仲裁。不是 story-scene / action.* 的模板原样保留。 */
+export function arbitrateNativeTemplate(input: ArbitrationInput): ArbitrationResult {
+  const mode = actionModeOfTemplate(input.template);
+  if (mode) return arbitrateAction(input, mode);
+  if (input.template === STORY_SCENE_TEMPLATE_ID) return arbitrateStoryScene(input);
+  return { template: input.template, templateParams: input.templateParams, decision: 'keep' };
+}
+
+/** 收集一幕的主角：演出里的角色优先，再补旁白点名的角色；按 id 去重 */
+export function collectSceneCast(sources: Array<Array<{ id?: string; label?: string }> | undefined>): CastMember[] {
+  const out: CastMember[] = [];
+  for (const list of sources) {
+    for (const actor of list || []) {
+      const id = String(actor?.id || '').trim();
+      const label = String(actor?.label || '').trim();
+      if (!id || !label) continue;
+      if (out.some((member) => member.id === id)) continue;
+      out.push({ id, label });
+    }
+  }
+  return out;
+}

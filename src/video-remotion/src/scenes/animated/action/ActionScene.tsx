@@ -850,6 +850,43 @@ const RecapLayout: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
   );
 };
 
+/* ----------------------------- 主角条 ----------------------------- */
+
+/**
+ * 旁白里的角色不在本幕主体里时（steps 的动作、classify 的物品…），
+ * 把他们画在左侧一列。布局整体右移缩小让出位置，所以不和九种布局冲突。
+ */
+const CAST_SHIFT = 0.07;
+const CAST_SCALE = 0.84;
+
+const CastColumn: React.FC<{ ctx: Ctx; cast: ActionSubject[] }> = ({ ctx, cast }) => {
+  const { W, H } = ctx;
+  const members = cast.slice(0, 3);
+  const size = H * (members.length > 2 ? 0.13 : 0.16);
+  const gap = size * 1.45;
+  const x = W * 0.085;
+  const bottom = ctx.gy;
+  return (
+    <>
+      {members.map((member, i) => {
+        const y = bottom - (members.length - 1 - i) * gap - size * 0.55;
+        const at = 4 + i * 6;
+        return (
+          <React.Fragment key={i}>
+            <Shadow ctx={ctx} at={at} x={x} y={y + size * 0.6} w={size * 0.8} />
+            <Pop ctx={ctx} at={at} x={x} y={y} bob={H * 0.006} seed={i + 7}>
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
+                <Glyph subject={member} size={size} accent={ctx.accent} />
+                <Chip ctx={ctx} text={member.name} size={H * 0.026} />
+              </div>
+            </Pop>
+          </React.Fragment>
+        );
+      })}
+    </>
+  );
+};
+
 /* ----------------------------- 入口 ----------------------------- */
 
 /** 每个动作需要多少个"揭示点"（决定 buildRevealFrames 的 n） */
@@ -925,7 +962,21 @@ export const ActionScene: React.FC<SceneProps & { mode: ActionMode }> = ({ data,
           transformOrigin: "50% 62%",
         }}
       >
-        <Layout ctx={ctx} />
+        {params.cast.length > 0 ? (
+          <>
+            <AbsoluteFill
+              style={{
+                transform: `translateX(${width * CAST_SHIFT}px) scale(${CAST_SCALE})`,
+                transformOrigin: "60% 55%",
+              }}
+            >
+              <Layout ctx={ctx} />
+            </AbsoluteFill>
+            <CastColumn ctx={ctx} cast={params.cast} />
+          </>
+        ) : (
+          <Layout ctx={ctx} />
+        )}
       </AbsoluteFill>
       {data.title ? (
         <div

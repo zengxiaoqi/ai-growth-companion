@@ -48,6 +48,10 @@ import {
   type SceneInteraction,
 } from './video/scene-interaction';
 import {
+  arbitrateNativeTemplate,
+  collectSceneCast,
+} from './video/native-template-arbiter';
+import {
   ACTOR_RIGS,
   MOTION_DEFAULTS,
   resolveAction3D,
@@ -1267,6 +1271,49 @@ export class VideoGenerationAgentService {
           interaction.puppet?.motion === 'climb' ||
           (sequence ?? []).some((segment) => segment.motion === 'climb'));
 
+      /**
+       * 原生模板仲裁（见 video/native-template-arbiter.ts）：模板画不出这一幕的主角时
+       * 先补参数（story-scene 的角色/物品、action.* 的主角条），补不了就让位给上面
+       * 推导出的演出。主角只看本幕自己的旁白与演出，不看课程主题——否则课程标题里
+       * 的动物会被塞进每一幕。
+       */
+      const sceneCast = collectSceneCast([
+        ...((performance?.actions ?? []).map((item) => item.actors) as Array<
+          Array<{ id?: string; label?: string }>
+        >),
+        interactionForRender?.actors,
+        findAnimalMentions(`${narration} ${onScreenText}`),
+      ]);
+      const arbitration = arbitrateNativeTemplate({
+        template,
+        templateParams: rawTemplateParams,
+        cast: sceneCast,
+        propLabels: props.map((prop) => prop.label).filter(Boolean),
+        // 地点/抽象节点（幼儿园、分享）不是可以摆在画面里的物品
+        graphLabels: sceneGraph
+          ? sceneGraph.nodes
+              .filter((node) => node.role !== 'place' && node.role !== 'abstract')
+              .map((node) => node.label)
+          : [],
+        title,
+        hasDerivedStage: !!(
+          interactionForRender?.puppet ||
+          interactionForRender?.vectorPerformance ||
+          interactionForRender?.action3d
+        ),
+      });
+      if (arbitration.decision !== 'keep') {
+        this.logger.log(
+          `[buildDynamicSceneProps] 场景${index + 1}「${title}」模板 ${template} ` +
+            (arbitration.decision === 'yield'
+              ? `让位给推导演出（${arbitration.reason}）`
+              : `已按本幕主角补参数（cast=${sceneCast.map((member) => member.label).join('/') || '-'}）`),
+        );
+      }
+      const sceneTemplate = arbitration.template;
+      const sceneTemplateParams =
+        arbitration.decision === 'yield' ? undefined : arbitration.templateParams;
+
       return {
         id: `scene-${index + 1}`,
         title,
@@ -1314,8 +1361,10 @@ export class VideoGenerationAgentService {
                   hasGraph: !!sceneGraph,
                   hasAnimal: !!animalConfig,
                 }),
-        template,
-        ...(rawTemplateParams ? { templateParams: rawTemplateParams } : {}),
+        template: sceneTemplate,
+        ...(sceneTemplateParams && Object.keys(sceneTemplateParams).length
+          ? { templateParams: sceneTemplateParams }
+          : {}),
         caption: onScreenText,
         whiteboard:
           scene?.whiteboard || scene?.visual?.whiteboard || payloadScene?.whiteboard || undefined,

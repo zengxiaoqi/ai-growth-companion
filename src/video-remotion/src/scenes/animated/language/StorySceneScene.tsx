@@ -2596,7 +2596,10 @@ export const StorySceneScene: React.FC<AnimatedSceneProps> = ({
   const bgType = params.bgType || "day";
   const characters = params.characters?.length
     ? params.characters
-    : [data.emoji || "boy"];
+    : params.items?.length
+      ? // 只有物品的幕不硬塞一个小男孩：实测里"蓝色圆脸 + 树 + 房子"就是这里的默认值
+        []
+      : [data.emoji || "boy"];
   const items = params.items?.length ? params.items : ["tree", "house"];
   const bgConfig = BG_CONFIGS[bgType] || BG_CONFIGS["day"];
   const durationFrames = data.durationFrames || 180;

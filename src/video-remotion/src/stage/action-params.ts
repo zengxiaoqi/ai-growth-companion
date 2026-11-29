@@ -47,6 +47,11 @@ export type ActionParams = {
   theme: ThemeId;
   camera: CameraMove;
   subjects: ActionSubject[];
+  /**
+   * 主角条：旁白/演出里的角色（小熊、小兔…）不在本幕主体里时，由后端补进来，
+   * 渲染在画面左侧。只收有 emoji 的——画不出来的角色交给推导出的演出舞台。
+   */
+  cast: ActionSubject[];
   /** show：围绕主体的特征标注 */
   features: string[];
   /** compare：对比行 */
@@ -217,6 +222,7 @@ export function normalizeActionParams(
     theme,
     camera,
     subjects,
+    cast: list(r.cast, subjectOf, 4).filter((member) => !!member.emoji),
     features: asArray(r.features).map((f) => text(f, 12)).filter(Boolean).slice(0, 4),
     rows,
     sizes,
@@ -248,6 +254,11 @@ export function normalizeActionParams(
       break;
     case "compare":
       need(subjects.length >= 2, "needs 2 subjects");
+      // 两张纯文字卡（"一个人玩 / 一起玩"）不是对比画面，是两段字幕
+      need(
+        subjects.length < 2 || (!!subjects[0].emoji && !!subjects[1].emoji),
+        "both compared subjects need an emoji",
+      );
       break;
     case "count":
       need(subjects.length >= 1, "needs 1 subject to count");

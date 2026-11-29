@@ -748,6 +748,18 @@ const SVG_ITEM_MAP: Record<string, SvgItemDescriptor> = {
 export function resolveSvgItem(name: string): SvgItemDescriptor {
   const normalized = name.trim().toLowerCase();
   if (SVG_ITEM_MAP[normalized]) return SVG_ITEM_MAP[normalized];
+  // 词表只收了核心名（熊、兔…）；分镜里常写"小熊/一只小兔/小熊乐乐"，
+  // 精确匹配落空就画成灰色圆圈。去掉前缀修饰后再查，再按首字兜底。
+  const stripped = normalized.replace(/^(一只|一个|一颗|一朵|一条|小小的?|大大的?|小|大)+/, "");
+  if (stripped && stripped !== normalized) {
+    if (SVG_ITEM_MAP[stripped]) return SVG_ITEM_MAP[stripped];
+  }
+  const core = stripped || normalized;
+  const longest = Object.keys(SVG_ITEM_MAP)
+    .filter((key) => key.length >= 2 && /[^\x00-\x7F]/.test(key) && core.includes(key))
+    .sort((a, b) => b.length - a.length)[0];
+  if (longest) return SVG_ITEM_MAP[longest];
+  if (/[^\x00-\x7F]/.test(core) && SVG_ITEM_MAP[core.charAt(0)]) return SVG_ITEM_MAP[core.charAt(0)];
   // If the name is an emoji, return generic
   if (/[^\x00-\x7F]/.test(name)) {
     return {

@@ -14,6 +14,7 @@ import {
   KNOWN_TEMPLATE_IDS,
 } from '../../../animations/animation-templates';
 import { checkActionTemplate } from '../../../modules/learning/video/action-scene-dsl';
+import { checkNativeTemplateFit } from '../../../modules/learning/video/native-template-fit';
 import { BaseTool } from '../base-tool';
 import { RegisterTool } from '../decorators/register-tool';
 import type { ToolMetadata, ToolResult, ToolExecutionContext } from '../../core';
@@ -466,7 +467,7 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
 
     const scenes = rawScenes
       .slice(0, expectedSceneCount)
-      .map((s: any, i: number) => this.sanitizeScene(s, i, ageGroup));
+      .map((s: any, i: number) => this.sanitizeScene(s, i, ageGroup, topic));
 
     if (scenes.length < 3) {
       throw new Error('Too few valid scenes');
@@ -577,6 +578,7 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
     raw: Record<string, any>,
     index: number,
     ageGroup: AgeGroup,
+    topic = '',
   ): StoryboardScene {
     const emphasis = this.toText(raw?.emphasis);
     const transition = this.toText(raw?.transitionToNext);
@@ -589,6 +591,12 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
       raw?.animationTemplate,
       this.toText(raw?.title ?? raw?.scene),
       graph ? graph.nodes.map((node) => node.label) : undefined,
+      {
+        sceneText: this.toText(
+          `${this.toText(raw?.title)} ${this.toText(raw?.narration)} ${this.toText(raw?.visualDescription)} ${this.toText(raw?.onScreenText)}`,
+        ),
+        topic,
+      },
     );
     const narration = this.toText(raw?.narration, `我们一起来学习吧。`).slice(0, 200);
     const figureLabels = Array.isArray(raw?.figure?.labels)
@@ -647,10 +655,22 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
     raw: any,
     title?: string,
     subjectHints?: string[],
+    fitInput?: { sceneText: string; topic: string },
   ): { id: string; params: Record<string, any> } | undefined {
     if (!raw || typeof raw !== 'object') return undefined;
     const id = this.toText(raw?.id);
     if (!id || !KNOWN_TEMPLATE_IDS.has(id)) return undefined;
+    // 知识模板（情绪脸、水循环…）与本幕/本课对不上就在生成时丢掉，
+    // 与 preflight 审计、渲染仲裁共用 native-template-fit 的同一条规则
+    if (fitInput) {
+      const fit = checkNativeTemplateFit(id, fitInput);
+      if (!fit.fit) {
+        this.logger.warn(
+          `[sanitizeAnimationTemplate] drop ${id} (${fit.reason}): ${fit.detail}`,
+        );
+        return undefined;
+      }
+    }
     const params =
       raw.params && typeof raw.params === 'object' ? (raw.params as Record<string, any>) : {};
     // action.* 模板：参数补不齐就丢弃（回退到无模板的旧路径），不渲染空画面

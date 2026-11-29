@@ -96,9 +96,9 @@ describe('VideoGenerationAgentService', () => {
     expect(errors).toEqual([]);
   });
 
-  it('preflight rejects a native template that contradicts the topic', () => {
+  it('preflight no longer fails the task for a contradicting native template; the audit reports a topic yield', () => {
     const service = createService();
-    const errors = service.preflightStoryboard({
+    const storyboard = {
       title: '彩虹',
       topic: '彩虹',
       domain: 'science',
@@ -121,9 +121,46 @@ describe('VideoGenerationAgentService', () => {
       ],
       visualTheme: { primaryPalette: '#fff', accentColor: '#00B4D8', mood: 'playful' },
       narrativeArc: 'intro',
-    } as any);
+    } as any;
 
-    expect(errors.join('\n')).toContain('does not match topic');
+    // 彩虹课里配水循环仍然不会被画出来：仲裁会让这一幕让位，但不再整任务判死
+    expect(service.preflightStoryboard(storyboard)).toEqual([]);
+    const notes = service.auditNativeTemplateFit(storyboard);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('science.water-cycle will yield (topic');
+  });
+
+  it('audits scene-text mismatches separately (social.emotion-faces in a sharing scene, task 54)', () => {
+    const service = createService();
+    const storyboard = {
+      title: '在幼儿园学会分享',
+      topic: '在幼儿园学会分享',
+      domain: 'social',
+      totalDurationSec: 18,
+      sceneCount: 1,
+      scenes: [
+        {
+          id: 'scene-1',
+          sequence: 1,
+          title: '小熊的新玩具',
+          concept: '分享',
+          narration: '小熊带来了一辆小汽车，小兔也想玩。',
+          onScreenText: '小熊的小汽车',
+          visualDescription: '教室里小熊和小兔',
+          durationSec: 6,
+          transitionToNext: 'fade',
+          emphasis: 'intro',
+          animationTemplate: { id: 'social.emotion-faces', params: {} },
+        },
+      ],
+      visualTheme: { primaryPalette: '#fff', accentColor: '#00B4D8', mood: 'playful' },
+      narrativeArc: 'intro',
+    } as any;
+
+    expect(service.preflightStoryboard(storyboard)).toEqual([]);
+    expect(service.auditNativeTemplateFit(storyboard)[0]).toContain(
+      'social.emotion-faces will yield (scene-text',
+    );
   });
 
   it('preflight accepts a math.* template for one scene of a broad math unit (五角星 in 认识数字5和数数)', () => {

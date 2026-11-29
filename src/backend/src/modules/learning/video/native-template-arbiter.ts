@@ -24,6 +24,7 @@ import {
   type ActionSubject,
 } from './stage-pure/action-params';
 import { lookupEmoji } from './stage-pure/emoji-lexicon';
+import { checkNativeTemplateFit, isContentBoundTemplate } from './native-template-fit';
 
 /** 让位后使用的模板 ID：不在渲染路由表里，所以不会被当作原生模板 */
 export const YIELDED_TEMPLATE_ID = 'dynamic.story-scene';
@@ -47,6 +48,10 @@ export type ArbitrationInput = {
    * story-scene 只能画角色小图标，有这类舞台时直接让位——同一只小熊，全身骨架远好于图标。
    */
   hasDerivedStage?: boolean;
+  /** 本幕文字（标题+旁白+画面描述+屏幕字）；提供时对知识模板做内容匹配仲裁 */
+  sceneText?: string;
+  /** 整节课主题 */
+  topic?: string;
 };
 
 export type ArbitrationResult = {
@@ -192,6 +197,21 @@ function arbitrateAction(input: ArbitrationInput, mode: NonNullable<ReturnType<t
 
 /** 对一幕做仲裁。不是 story-scene / action.* 的模板原样保留。 */
 export function arbitrateNativeTemplate(input: ArbitrationInput): ArbitrationResult {
+  // 知识模板（水循环、情绪脸…）画的是固定内容：本幕/本课没讲它就让位，
+  // 与 preflight、生成校验用同一条规则（native-template-fit.ts）
+  if (input.sceneText !== undefined && isContentBoundTemplate(input.template)) {
+    const fit = checkNativeTemplateFit(input.template, {
+      sceneText: input.sceneText,
+      topic: input.topic || '',
+    });
+    if (!fit.fit) {
+      return {
+        template: YIELDED_TEMPLATE_ID,
+        decision: 'yield',
+        reason: `${fit.reason}: ${fit.detail}`,
+      };
+    }
+  }
   const mode = actionModeOfTemplate(input.template);
   if (mode) return arbitrateAction(input, mode);
   if (input.template === STORY_SCENE_TEMPLATE_ID) return arbitrateStoryScene(input);

@@ -1615,6 +1615,13 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         `dynamic-remotion preflight failed: ${preflightErrors.slice(0, 4).join(' | ')}`,
       );
     }
+    // 模板与场景/主题不符只让那一幕不用该模板（渲染仲裁负责），这里留诊断日志
+    const templateYields = this.videoGenerationAgent.auditNativeTemplateFit?.(storyboard, payload) || [];
+    if (templateYields.length > 0) {
+      this.logger.log(
+        `[generateByDynamicRemotion] taskId=${task.id} native templates yielding: ${templateYields.join(' | ')}`,
+      );
+    }
 
     this.logger.log(
       `[generateByDynamicRemotion] taskId=${task.id} generating dynamic Remotion composition, topic="${topic}", domain="${payload?.domain || 'unknown'}"`,

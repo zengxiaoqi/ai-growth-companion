@@ -502,6 +502,20 @@ agent-remotion 的方向没有错，问题是它目前投入产出比最差，�
 2. 生成侧 `sanitizeAnimationTemplate` 使用与 preflight 相同的匹配规则，从源头丢掉错配模板，让 preflight 的 fatal 分支只处理真正无主体可画的幕。
 3. 报错拆分 `scene-text` / `topic` 两个原因，便于定位。
 
+### 第四批修复（2026-11-28，针对第三轮复测）
+
+三条建议全部落地，规则集中到一处：
+
+- 新增 `video/native-template-fit.ts`：知识模板词表 `TEMPLATE_TOPIC_PATTERNS` 与 `checkNativeTemplateFit()` 只在这里定义，返回 `scene-text`（这一幕没讲模板画的东西）或 `topic`（这节课不是讲这个的）两种原因。`social.*` 新增领域级主题放宽（分享/朋友/幼儿园/轮流等），和 `math.*` 一致；科学/艺术类不放宽，"彩虹课配水循环"依旧不会被画出来。
+- 词表补漏：`math.counting-objects` 增加"数一数/多少/一共"，`social.emotion-faces` 增加"快乐/高兴/心情/感受/伤心"。三个真实失败里有两个其实是词表漏词造成的误杀（"分享的快乐""跟着我一起数一数"）。
+- preflight 不再因模板错配判死整任务，只拦真正画不出来的问题（无主体结构、非法 figure/sceneGraph、超出安全区）。新增 `auditNativeTemplateFit()`，只出诊断日志：`scene-N: <模板> will yield (scene-text|topic: …)`。
+- 渲染仲裁 `arbitrateNativeTemplate` 新增 `sceneText/topic` 入参，动态引擎传入后，错配的知识模板让位给推导演出（`dynamic.story-scene`）。这里也会兜住 `payload.watchScene` 里回填的模板。
+- 生成侧 `sanitizeAnimationTemplate` 用同一条规则在源头丢掉错配模板，并打 warn 日志。
+
+验证：用库里任务 54/55/56 的真实分镜离线跑新 preflight，三者 `errors` 均为空，`buildDynamicSceneProps` 正常产出；保留下来的 `social.emotion-faces`（"分享的快乐""两个人都开心"）、`math.counting-objects`（"一起数一数"）内容都对得上，没有需要让位的幕。后端 `tsc` 通过，相关单测与全量 jest 通过（只有已知无关的 tool-risk、ai.controller 失败）。
+
+未验证：TTS、渲染、QA 分数需要真实复测；TopicVideo 链路（`remotion-render.service.ts`）暂未接入内容匹配仲裁，它本来就不经过这道 preflight。
+
 ---
 
 ## 八、建议落地顺序

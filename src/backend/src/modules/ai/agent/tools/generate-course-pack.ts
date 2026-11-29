@@ -263,6 +263,17 @@ export class GenerateCoursePackTool {
       : [];
 
     if (this.shouldUseFallbackScenes(existingScenes, normalized)) {
+      this.logger.warn(
+        `media pack replaced visualStory (incoming=${existingScenes.length}, templates=[${existingScenes
+          .map((scene: any) =>
+            String(
+              typeof scene?.animationTemplate === 'string'
+                ? scene.animationTemplate
+                : scene?.animationTemplate?.id || '-',
+            ),
+          )
+          .join(',')}])`,
+      );
       next.visualStory.scenes = this.buildTopicSceneFallback(normalized);
     }
     // Inject animation templates into scenes that don't have them yet
@@ -1084,6 +1095,7 @@ ${this.outputModuleSchemaBlock(args.domain)}
 
   private normalizeSceneList(rawScenes: any, args: NormalizedArgs): Array<Record<string, any>> {
     const scenes = Array.isArray(rawScenes) ? rawScenes : [];
+    const llmTemplates = scenes.map((s: any) => String(s?.animationTemplate || '-'));
     const normalized = scenes
       .map((s: any, idx: number) => ({
         scene: this.toText(s?.scene, `场景${idx + 1}`),
@@ -1095,7 +1107,18 @@ ${this.outputModuleSchemaBlock(args.domain)}
       }))
       .filter((s: any) => s.imagePrompt);
 
-    if (!this.shouldUseFallbackScenes(normalized, args)) return normalized.slice(0, 8);
+    if (!this.shouldUseFallbackScenes(normalized, args)) {
+      this.logger.debug(
+        `visualStory kept (llmTemplates=[${normalized.map((s: any) => String(s.animationTemplate || '-')).join(',')}])`,
+      );
+      return normalized.slice(0, 8);
+    }
+    // 统计用的关键信号：模型自己选了什么模板、最终是否被整组替换
+    this.logger.warn(
+      `visualStory replaced by topic fallback (llmScenes=${scenes.length}, llmTemplates=[${llmTemplates.join(',')}], keptTemplates=[${normalized
+        .map((s: any) => String(s.animationTemplate || '-'))
+        .join(',')}])`,
+    );
     return this.injectAnimationTemplates(this.buildTopicSceneFallback(args), args);
   }
 
@@ -1133,6 +1156,10 @@ ${this.outputModuleSchemaBlock(args.domain)}
                 : {},
         };
       }
+      // 补不齐就丢弃模板，但留下原因，便于据此调 prompt
+      this.logger.warn(
+        `action template rejected: ${templateId} (${String(scene?.scene || scene?.onScreenText || '')}) — ${check.issues.join('; ')}`,
+      );
     }
     // Teaching whiteboards are injected once with complete params by ensureTeachingWhiteboards.
     const hint = inferWatchTemplateHint(scene, args.domain);
@@ -1261,13 +1288,25 @@ ${this.outputModuleSchemaBlock(args.domain)}
     args: NormalizedArgs,
   ): boolean {
     if (scenes.length < 4) return true;
-    if (!this.hasEnoughUnitCoverage(scenes, args)) return true;
+    if (!this.hasEnoughUnitCoverage(scenes, args)) {
+      const units = this.resolveTeachingUnits(args);
+      const missing = units.filter(
+        (unit) => !scenes.some((scene) => Object.values(scene || {}).map((v) => this.toText(v)).join(' ').includes(unit)),
+      );
+      this.logger.warn(
+        `fallback gate: unit coverage failed units=[${units.join(',')}] missing=[${missing.join(',')}]`,
+      );
+      return true;
+    }
     const weakCount = scenes.filter((scene) =>
       this.isWeakTeachingContent(
         [scene.scene, scene.narration, scene.onScreenText, scene.imagePrompt],
         args.topic,
       ),
     ).length;
+    if (weakCount >= Math.ceil(scenes.length / 2)) {
+      this.logger.warn(`fallback gate: ${weakCount}/${scenes.length} scenes judged weak`);
+    }
     return weakCount >= Math.ceil(scenes.length / 2);
   }
 

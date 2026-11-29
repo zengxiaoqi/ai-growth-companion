@@ -19,6 +19,7 @@ import { createHash } from 'crypto';
 import { LlmClientService } from '../../agent-framework/llm/llm-client.service';
 import { extractJsonObject } from '../../agent-framework/core';
 import { stripThinking } from '../../agent-framework/core/utils/thinking-parser';
+import { resolveRemotionPublicDir } from './remotion-paths';
 
 export type GeneratedIcon = {
   /** public 相对路径，Remotion staticFile 可直接解析 */
@@ -268,7 +269,7 @@ export function measureContentBox(
 @Injectable()
 export class AssetGenService {
   private readonly logger = new Logger(AssetGenService.name);
-  private readonly publicDir = path.resolve(__dirname, '../../../../video-remotion/public');
+  private readonly publicDir = resolveRemotionPublicDir();
   private readonly generatedDir = path.join(this.publicDir, '.generated', 'assets', 'generated');
   private readonly manifestPath = path.join(this.publicDir, '.generated', 'assets', 'asset-manifest.json');
   /** 同 subject 的并发生成共享一个 Promise，避免重复花钱 */

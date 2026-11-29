@@ -47,6 +47,7 @@ import {
 import { hasThreeMotionCue } from './video/scene-interaction';
 import { assertTopicSpecificScienceFacts, ScienceFactGateError } from './science-fact-guards';
 import { isWorkerActive, markWorkerInactive, onWorkerActivated } from '../../common/instance-guard';
+import { resolveRemotionProjectDir } from './remotion-paths';
 import {
   resolveWhiteboardSourcePath,
   WHITEBOARD_RENDERER_VERSION,
@@ -3151,7 +3152,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       if (sourceImage) sources.add(sourceImage);
     }
 
-    const remotionDir = path.resolve(__dirname, '../../../../video-remotion');
+    const remotionDir = resolveRemotionProjectDir();
     const backendPublicDir = path.resolve(__dirname, '../../../public');
     const hashes: Record<string, string> = {};
     for (const sourceImage of sources) {

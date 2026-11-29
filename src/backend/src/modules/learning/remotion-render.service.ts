@@ -25,6 +25,7 @@ import type { VideoGenerationTask } from '../../database/entities/video-generati
 import type { DynamicRemotionManifest } from './video-generation-agent.service';
 import { checkStaticFiles, checkGeneratedFiles, autoFixErrors } from './remotion-ts-validator';
 import { buildSceneTimeline, type SceneTimelineEntry } from './visual-qa.service';
+import { resolveRemotionProjectDir } from './remotion-paths';
 import { throwIfVideoAborted } from './video-reliability';
 
 export type ResolvedComposition = {
@@ -176,7 +177,7 @@ const ACTIVITY_TYPE_LABELS: Record<string, string> = {
 @Injectable()
 export class RemotionRenderService implements OnModuleInit {
   private readonly logger = new Logger(RemotionRenderService.name);
-  private readonly remotionDir = path.resolve(__dirname, '../../../../video-remotion');
+  private readonly remotionDir = resolveRemotionProjectDir();
 
   /** agent-remotion 引擎预置任务目录 / renderStills 工具共用的项目根 */
   get remotionProjectDir(): string {

@@ -322,11 +322,55 @@ agent-remotion 的方向没有错，问题是它目前投入产出比最差，�
 - 课程包 prompt 增加了何时选用 `action.*` 的指引。
 - 验收：9 个模板在 1080p（`ActionPreview` 合成）逐一抽帧目检；`TopicVideo` 的 720p 路径抽帧验证；后端全量测试通过（2 个无关的既有失败：`tool-risk`、`ai.controller`）；`check:lesson-template` 通过。
 
-### 未验证
+### 实测（2026-11-29，真实模型 + 真实渲染）
 
-- 没有跑过完整的"课程 → 分镜 → 渲染成片"流水线，没有验证 LLM 是否会如预期选用 `action.*` 模板（取决于模型对新增 prompt 的遵循程度）。
-- 动态引擎（dynamic-remotion）路径只做了类型检查与单测，没有实际渲染。
-- 字幕：`TopicVideo` 与动态课程各自已有字幕层，`action.*` 不再重复绘制。
+环境：sensenova-6.8-flash、真实 Edge TTS、本机 Chrome + Remotion、720p。原始记录在 `src/backend/storage/action-measure/`（gitignored）。
+
+**1. 课程生成阶段的 `action.*` 选用**（7 次真实生成）
+
+| 主题 | 场景数 | 选中 `action.*` | 结果 |
+| --- | --- | --- | --- |
+| 小兔子找妈妈（language #1） | 4 | 2 | 整组被内容闸门替换 |
+| 彩虹是怎么形成的（science #1） | 4 | 1 | 整组被内容闸门替换 |
+| 画一只小乌龟（art） | 4 | 2 | 整组被内容闸门替换 |
+| 小兔子找妈妈（#2） | 4 | 3 | 保留 |
+| 彩虹是怎么形成的（#2） | 4 | 2 | 保留 |
+| 在幼儿园学会分享（social） | 4 | 3 | 保留 |
+| 认识数字5和数数（math） | 4 | 2 | 保留 |
+
+- 选用率 15/28 ≈ 54%：prompt 对模板选择的引导有效，`action.*` 不是被模型无视的选项。
+- 参数归一化只拒绝了 1 次（不在上表：另一门数学课的课程包，`action.compare` 的 theme "balls" 不在允许列表、缺对比主体）；上表 7 次里 0 次拒绝。
+- 真正的丢损失在内容闸门：`shouldUseFallbackScenes` 在 3/7 次生成里整组替换 `visualStory`，连带丢掉 5 个已选中的 `action.*`，最终 10/15 进入课程包。
+- 误伤可复现：数学课的课程包 5 个场景里 4 个是 `action.*`，仅因单元覆盖检查 `units=[手指,五角星,数字,数数] missing=[数数]` 被整组替换。调 prompt 无法解决这类丢弃，需要改闸门（例如缺单元时只补该单元的幕，不整组重写）。
+
+**2. 分镜 agent**
+
+- `GenerateVideoContentTool` 独立为这条数学课选了 6 个场景，其中 3 个是 `action.show / action.count / action.recap`，另 3 个是 `math.whiteboard-explain / math.shape-builder / math.number-line`；自评审 82–93 分通过。
+- 这 3 个 `action.*` 确实进入了 TopicVideo 成片（对应"小手数一数"、"五根胡萝卜"、"今天学到了"三幕），说明分镜 → 渲染的传递是通的。
+
+**3. 成片（TopicVideo / remotion）**
+
+- 产物：1280×720、30fps、117s、H.264 + AAC；TTS 9/9 段（Edge TTS TLS 握手失败后自动走 HTTP 兜底）；字幕烧录在底部（整段旁白、最多两行、深色渐变条 + 左侧色条，未做逐句高亮）；slide / fade / wipe / zoom 转场均正常。
+- 节奏：9 页 117s，平均 13s/页。讲解页约 7–8s/页，补充页 10s 左右。
+- 质检未通过：任务 49 score=56（18 issues），同题重跑任务 50 score=52（19 issues），`VIDEO_QA_GATE` 默认 block，两次都被拦下。
+- 抽帧目检与 QA 判定一致，问题集中在 `action.*` 渲染端：
+  - `action.show`（"小手数一数"）：subject emoji 为空、`emoji-lexicon` 没有"小手"词条，退化成画"小"字的圆形徽章；旁白讲手和数字 5，画面两者都没有（blocker）。
+  - `math.shape-builder`（"五角星"）：templateParams 为空，渲染成圆形/三角形/正方形，画面里没有五角星（blocker）。
+  - `action.recap`（"今天学到了"）：`sceneGraph` 里的手指/五角星/苹果没有进画面，只剩文字勾选条（blocker）。
+  - `action.count`（"五根胡萝卜"）：计数节奏与旁白一致，但 `performance.actors` 的小兔子没有出现；字幕"五根"与画面标签"5 个"体例混用（minor）。
+  - reading / writing / practice 三个补充页是纯文字 + emoji 网格：长标题在 720p 下超出右边界；reading 的 keyword 是对象时直接渲染成 `[object Object]`。
+- QA 自身的覆盖缺口：`reviewRenderedVideo` 以分镜场景数（6）为循环上限，TopicVideo 实际有 9 页，最后 3 个补充页（正是标题溢出和 `[object Object]` 所在的页）从未被抽帧审查。
+
+**4. 动态引擎（dynamic-remotion）首次实跑**
+
+- 未出片：preflight 直接失败 `scene-4: template math.shape-builder does not match topic "认识数字5和数数"`。`TEMPLATE_TOPIC_PATTERNS` 要求模板模式同时命中分镜场景文本和主题，而 `math.shape-builder` 的模式（形状/圆形/三角形/正方形/图形）既不含"五角星"，主题本身也不含形状词。
+- 结论：动态引擎的卡点在 preflight 的模式表与分镜用词的匹配上，早于渲染；分镜合理（五角星场景配 shape-builder）也可能被拦。
+
+### 仍未验证
+
+- 队列的长时间稳定性：重试、缓存命中、并发与断点续跑只跑了单条链路。
+- 有美术资产的路径（固定 IP 角色、透明背景主体、配乐）未接入；本轮 QA blocker 里有相当一部分（手、五角星、兔子等主体缺失）只能靠资产根治，emoji 词表只能缓解。
+- agent-remotion 引擎未实跑；dynamic-remotion 未成功出片。
 
 ### 暂缓项（以及原因）
 
@@ -341,9 +385,11 @@ agent-remotion 的方向没有错，问题是它目前投入产出比最差，�
 
 ### 建议的下一步
 
-1. 用真实 LLM 跑 3 到 5 个不同主题的课程，统计 `action.*` 的选用率和被丢弃率（归一化日志里已有 `issues`），据此调整 prompt。
-2. 渲染一条完整成片，目检节奏、转场和字幕。
-3. 确定 IP 角色和配乐来源，再进入素材库和 3D 阶段。
+1. 放宽 preflight 的模板-主题匹配：分镜场景文本命中即可（或补齐"五角星"等词），否则 dynamic-remotion 永远启动不了。
+2. 补 `action.*` 渲染端缺口：show 无 emoji 时用完整名词或词表兜底、recap 消费 `sceneGraph`、shape-builder 接参数画实际图形。
+3. 修内容闸门的整组替换：缺单元时只补缺的那一幕，别丢弃模型已选的 `action.*`。
+4. QA 抽帧按实际渲染页数而不是分镜场景数，补充页也要审；补充页标题改自适应字号，keyword 对象先规整，消除 `[object Object]`。
+5. 确定 IP 角色和配乐来源，再进入素材库和 3D 阶段。
 
 ---
 

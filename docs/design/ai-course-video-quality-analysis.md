@@ -474,8 +474,33 @@ agent-remotion 的方向没有错，问题是它目前投入产出比最差，�
 仍未解决：
 
 - 第 1、4 幕旁白里的"小汽车""绘本"没出现在全身角色手里或身边——全身角色舞台的手持道具链路问题，与本批仲裁无关。
-- 离线回归没有 TTS 音频、没跑 QA；分数是否过 70 需要真实复测。
+- 离线回归没有 TTS 音频、没跑 QA；分数是否过 70 需要真实复测（第三轮复测同样没出分：任务 54–56 均止步 preflight，见下）。
 - 主角仍是 emoji 形象，风格上限没变。
+
+#### 真实复测（2026-11-29 第三轮，验证第三批修复）
+
+环境：HEAD `8db4192`，后端进程启动于 15:14:20（dist 编译于 15:12:54，已含 arbiter），真实 LLM + 真实 Edge TTS，engine 强制 `dynamic-remotion`。用 `storage/action-measure/verify-round3.mjs` 连续入队三次：
+
+| 任务 | 课程 | 分镜 | 结果 |
+| --- | --- | --- | --- |
+| 54 | 85 在幼儿园学会分享 | 重新生成 7 幕，自评审 92 | `preflight_failed`：`scene-1: template social.emotion-faces does not match topic "在幼儿园学会分享"` |
+| 55 | 85 再次入队 | 另一套新分镜 | `preflight_failed`：`scene-5: template social.emotion-faces …` |
+| 56 | 84 认识数字5和数数 | 新分镜 | `preflight_failed`：`scene-2: template math.counting-objects …` |
+
+结论：**第三批修复在本轮真实链路中一次也没有被执行。** 三条独立分镜都在 preflight 被判死（`attemptCount=1`，未渲染、未 TTS、无 QA 分数，`storage/qa/` 无新增目录），上文离线回归表格里的让位/补参表现无法在真实运行中复现或证伪。
+
+根因与 arbiter 无关，是 preflight 判定层级的问题：
+
+- `video-generation-agent.service.ts:434-447` 把"模板词表 vs 场景文字 / 课程主题"不符当成**整任务致命错误**。`topicMatches` 只对 `math.*` 有领域级放宽，`sceneMatches` 没有任何放宽：任务 56 的课程主题其实命中了数学领域，判死的是第 2 幕自身文字没写"数数/计数/数量/几个"（此前任务 51 的 `math.shape-builder` 失败同属这一类）。
+- 生成侧 `sanitizeAnimationTemplate`（`generate-video-content.ts:646`）只校验 `action.*` 参数，`social.emotion-faces` 带 `params: {}` 能通过生成校验，随后在 preflight 触发致命错误——两层各自校验同一不变式，但规则不一致。
+- 报错把"场景文字不符"和"主题不符"合并成同一句 `does not match topic`，任务 51/56 的实际失败原因都是前者。
+- 渲染链路本来就有让位机制（arbiter）和 QA 兜底，preflight 在它之前先判死，等于让最严格、最不可解释的一层拥有最终否决权。
+
+建议（未改代码，待决策）：
+
+1. preflight 对"主体由参数决定"的模板（`language.story-scene`、`action.*`）不再判死，交由 arbiter 决定让位/补参；其它模板在不承载主体（已有 figure/performance/graph/props）时降级为让位而不是报错。
+2. 生成侧 `sanitizeAnimationTemplate` 使用与 preflight 相同的匹配规则，从源头丢掉错配模板，让 preflight 的 fatal 分支只处理真正无主体可画的幕。
+3. 报错拆分 `scene-text` / `topic` 两个原因，便于定位。
 
 ---
 

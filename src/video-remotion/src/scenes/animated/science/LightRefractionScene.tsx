@@ -11,6 +11,7 @@ import { SPRING_CONFIGS } from "../../../theme/animations";
 import { PALETTE } from "../../../theme/colors";
 import { FONT_FAMILY } from "../../../theme/fonts";
 import type { TeachingSlide } from "../../../data/topic-video";
+import { labelsOf } from "../../../stage/scene-labels";
 
 type Props = {
   data: TeachingSlide;
@@ -18,14 +19,15 @@ type Props = {
   height: number;
 };
 
+const COLOR_LABELS = labelsOf("science.light-refraction");
 const COLORS = [
-  { name: "红", hex: "#F44336" },
-  { name: "橙", hex: "#FF9800" },
-  { name: "黄", hex: "#FFEB3B" },
-  { name: "绿", hex: "#4CAF50" },
-  { name: "青", hex: "#00BCD4" },
-  { name: "蓝", hex: "#2196F3" },
-  { name: "紫", hex: "#9C27B0" },
+  { name: COLOR_LABELS[0], hex: "#F44336" },
+  { name: COLOR_LABELS[1], hex: "#FF9800" },
+  { name: COLOR_LABELS[2], hex: "#FFEB3B" },
+  { name: COLOR_LABELS[3], hex: "#4CAF50" },
+  { name: COLOR_LABELS[4], hex: "#00BCD4" },
+  { name: COLOR_LABELS[5], hex: "#2196F3" },
+  { name: COLOR_LABELS[6], hex: "#9C27B0" },
 ];
 
 export const LightRefractionScene: React.FC<Props> = ({ data, width, height }) => {

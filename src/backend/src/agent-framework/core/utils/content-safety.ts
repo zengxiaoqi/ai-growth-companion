@@ -96,14 +96,23 @@ export function isContentSafe(text: string): boolean {
   return ENGLISH_PROHIBITED_PATTERNS.every((pattern) => text.search(pattern) === -1);
 }
 
-/** Full safety filter: prohibited words + PII redaction + encouragement */
-export function filterContent(text: string): SafetyFilterResult {
+/**
+ * Prohibited words + PII masking, without the conversational encouragement
+ * suffix. Use for text embedded in structured payloads (course packs, prompts)
+ * where the suffix would corrupt the data.
+ */
+export function redactContent(text: string): SafetyFilterResult {
   const wordFiltered = filterProhibitedWords(text);
   const piiFiltered = redactPii(wordFiltered);
-  const wasFiltered = wordFiltered !== text || piiFiltered !== wordFiltered;
-
   return {
-    content: wasFiltered ? `${piiFiltered}\n\n${ENCOURAGEMENT_TEXT}` : piiFiltered,
-    wasFiltered,
+    content: piiFiltered,
+    wasFiltered: wordFiltered !== text || piiFiltered !== wordFiltered,
   };
+}
+
+/** Full safety filter: prohibited words + PII redaction + encouragement */
+export function filterContent(text: string): SafetyFilterResult {
+  const result = redactContent(text);
+  if (!result.wasFiltered) return result;
+  return { content: `${result.content}\n\n${ENCOURAGEMENT_TEXT}`, wasFiltered: true };
 }

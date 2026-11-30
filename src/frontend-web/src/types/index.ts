@@ -778,7 +778,15 @@ export interface StructuredLessonStep {
   icon: string;
   order: number;
   module: {
-    type: 'video' | 'reading' | 'writing' | 'game' | 'drawing' | 'roleplay' | 'experiment';
+    type:
+      | 'video'
+      | 'reading'
+      | 'writing'
+      | 'game'
+      | 'drawing'
+      | 'roleplay'
+      | 'experiment'
+      | 'speaking';
     scene?: LessonSceneDocument;
     drawing?: DrawingModuleData;
     roleplay?: RoleplayModuleData;

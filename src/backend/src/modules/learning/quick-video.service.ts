@@ -5,6 +5,7 @@ import { randomUUID } from 'crypto';
 import { Content } from '../../database/entities/content.entity';
 import { LessonVideoQueueService } from './lesson-video-queue.service';
 import { LlmClientService } from '../../agent-framework/llm/llm-client.service';
+import { SOLO_VERBS, TERMINAL_VERBS } from './video/scene-interaction';
 import type { VideoRenderEngine } from '../../database/entities/video-generation-task.entity';
 import {
   assertTopicSpecificScienceFacts,
@@ -12,6 +13,7 @@ import {
 } from './science-fact-guards';
 import { ensureArtWhiteboardDemo } from './art-whiteboard-demo';
 import { ensureTeachingWhiteboards } from './teaching-whiteboard';
+import { SCENE_CONTRACT_PROMPT } from './video/scene-contract-prompt';
 
 @Injectable()
 export class QuickVideoService {
@@ -227,22 +229,26 @@ ${JSON.stringify(lesson)}`;
     cheer 欢呼、sit 坐下、hold 举着某物、slide 从滑梯滑下来、dribble 拍皮球
   · 双人：handover 把东西递给别人（role 写 giver + receiver）、
     lift-together 两人一起抬（role 写 helper + helper）
-- climb / slide / dribble 只能放在最后一个（它们结束时角色已在高处或滑行终点，
-  后面再接别的动作会瞬移）。
+- ${SOLO_VERBS.join(' / ')} 必须是这一幕唯一的动作：渲染只演它，同一幕里的其它动作都不会播放；
+  如果旁白里先走过去或先说话，把那部分放到上一幕。
+- ${TERMINAL_VERBS.join(' / ')} 只能放在最后一个（结束时角色已在高处，后面再接别的动作会瞬移）。
 - actors 只在 performance 层写一次，后续动作省略并自动继承；不要每个动作都重抄一遍。
 - actors 的 id 用英文小写名词（bear / rabbit / tiger），label 用旁白里的中文叫法（小熊 / 小兔）。
 - 道具分两件事：**先声明，再引用**。
   · 声明写在 visualStory.scenes 的 props 数组里，名字用中文自由字符串，最多 3 个：
     {"name":"洒水壶","place":"hand","heightRatio":0.22}
-    -place 只能是 hand（拿在手里）/ floor（放在地上）/ worn（穿在身上）；
-    -heightRatio 是这个东西相对角色的高度（0.08~0.9），参考：苹果 0.1、杯子 0.12、
-     皮球 0.22、水桶 0.22、椅子 0.35、桌子 0.55；
+    -place：hand（拿在手里）/ floor（放在地上）/ worn（穿在身上）/ on（放在某物上）/
+     in（在某物里）；on/in 必须写 anchor（承载道具名）；holder 与 anchor 互斥；
+    -anchor、affords 见下方场景契约；affords 只取 surface/container/canopy/page/@sky；
+    -heightRatio 是这个东西相对角色的高度（0.08~0.9），不写按 0.35；
     -只声明旁白里真的用到的实物（"提着洒水壶" → 洒水壶），不要列角色、天气、抽象概念。
   · 动作要指向某个道具时，propId 写 props 里那个名字（propId 用 "洒水壶"），
     或者内置道具 id：ball / cookie / apple / banana / book / block / table / slide / star / heart。
     指向声明过的名字时，画面会画出那个道具并挂到手上/摆在地上；指向内置 id 用现成图形。
 - 只写意图，不要写坐标、高度、帧数、时长——画面几何与动作时长由渲染层决定，写了也会被忽略。
 - 这一幕没有明显动作（纯讲知识）就省略 performance，不要硬凑。
+
+${SCENE_CONTRACT_PROMPT}
 
 请严格按照以下 JSON 格式输出（不要包含其他文字）：
 
@@ -269,6 +275,7 @@ ${JSON.stringify(lesson)}`;
         "visualDescription": "visual description for animation",
         "onScreenText": "屏幕文字",
         "durationSec": 8,
+        "setting": { "timeOfDay": "day" },
         "props": [{ "name": "洒水壶", "place": "hand", "heightRatio": 0.22 }],
         "animationTemplate": { "id": "dynamic.story-scene" },
         "performance": {

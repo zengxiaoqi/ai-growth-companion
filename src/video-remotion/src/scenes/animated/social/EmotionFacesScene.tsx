@@ -12,6 +12,8 @@ import { PALETTE } from "../../../theme/colors";
 import { FONT_FAMILY, FONT_SIZES } from "../../../theme/fonts";
 import { staggerDelay } from "../../../utils/animation-helpers";
 import type { TeachingSlide } from "../../../data/topic-video";
+import { SceneCaption } from "../../../stage/SceneCaption";
+import { labelsOf } from "../../../stage/scene-labels";
 
 type AnimatedSceneProps = {
   data: TeachingSlide;
@@ -24,11 +26,13 @@ type EmotionFacesParams = {
   transitionSpeed?: number;
 };
 
+// 与 scene-labels 同源；前 4 个是情绪名，后 2 个是快乐/微笑
+const EMOTION_LABELS = labelsOf("social.emotion-faces");
 const EMOTION_MAP: Record<string, { label: string }> = {
-  happy: { label: "开心" },
-  sad: { label: "难过" },
-  angry: { label: "生气" },
-  surprised: { label: "惊讶" },
+  happy: { label: EMOTION_LABELS[0] },
+  sad: { label: EMOTION_LABELS[1] },
+  angry: { label: EMOTION_LABELS[2] },
+  surprised: { label: EMOTION_LABELS[3] },
 };
 
 /** SVG face component that morphs between emotions */
@@ -301,7 +305,7 @@ const EmotionWordBubbles: React.FC<{
   frame: number;
   fps: number;
 }> = ({ width, height, frame, fps }) => {
-  const words = ["开心", "难过", "生气", "惊讶", "快乐", "微笑"];
+  const words = [...EMOTION_LABELS];
   const positions = [
     { x: width * 0.08, y: height * 0.2 },
     { x: width * 0.85, y: height * 0.15 },
@@ -457,29 +461,7 @@ export const EmotionFacesScene: React.FC<AnimatedSceneProps> = ({
         {emotionData.label}
       </div>
 
-      {/* Subtitle */}
-      {data.subtitle && (
-        <div
-          style={{
-            position: "absolute",
-            bottom: height * 0.06,
-            width: "100%",
-            textAlign: "center",
-            fontFamily: FONT_FAMILY,
-            fontSize: FONT_SIZES.label,
-            fontWeight: 700,
-            color: PALETTE.dark,
-            opacity: interpolate(
-              spring({ frame, fps, config: SPRING_CONFIGS.smooth, delay: 30 }),
-              [0, 1],
-              [0, 0.7],
-            ),
-            zIndex: 2,
-          }}
-        >
-          {data.subtitle}
-        </div>
-      )}
+      <SceneCaption text={data.subtitle} height={height} frame={frame} fps={fps} />
     </AbsoluteFill>
   );
 };

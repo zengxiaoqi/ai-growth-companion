@@ -4,6 +4,7 @@ import * as path from 'path';
 import { spawn } from 'child_process';
 import { LlmClientService } from '../../agent-framework/llm/llm-client.service';
 import { extractJsonObject } from '../../agent-framework/core';
+import { contractKeyframeSamples } from './video/contract-keyframes';
 
 export type QaFixTarget = 'dsl' | 'code' | 'asset';
 export type QaSeverity = 'blocker' | 'major' | 'minor';
@@ -41,6 +42,11 @@ export type SceneTimelineEntry = {
    * QA 会把"没抽到"判成"旁白主体没被强调"（task 48 实测）。
    */
   beatSamplesSec?: number[];
+  /**
+   * 契约关键帧（秒，相对本幕起点）：状态切换 +0.5s、轨道最后一格、
+   * 最后一个部位、承载物完全进入。均匀帧之间的短事件靠它才被看到。
+   */
+  contractSamplesSec?: number[];
 };
 
 const TIMELINE_FPS = 30;
@@ -50,7 +56,7 @@ const TIMELINE_FPS = 30;
  * 或 rubric 后必须递增：checkpoint 里的 finalVerdict 只对生成它的那版口径有效，
  * 否则旧成片的失败结论会跟同一份代码永久绑定，重试在作者闸门短路（task 48 attempt 20 实测）。
  */
-export const RENDERED_QA_VERSION = 3;
+export const RENDERED_QA_VERSION = 4;
 
 function planBeatSamples(
   scenePlan: unknown,
@@ -82,15 +88,27 @@ export function buildSceneTimeline(
     onScreenText?: unknown;
     durationFrames?: unknown;
     scenePlan?: unknown;
+    props?: unknown;
+    track?: unknown;
+    template?: unknown;
+    templateParams?: unknown;
   }>,
 ): SceneTimelineEntry[] {
-  return (Array.isArray(scenes) ? scenes : []).map((s) => ({
-    title: s?.title ? String(s.title) : undefined,
-    narration: String(s?.narration || s?.title || ''),
-    onScreenText: s?.onScreenText ? String(s.onScreenText) : s?.title ? String(s.title) : undefined,
-    durationSec: Math.max(1, (Number(s?.durationFrames) || 180) / 30),
-    beatSamplesSec: planBeatSamples(s?.scenePlan),
-  }));
+  return (Array.isArray(scenes) ? scenes : []).map((s) => {
+    const durationSec = Math.max(1, (Number(s?.durationFrames) || 180) / 30);
+    const contractSamplesSec = contractKeyframeSamples(
+      { props: s?.props, track: s?.track, template: s?.template, templateParams: s?.templateParams },
+      durationSec,
+    );
+    return {
+      title: s?.title ? String(s.title) : undefined,
+      narration: String(s?.narration || s?.title || ''),
+      onScreenText: s?.onScreenText ? String(s.onScreenText) : s?.title ? String(s.title) : undefined,
+      durationSec,
+      beatSamplesSec: planBeatSamples(s?.scenePlan),
+      ...(contractSamplesSec.length ? { contractSamplesSec } : {}),
+    };
+  });
 }
 
 export type SceneQaResult = {

@@ -9,6 +9,7 @@ import {
   actionTemplateId,
   type ActionMode,
 } from '../modules/learning/video/stage-pure/action-params';
+import { capabilityOf } from '../modules/learning/video/stage-pure/contract-capabilities';
 
 export interface AnimationTemplateSummary {
   id: string;
@@ -623,6 +624,16 @@ const ACTION_TEMPLATE_DOCS: Record<
       { name: 'subjects', type: 'object[]', required: false, label: '欢呼的主角 [{name,emoji}]' },
     ],
   },
+  track: {
+    description: '【编号轨道】把一串格子按顺序编号，一个小主角逐格移动。适合"第一…第二…"逐项走一遍或有先后路径的内容',
+    params: [
+      { name: 'cells', type: 'string[]', required: true, label: '格子文字(2-12个，按顺序)' },
+      { name: 'runner', type: 'string', required: false, label: '沿轨道移动的主角名' },
+      { name: 'path', type: 'number[]', required: false, label: '走格顺序(格子下标)，缺省按书写顺序' },
+      { name: 'highlight', type: 'number[]', required: false, label: '要强调的格子下标' },
+      { name: 'quote', type: 'string', required: true, label: '本幕旁白里列举这些格子的原文片段' },
+    ],
+  },
 };
 
 for (const mode of ACTION_MODES) {
@@ -637,6 +648,27 @@ for (const mode of ACTION_MODES) {
   });
 }
 
+/**
+ * 模板在契约语义上能兑现什么（来自渲染端同步过来的能力表）。
+ *
+ * 分镜模型选模板时看不到这张表，就会出现"声明了 parts:5、选了不消费 parts 的
+ * 白板模板"——sanitize 把模板丢掉、画面退回推导舞台，知识图（数轴）被替换
+ * （实测任务 84 第 2 幕）。把能力直接写进模板清单，选择时就能避开。
+ */
+function describeConsumes(templateId: string): string {
+  const capability = capabilityOf(templateId);
+  if (!capability) return '不兑现任何契约语义';
+  const c = capability.consumes;
+  const parts = [
+    c.count ? 'count' : '',
+    c.parts ? 'parts' : '',
+    c.track ? 'track' : '',
+    ...(c.state || []).map((s) => `state:${s}`),
+    ...(c.place || []).map((p) => `place:${p}`),
+  ].filter(Boolean);
+  return parts.length ? `兑现 ${parts.join(', ')}` : '不兑现 count/parts/state/place';
+}
+
 /** Build the template list string for LLM prompt context */
 export function buildTemplatePromptContext(): string {
   const lines = ANIMATION_TEMPLATES.map((t) => {
@@ -644,9 +676,15 @@ export function buildTemplatePromptContext(): string {
       .filter((p) => p.required)
       .map((p) => `${p.name}(${p.type})`)
       .join(', ');
-    return `- ${t.id}: ${t.description} [需要参数: ${paramHints || '无必填'}]`;
+    return `- ${t.id}: ${t.description} [需要参数: ${paramHints || '无必填'}] [${describeConsumes(t.id)}]`;
   });
-  return `可选的动画模板(为每个场景选择最匹配的模板):\n${lines.join('\n')}`;
+  return [
+    `可选的动画模板(为每个场景选择最匹配的模板):`,
+    ...lines,
+    '能力约束：一幕的 props 声明了 count / parts / state / place 时，只能选方括号里"兑现"了这些语义的模板；',
+    '没有合适的模板就不写 animationTemplate——画面会由推导舞台渲染，它兑现全部契约语义。',
+    '选了兑现不了的模板，模板会被丢弃，模板想画的内容（数轴、白板步骤等）也会一起丢失。',
+  ].join('\n');
 }
 
 /** Known template IDs for validation */

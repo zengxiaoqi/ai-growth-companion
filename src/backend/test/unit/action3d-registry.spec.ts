@@ -27,6 +27,20 @@ describe('resolveActorRig', () => {
     expect(resolveActorRig('unicorn-with-hat')).toEqual(DEFAULT_ACTOR_RIG);
     expect(resolveActorRig(undefined)).toEqual(DEFAULT_ACTOR_RIG);
   });
+
+  it('任意两个已登记角色不能只靠毛色区分：耳形、尾形、面部特征至少一项不同', () => {
+    const signature = (id: string) => {
+      const rig = ACTOR_RIGS[id];
+      return `${rig.ears}|${rig.tail}|${rig.face ?? 'plain'}|${rig.earColor ?? ''}`;
+    };
+    const bySignature = new Map<string, string[]>();
+    for (const id of Object.keys(ACTOR_RIGS)) {
+      const key = signature(id);
+      bySignature.set(key, [...(bySignature.get(key) ?? []), id]);
+    }
+    const collisions = [...bySignature.values()].filter((ids) => ids.length > 1);
+    expect(collisions).toEqual([]);
+  });
 });
 
 describe('resolvePropMesh', () => {

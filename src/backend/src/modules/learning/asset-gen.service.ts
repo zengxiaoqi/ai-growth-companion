@@ -20,6 +20,7 @@ import { LlmClientService } from '../../agent-framework/llm/llm-client.service';
 import { extractJsonObject } from '../../agent-framework/core';
 import { stripThinking } from '../../agent-framework/core/utils/thinking-parser';
 import { resolveRemotionPublicDir } from './remotion-paths';
+import { buildPropGeometry, type PropGeometry } from './video/prop-geometry';
 
 export type GeneratedIcon = {
   /** public 相对路径，Remotion staticFile 可直接解析 */
@@ -319,12 +320,12 @@ export class AssetGenService {
    */
   async generateSubjectIcon(
     subjectRaw: string,
-    opts: { svgOnly?: boolean; signal?: AbortSignal } = {},
+    opts: { svgOnly?: boolean; signal?: AbortSignal; cacheOnly?: boolean } = {},
   ): Promise<GeneratedIcon | null> {
     opts.signal?.throwIfAborted();
     const subject = String(subjectRaw || '').trim().slice(0, 12);
     if (!subject) return null;
-    if (!this.isEnabled) {
+    if (!this.isEnabled && !opts.cacheOnly) {
       this.logger.debug(`[AssetGen] disabled (ASSET_GEN=off or LLM unconfigured), skip "${subject}"`);
       return null;
     }
@@ -333,6 +334,8 @@ export class AssetGenService {
     const cached = await this.readCache(key, subject, opts.svgOnly, opts.signal);
     opts.signal?.throwIfAborted();
     if (cached) return cached;
+    // local 策略只读已有缓存：离线回归和本地渲染不做生成，缺什么就如实缺
+    if (opts.cacheOnly) return null;
 
     // 并发去重按模式分开：svgOnly 的任务不会产出位图，让"允许位图"的请求
     // 共用它，会在层1 失败时把本可成功的位图也一起丢掉。
@@ -372,11 +375,12 @@ export class AssetGenService {
   async loadSubjectSvg(
     subjectRaw: string,
     signal?: AbortSignal,
-  ): Promise<{ markup: string; canvas: number; box?: SvgContentBox } | null> {
+    opts: { cacheOnly?: boolean } = {},
+  ): Promise<{ markup: string; canvas: number; box?: SvgContentBox; geometry?: PropGeometry } | null> {
     signal?.throwIfAborted();
     const subject = String(subjectRaw || '').trim().slice(0, 12);
     if (!subject) return null;
-    const icon = await this.generateSubjectIcon(subject, { svgOnly: true, signal });
+    const icon = await this.generateSubjectIcon(subject, { svgOnly: true, signal, cacheOnly: opts.cacheOnly });
     signal?.throwIfAborted();
     if (!icon || icon.layer !== 'svg') return null;
     let raw: string;
@@ -399,18 +403,33 @@ export class AssetGenService {
       this.logger.warn(`[AssetGen] svg for "${subject}" has no measurable viewBox`);
       return null;
     }
-    const box = this.measureSvgContent(raw, inner.canvas);
-    if (!box) {
+    const details = this.measureSvgDetails(raw, inner.canvas);
+    if (!details.box) {
       this.logger.warn(`[AssetGen] svg for "${subject}" has no visible content — caller falls back to default box`);
     }
-    return { ...inner, box: box || undefined };
+    return {
+      ...inner,
+      box: details.box || undefined,
+      ...(details.geometry ? { geometry: details.geometry } : {}),
+    };
   }
 
   /** 光栅化后量内容包围盒；渲染/测量任一步失败都返回 null 而不是抛错 */
   measureSvgContent(svg: string, canvas: number): SvgContentBox | null {
+    return this.measureSvgDetails(svg, canvas).box;
+  }
+
+  /** 一次光栅化同时给包围盒与 alpha 几何（§6.1 课程级缓存共用同一帧像素） */
+  measureSvgDetails(
+    svg: string,
+    canvas: number,
+  ): { box: SvgContentBox | null; geometry: PropGeometry | null } {
     const rendered = this.renderSvg(svg);
-    if (!rendered) return null;
-    return measureContentBox(rendered.pixels, rendered.width, rendered.height, canvas);
+    if (!rendered) return { box: null, geometry: null };
+    return {
+      box: measureContentBox(rendered.pixels, rendered.width, rendered.height, canvas),
+      geometry: buildPropGeometry(rendered.pixels, rendered.width, rendered.height, canvas),
+    };
   }
 
   private async generate(

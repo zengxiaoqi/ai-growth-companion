@@ -26,6 +26,7 @@ export const ACTION_MODES = [
   "change",
   "quiz",
   "recap",
+  "track",
 ] as const;
 export type ActionMode = (typeof ACTION_MODES)[number];
 
@@ -39,9 +40,24 @@ export function actionModeOfTemplate(id: unknown): ActionMode | null {
   return (ACTION_MODES as readonly string[]).includes(mode) ? (mode as ActionMode) : null;
 }
 
-export type ActionSubject = { name: string; emoji: string };
+export type ActionSubject = {
+  name: string;
+  emoji: string;
+};
 export type ActionStep = { text: string; emoji: string };
 export type ActionRow = { label: string; left: string; right: string };
+
+/**
+ * 编号轨道：cells 是画面上的格子文字，path 是走格顺序（缺省按书写顺序），
+ * highlight 是要强调的格子。`quote` 不绘制，只用于与旁白数字对账。
+ */
+export type ActionTrack = {
+  cells: string[];
+  runner?: string;
+  path?: number[];
+  highlight?: number[];
+  quote?: string;
+};
 
 export type ActionParams = {
   theme: ThemeId;
@@ -76,6 +92,8 @@ export type ActionParams = {
   answerIndex: number;
   /** recap */
   points: string[];
+  /** track */
+  track?: ActionTrack;
 };
 
 export type NormalizeResult = {
@@ -95,17 +113,25 @@ const text = (value: unknown, max = MAX_TEXT): string => {
 
 const asArray = (value: unknown): any[] => (Array.isArray(value) ? value : []);
 
+/**
+ * 数量只来自显式 `count` 参数（数数模板自己按 count 排 N 个）。
+ * 不解析名称里的数词/量词——"五只小鸭"要不要画五只，是分镜声明的事实，
+ * 不是字符串里猜出来的事实（方案 §一、§4.4）。
+ */
 const subjectOf = (raw: unknown): ActionSubject | null => {
+  const build = (name: string, declaredEmoji: string): ActionSubject => ({
+    name,
+    emoji: declaredEmoji || lookupEmoji(name),
+  });
   if (typeof raw === "string") {
     const name = text(raw, 8);
-    return name ? { name, emoji: lookupEmoji(name) } : null;
+    return name ? build(name, "") : null;
   }
   if (raw && typeof raw === "object") {
     const r = raw as Record<string, unknown>;
     const name = text(r.name ?? r.label ?? r.text, 8);
     if (!name) return null;
-    const emoji = text(r.emoji, 8) || lookupEmoji(name);
-    return { name, emoji };
+    return build(name, text(r.emoji, 8));
   }
   return null;
 };
@@ -136,6 +162,35 @@ const clampNum = (value: unknown, lo: number, hi: number, fallback: number): num
 };
 
 const EMPTY_STEP: ActionStep = { text: "", emoji: "" };
+
+const indexList = (value: unknown, cellCount: number): number[] | undefined => {
+  if (!Array.isArray(value)) return undefined;
+  const out = value
+    .map((item) => Math.round(Number(item)))
+    .filter((n) => Number.isFinite(n) && n >= 0 && n < cellCount);
+  return out.length ? [...new Set(out)] : undefined;
+};
+
+/** 轨道参数既可以包在 `track` 里，也可以直接写在 params 顶层（与后端契约同口径） */
+const trackOf = (r: Record<string, any>): ActionTrack | undefined => {
+  const source = r.track && typeof r.track === "object" ? (r.track as Record<string, any>) : r;
+  const cells = asArray(source.cells)
+    .map((cell) => text(cell, 12))
+    .filter(Boolean)
+    .slice(0, 12);
+  if (cells.length === 0) return undefined;
+  const runner = text(source.runner ?? source.subject, 8);
+  const quote = text(source.quote, 40);
+  const path = indexList(source.path, cells.length);
+  const highlight = indexList(source.highlight, cells.length);
+  return {
+    cells,
+    ...(runner ? { runner } : {}),
+    ...(path ? { path } : {}),
+    ...(highlight ? { highlight } : {}),
+    ...(quote ? { quote } : {}),
+  };
+};
 
 /**
  * 把任意 params 收敛成 ActionParams，并判断该动作必需的内容是否齐全。
@@ -180,6 +235,15 @@ export function normalizeActionParams(
     if (one && one.emoji) {
       subjects = [one];
       issues.push("subjects missing, derived from title");
+    }
+  }
+
+  const track = mode === "track" ? trackOf(r) : undefined;
+  if (subjects.length === 0 && track?.runner) {
+    const runner = subjectOf(track.runner);
+    if (runner) {
+      subjects = [runner];
+      issues.push("subjects missing, derived from track runner");
     }
   }
 
@@ -237,6 +301,7 @@ export function normalizeActionParams(
     options,
     answerIndex,
     points: asArray(r.points).map((p) => text(p, 20)).filter(Boolean).slice(0, 4),
+    ...(track ? { track } : {}),
   };
 
   let fatal = false;
@@ -282,6 +347,9 @@ export function normalizeActionParams(
       break;
     case "recap":
       need(params.points.length >= 2, "needs at least 2 points");
+      break;
+    case "track":
+      need((track?.cells.length ?? 0) >= 2, "needs at least 2 track cells");
       break;
   }
   return { params, issues, fatal };

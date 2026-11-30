@@ -17,8 +17,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 describe('action.* 教学动作场景', () => {
-  it('9 个动作都登记为后端模板，且渲染端路由表里有对应条目', () => {
-    expect(ACTION_MODES).toHaveLength(9);
+  it('所有动作都登记为后端模板，且渲染端路由表里有对应条目', () => {
+    expect(ACTION_MODES).toHaveLength(10);
     const router = STAGE_TEMPLATE_FILES.find((f) => f.path === 'scenes/animated/AnimatedSceneRouter.tsx')!;
     for (const mode of ACTION_MODES) {
       const id = actionTemplateId(mode);
@@ -45,6 +45,14 @@ describe('action.* 教学动作场景', () => {
       const embedded = STAGE_TEMPLATE_FILES.find((f) => f.path === `stage/${name}`);
       expect(embedded?.content).toBe(src);
     }
+  });
+
+  it('屏幕字组件（SceneCaption）与同步产物一致', () => {
+    const src = fs
+      .readFileSync(path.resolve(__dirname, '../../../video-remotion/src/stage/SceneCaption.tsx'), 'utf-8')
+      .replace(/\r\n/g, '\n');
+    const embedded = STAGE_TEMPLATE_FILES.find((f) => f.path === 'stage/SceneCaption.tsx');
+    expect(embedded?.content).toBe(src);
   });
 
   describe('normalizeActionParams', () => {
@@ -78,6 +86,44 @@ describe('action.* 教学动作场景', () => {
     it('subjects 缺失时用场景标题兜底（只在词典命中时）', () => {
       expect(normalizeActionParams('show', {}, { title: '小兔' }).fatal).toBe(false);
       expect(normalizeActionParams('show', {}, { title: '神秘事物' }).fatal).toBe(true);
+    });
+
+    it('数量只来自显式 count，不从名称里的数词猜份数', () => {
+      const r = normalizeActionParams('count', {
+        subjects: [{ name: '小鸭', emoji: '🦆' }],
+        count: 5,
+      });
+      expect(r.params.count).toBe(5);
+      expect(r.params.subjects[0]).toEqual({ name: '小鸭', emoji: '🦆' });
+
+      // "五只小鸭"作为名字原样保留；份数由 count 决定，名称不做拆解
+      const named = normalizeActionParams('show', {
+        subjects: [{ name: '五只小鸭', emoji: '🦆' }],
+      });
+      expect(named.params.subjects[0]).toEqual({ name: '五只小鸭', emoji: '🦆' });
+      expect(normalizeActionParams('show', { subjects: ['五角星'] }).params.subjects[0].emoji).toBe(
+        '⭐',
+      );
+    });
+
+    it('track 的格子/走格顺序/强调格被收敛，缺格子时 fatal', () => {
+      const r = normalizeActionParams('track', {
+        cells: ['第一格', '第二格', '第三格'],
+        runner: '小熊',
+        path: [0, 2, 9],
+        highlight: [1, -1],
+        quote: '从第一格走到第三格',
+      });
+      expect(r.fatal).toBe(false);
+      expect(r.params.track).toEqual({
+        cells: ['第一格', '第二格', '第三格'],
+        runner: '小熊',
+        path: [0, 2],
+        highlight: [1],
+        quote: '从第一格走到第三格',
+      });
+      expect(normalizeActionParams('track', { cells: ['只有一格'] }).fatal).toBe(true);
+      expect(normalizeActionParams('track', {}).fatal).toBe(true);
     });
 
     it('归一化结果再归一化一次保持不变（幂等）', () => {

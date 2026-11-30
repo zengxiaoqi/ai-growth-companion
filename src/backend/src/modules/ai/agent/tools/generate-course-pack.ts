@@ -7,6 +7,7 @@ import {
   KNOWN_TEMPLATE_IDS,
 } from '../../../../animations/animation-templates';
 import { checkActionTemplate } from '../../../learning/video/action-scene-dsl';
+import { SCENE_CONTRACT_PROMPT } from '../../../learning/video/scene-contract-prompt';
 import {
   derivePracticeSceneDocument,
   deriveWatchSceneDocument,
@@ -38,7 +39,12 @@ import {
   normalizeWebSearchMode,
   shouldSearchForCourse,
 } from '../../../web-search/web-search-intent';
-import type { CourseResearch, WebSearchMode } from '../../../web-search/web-search.types';
+import type {
+  CourseResearch,
+  WebSearchMode,
+  WebSearchResult,
+} from '../../../web-search/web-search.types';
+import { ContentSafetyService } from '../../../../common/services/content-safety.service';
 
 type AgeGroup = '3-4' | '5-6';
 type CourseDomain = 'language' | 'math' | 'science' | 'art' | 'social';
@@ -87,6 +93,7 @@ export class GenerateCoursePackTool {
     private readonly llmClient: LlmClientService,
     private readonly generateActivityTool: GenerateActivityTool,
     @Optional() private readonly webSearchService?: WebSearchService,
+    @Optional() private readonly contentSafetyService?: ContentSafetyService,
   ) {}
 
   async execute(args: GenerateCoursePackArgs): Promise<string> {
@@ -153,8 +160,10 @@ export class GenerateCoursePackTool {
           continue;
         }
 
-        const coursePack = this.sanitizeCoursePack(normalized, parsed.value, gameBundle, research);
-        return JSON.stringify(this.ensureTeachingMediaPack(coursePack));
+        const coursePack = this.ensureTeachingMediaPack(
+          this.sanitizeCoursePack(normalized, parsed.value, gameBundle, research),
+        );
+        return JSON.stringify(this.redactUnsafeContent(coursePack));
       } catch (error: any) {
         const reason = error?.message || 'unknown';
         failures.push(`attempt ${attempt}: ${reason}`);
@@ -164,7 +173,9 @@ export class GenerateCoursePackTool {
 
     this.logger.warn(`generateCoursePack fell back to template. ${failures.join(' | ')}`);
     return JSON.stringify(
-      this.ensureTeachingMediaPack(this.fallbackCoursePack(normalized, gameBundle, research)),
+      this.redactUnsafeContent(
+        this.ensureTeachingMediaPack(this.fallbackCoursePack(normalized, gameBundle, research)),
+      ),
     );
   }
 
@@ -192,7 +203,7 @@ export class GenerateCoursePackTool {
 
     const query = buildCourseSearchQuery({ topic: args.topic, domain: args.domain });
     try {
-      const results = await service.search(query, { maxResults: 5 });
+      const results = this.filterSafeResearch(await service.search(query, { maxResults: 5 }));
       if (!results.length) return null;
       this.logger.log(
         `[generateCoursePack] web_research ${JSON.stringify({
@@ -206,6 +217,67 @@ export class GenerateCoursePackTool {
       this.logger.warn(`generateCoursePack web research skipped: ${error?.message || 'unknown'}`);
       return null;
     }
+  }
+
+  /**
+   * Research notes are injected into the prompt verbatim, so unsafe snippets
+   * must be dropped before the model ever sees them.
+   */
+  private filterSafeResearch(results: WebSearchResult[]): WebSearchResult[] {
+    const safety = this.contentSafetyService;
+    if (!safety) return results;
+    return results.filter((result) => {
+      const safe = safety.isContentSafe(`${result.title}\n${result.snippet}`);
+      if (!safe) {
+        this.logger.warn(`generateCoursePack dropped unsafe research result: ${result.url}`);
+      }
+      return safe;
+    });
+  }
+
+  /**
+   * Learner-facing strings are masked in place; URLs and asset paths are
+   * identifiers, not prose, and stay untouched. The redaction summary lets
+   * downstream review decide whether the course needs parent confirmation.
+   */
+  private redactUnsafeContent(pack: Record<string, any>): Record<string, any> {
+    const safety = this.contentSafetyService;
+    if (!safety) return pack;
+    const stats = { totalFields: 0, redactedFields: 0 };
+    const redacted = this.redactSafetyValue(pack, stats) as Record<string, any>;
+    if (stats.redactedFields > 0) {
+      redacted.safety = { redacted: true, ...stats };
+      this.logger.warn(`[generateCoursePack] safety_redacted ${JSON.stringify(stats)}`);
+    }
+    return redacted;
+  }
+
+  private redactSafetyValue(
+    value: any,
+    stats: { totalFields: number; redactedFields: number },
+    key = '',
+  ): any {
+    if (typeof value === 'string') {
+      if (key === 'url' || /Url$|Path$/.test(key)) return value;
+      stats.totalFields += 1;
+      const result = this.contentSafetyService!.redactContent(value);
+      if (result.wasFiltered) {
+        stats.redactedFields += 1;
+        return result.content;
+      }
+      return value;
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => this.redactSafetyValue(item, stats, key));
+    }
+    if (value && typeof value === 'object') {
+      const next: Record<string, any> = {};
+      for (const [childKey, child] of Object.entries(value)) {
+        next[childKey] = this.redactSafetyValue(child, stats, childKey);
+      }
+      return next;
+    }
+    return value;
   }
 
   private async generateCoursePackJson(prompt: string): Promise<string> {
@@ -410,7 +482,7 @@ ${this.outputModuleSchemaBlock(args.domain)}
   },
   "visualStory": {
     "style": "string",
-    "scenes": [{"scene":"string","imagePrompt":"string","narration":"string","onScreenText":"string","durationSec":12,"animationTemplate":"template-id (optional, from the template list above)","animationParams":{},"props":[{"name":"水桶","place":"floor","heightRatio":0.22}]}]
+    "scenes": [{"scene":"string","imagePrompt":"string","narration":"string","onScreenText":"string","durationSec":12,"setting":{"timeOfDay":"day|dusk|night (optional)"},"animationTemplate":"template-id (optional, from the template list above)","templateReason":"optional narration fragment","animationParams":{},"track":{"cells":["string"],"runner":"string","quote":"string"},"props":[{"name":"水桶","place":"floor|on|in","anchor":"承载道具 id (place=on/in)","affords":"surface|container|canopy|page|@sky","heightRatio":0.22,"count":3,"parts":5,"state":{"kind":"split|open|empty|full","contents":"string"}}]}]
   },
   "videoLesson": {
     "title": "string",
@@ -457,11 +529,13 @@ ${this.outputModuleSchemaBlock(args.domain)}
       '  - narration: 30-80 Chinese characters, 2-3 complete sentences, warm teacher-child conversational tone',
       '  - onScreenText: 4-12 Chinese characters, the key phrase shown on screen (NEVER empty)',
       '  - durationSec: 8-18 seconds',
+      '  - setting: optional {"timeOfDay"} when the scene is dusk/night; omitted means day',
       '  - animationTemplate: chosen from template list below',
+      '  - templateReason: only when a native knowledge template is chosen — one exact fragment (>=4 chars) of this scene\'s narration that names what the template draws',
       '  - animationParams: appropriate parameters for the chosen template',
       '  - props: optional 0-3 real objects this scene puts in the character\'s hands or on the ground. Each item is {"name","place","heightRatio"}:',
       '    · name: 2-8 Chinese characters, a single object a child could point at (水桶/洒水壶/向日葵). Never a character, weather, or abstract idea.',
-      '    · place: "hand" (held by the character), "floor" (standing on the ground), or "worn" (on the body).',
+      '    · place: "hand" (held), "floor" (on the ground), "worn" (on the body), or "on"/"in" (resting on / inside another prop — also give anchor and affords).',
       '    · heightRatio: object height ÷ character height, 0.08~0.9. Calibration for reference: 苹果 0.1, 杯子 0.12, 书 0.12, 皮球 0.22, 水桶 0.22, 椅子 0.35, 桌子 0.55.',
       '    · Only declare what the narration actually acts on ("提着洒水壶" → 洒水壶). An empty array is correct when the scene needs nothing.',
       '- The animationTemplate MUST visually illustrate what the narration teaches (same objects, colors, process). For science/math domains NEVER use language.* word-card or stroke templates.',
@@ -504,8 +578,9 @@ ${this.outputModuleSchemaBlock(args.domain)}
       'Animation templates:',
       buildTemplatePromptContext(),
       `MANDATORY: Every visualStory scene MUST have an "animationTemplate" field. Domain-specific defaults: ${args.domain}→${this.getDefaultTemplate(args.domain)}. Choose the MOST specific template matching the scene content. Always provide appropriate animationParams.`,
-      'Generic teaching-action templates (action.*) work for ANY topic. Prefer one when no domain template matches what the narration actually does: action.show (introduce one thing + its features), action.compare (two things side by side), action.count (count N things), action.classify (sort into 2 groups), action.steps (ordered steps), action.cause-effect (because → so), action.change (stages of change), action.quiz (ask a question, reveal answer), action.recap (summary points).',
+      'Generic teaching-action templates (action.*) work for ANY topic. Prefer one when no domain template matches what the narration actually does: action.show (introduce one thing + its features), action.compare (two things side by side), action.count (count N things), action.classify (sort into 2 groups), action.steps (ordered steps), action.cause-effect (because → so), action.change (stages of change), action.quiz (ask a question, reveal answer), action.recap (summary points), action.track (numbered cells on a path).',
       'For action.* templates, animationParams MUST use concrete, pointable nouns with a matching emoji, e.g. {"subjects":[{"name":"老虎","emoji":"🐯"}],"features":["黑色条纹","长长尾巴"],"theme":"forest"}. Never use vague words like "小动物" or "这个东西" as a subject. Use at most one action.recap scene, and only as the LAST scene.',
+      SCENE_CONTRACT_PROMPT,
       'JSON schema:',
       schema,
     ]
@@ -1108,6 +1183,10 @@ ${this.outputModuleSchemaBlock(args.domain)}
         narration: this.toText(s?.narration, `请看画面，和老师一起认识${args.topic}。`),
         onScreenText: this.toText(s?.onScreenText, ''),
         durationSec: this.toSafeInt(s?.durationSec, 10),
+        // 契约字段原样透传：watchScene 派生时还要按同样的规则读取（方案 §3.1 #5）
+        ...(s?.setting !== undefined ? { setting: s.setting } : {}),
+        ...(s?.track !== undefined ? { track: s.track } : {}),
+        ...(Array.isArray(s?.props) ? { props: s.props } : {}),
         ...this.validateAnimationTemplate(s, args),
       }))
       .filter((s: any) => s.imagePrompt);
@@ -1140,14 +1219,20 @@ ${this.outputModuleSchemaBlock(args.domain)}
   }
 
   private validateAnimationTemplate(scene: any, args: NormalizedArgs): Record<string, any> {
-    const templateId = scene?.animationTemplate;
+    const authored = scene?.animationTemplate;
+    const templateId = typeof authored === 'string' ? authored : authored?.id;
+    const authoredParams =
+      authored && typeof authored === 'object' && authored.params && typeof authored.params === 'object'
+        ? { ...authored.params, ...(scene?.animationParams || {}) }
+        : scene?.animationParams;
+    const templateReason = this.toText(scene?.templateReason || authored?.templateReason) || undefined;
     if (
       templateId &&
       templateId !== ART_WHITEBOARD_TEMPLATE_ID &&
       KNOWN_TEMPLATE_IDS.has(templateId)
     ) {
       // action.* 模板：参数经归一化；补不齐就当作没选，落到下面的领域推断
-      const check = checkActionTemplate(templateId, scene?.animationParams, {
+      const check = checkActionTemplate(templateId, authoredParams, {
         title: String(scene?.scene || scene?.onScreenText || ''),
       });
       if (check.kind !== 'rejected') {
@@ -1156,9 +1241,10 @@ ${this.outputModuleSchemaBlock(args.domain)}
           animationParams:
             check.kind === 'ok'
               ? (check.params as unknown as Record<string, any>)
-              : scene?.animationParams && typeof scene.animationParams === 'object'
-                ? scene.animationParams
+              : authoredParams && typeof authoredParams === 'object'
+                ? authoredParams
                 : {},
+          ...(templateReason ? { templateReason } : {}),
         };
       }
       // 补不齐就丢弃模板，但留下原因，便于据此调 prompt

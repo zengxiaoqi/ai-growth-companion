@@ -32,6 +32,7 @@ const STEP_META: Record<string, { emoji: string; label: string; color: string }>
   roleplay: { emoji: '\u{1F3AD}', label: '演', color: 'bg-amber-100 text-amber-700' },
   experiment: { emoji: '\u{1F52C}', label: '做', color: 'bg-sky-100 text-sky-700' },
   practice: { emoji: '\u{1F3AE}', label: '练', color: 'bg-orange-100 text-orange-700' },
+  speaking: { emoji: '\u{1F3A4}', label: '说', color: 'bg-teal-100 text-teal-700' },
 };
 
 const STEP_ICON_EMOJI: Record<string, string> = {
@@ -45,6 +46,7 @@ const STEP_ICON_EMOJI: Record<string, string> = {
   masks: '\u{1F3AD}',
   flask: '\u{1F52C}',
   gamepad: '\u{1F3AE}',
+  mic: '\u{1F3A4}',
 };
 
 export default function StructuredLessonView({
@@ -457,6 +459,9 @@ function StepContent({
         {m.type === 'game' && (
           <PracticeStep module={m} onComplete={onComplete} isCompleted={isCompleted} />
         )}
+        {m.type === 'speaking' && (
+          <SpeakStep module={m} onComplete={onComplete} isCompleted={isCompleted} />
+        )}
 
         {isCompleting && (
           <div className="flex items-center justify-center gap-2 py-4">
@@ -478,6 +483,7 @@ function getStepTitle(step: StructuredLessonStep): string {
   if (m.type === 'roleplay') return '角色扮演';
   if (m.type === 'experiment') return '模拟小实验';
   if (m.type === 'game') return '互动练习';
+  if (m.type === 'speaking') return '开口说一说';
   return '';
 }
 
@@ -1498,6 +1504,214 @@ function ReadStep({
               quiz: { correct: quizCorrect.length, total: choiceQuestions.length },
             })
           }
+        >
+          <Check className="mr-2 h-4 w-4" />
+          完成了，进入下一步
+        </Button>
+      )}
+      {isCompleted && (
+        <div className="flex items-center justify-center gap-1 text-sm text-primary">
+          <CheckCircle className="h-4 w-4" /> 已完成
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Speak Step ─────────────────────────────────────────────────────────
+
+/**
+ * Speaking practice keeps the recorded audio on the device: only the
+ * browser's own speech recognition produces a transcript, which is shown
+ * for encouragement and never scored or uploaded.
+ */
+function SpeakStep({
+  module: m,
+  onComplete,
+  isCompleted,
+}: {
+  module: any;
+  onComplete: (score?: number, data?: Record<string, any>) => void;
+  isCompleted: boolean;
+}) {
+  const speaking = m.speaking || {};
+  const listening = m.listening || {};
+  const goal = typeof speaking.goal === 'string' ? speaking.goal.trim() : '';
+  const warmup = typeof speaking.warmup === 'string' ? speaking.warmup.trim() : '';
+  const prompts = useMemo(
+    () =>
+      (Array.isArray(speaking.prompts) ? speaking.prompts : [])
+        .map((p: any) => String(p || '').trim())
+        .filter(Boolean)
+        .slice(0, 4),
+    [speaking.prompts],
+  );
+  const listeningQuestions = useMemo(
+    () =>
+      (Array.isArray(listening.questions) ? listening.questions : [])
+        .map((q: any) => String(q || '').trim())
+        .filter(Boolean)
+        .slice(0, 3),
+    [listening.questions],
+  );
+
+  const [activePrompt, setActivePrompt] = useState<string | null>(null);
+  const [transcript, setTranscript] = useState('');
+  const [spokenCount, setSpokenCount] = useState(0);
+  const [hint, setHint] = useState<string | null>(null);
+  const [unsupported, setUnsupported] = useState(false);
+  const recRef = useRef<any>(null);
+
+  useEffect(() => {
+    return () => {
+      const rec = recRef.current;
+      if (rec) {
+        rec.onend = null;
+        rec.onerror = null;
+        try { rec.abort(); } catch { /* noop */ }
+      }
+      window.speechSynthesis?.cancel();
+    };
+  }, []);
+
+  const recordAnswer = (prompt: string) => {
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) {
+      setUnsupported(true);
+      return;
+    }
+    const rec = recRef.current;
+    if (rec) {
+      rec.onend = null;
+      rec.onerror = null;
+      try { rec.abort(); } catch { /* noop */ }
+    }
+    window.speechSynthesis?.cancel();
+    setTranscript('');
+    setHint(null);
+
+    const recognition = new SR();
+    recognition.lang = 'zh-CN';
+    recognition.interimResults = true;
+    recognition.continuous = false;
+    recognition.maxAlternatives = 1;
+    let finalText = '';
+    let denied = false;
+
+    recognition.onresult = (e: any) => {
+      let interimText = '';
+      for (let i = e.resultIndex; i < e.results.length; i += 1) {
+        const r = e.results[i];
+        if (r.isFinal) finalText += r[0].transcript;
+        else interimText += r[0].transcript;
+      }
+      setTranscript((finalText + interimText).trim());
+    };
+    recognition.onerror = (e: any) => {
+      if (e?.error === 'not-allowed' || e?.error === 'service-not-allowed') {
+        denied = true;
+        setUnsupported(true);
+      } else {
+        setHint('没听清声音，再试一次吧。');
+      }
+    };
+    recognition.onend = () => {
+      recRef.current = null;
+      setActivePrompt(null);
+      if (denied) return;
+      const text = finalText.trim();
+      if (!text) {
+        setHint('没听到你说话，再大声说一遍吧。');
+        return;
+      }
+      setTranscript(text);
+      setSpokenCount((prev) => prev + 1);
+      setHint('说得真好，再试一个吧！');
+    };
+
+    recRef.current = recognition;
+    setActivePrompt(prompt);
+    try {
+      recognition.start();
+    } catch {
+      setHint('语音识别启动失败，先听示范自己说一说吧。');
+      setActivePrompt(null);
+      recRef.current = null;
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <Card className="space-y-2">
+        <h4 className="font-bold">开口说一说</h4>
+        {goal && <p className="text-sm text-on-surface-variant">{goal}</p>}
+        {warmup && (
+          <div className="flex items-start gap-2 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-800">
+            <span>💬</span>
+            <span>{warmup}</span>
+            <Button variant="secondary" size="sm" onClick={() => speakZh(warmup)}>
+              <Volume2 className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        )}
+        {listeningQuestions.length > 0 && (
+          <div className="rounded-lg bg-surface-container px-3 py-2 text-sm text-on-surface-variant">
+            <p className="font-medium">听完想一想</p>
+            <ul className="mt-1 list-disc pl-5">
+              {listeningQuestions.map((q: string, i: number) => (
+                <li key={i}>{q}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </Card>
+
+      {prompts.length > 0 && (
+        <Card className="space-y-2">
+          {prompts.map((prompt: string, i: number) => (
+            <div
+              key={i}
+              className="flex items-center justify-between gap-2 rounded-lg border border-outline-variant/40 px-3 py-2"
+            >
+              <span className="text-sm">
+                {i + 1}. {prompt}
+              </span>
+              <div className="flex shrink-0 gap-1">
+                <Button variant="secondary" size="sm" onClick={() => speakZh(prompt)}>
+                  <Volume2 className="h-3.5 w-3.5" />
+                </Button>
+                {!unsupported && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={activePrompt === prompt}
+                    onClick={() => recordAnswer(prompt)}
+                  >
+                    {activePrompt === prompt ? '聆听中…' : '我来说'}
+                  </Button>
+                )}
+              </div>
+            </div>
+          ))}
+        </Card>
+      )}
+
+      {transcript && !activePrompt && (
+        <div className="rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-800">
+          我听到了：{transcript}
+        </div>
+      )}
+      {hint && <p className="text-sm text-on-surface-variant">{hint}</p>}
+      {unsupported && (
+        <p className="text-xs text-on-surface-variant">
+          这台设备暂不支持语音识别，可以先听示范，自己大声说出来。
+        </p>
+      )}
+
+      {!isCompleted && (
+        <Button
+          className="w-full"
+          onClick={() => onComplete(100, { spokenPrompts: spokenCount, prompts: prompts.length })}
         >
           <Check className="mr-2 h-4 w-4" />
           完成了，进入下一步

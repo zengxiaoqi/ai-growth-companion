@@ -59,6 +59,49 @@ export const ACTION3D_MOTIONS = ['slide', 'dribble'] as const;
 export type Action3DMotion = (typeof ACTION3D_MOTIONS)[number];
 
 /**
+ * 三维动作与它必须配的布景道具（契约的一部分，提示词按此约定）。
+ *
+ * 放在契约层而不是注册表：分镜校验要用它判断"这个动作声明是否自洽"，
+ * 注册表（action3d-registry 的 MOTION_PROP）引用这里，两边不会漂移。
+ * 违约（propId 写成别的东西，例如一个二维道具）时整个动作作废——
+ * 注册表只拦"写成另一个 mesh"，拦不住"写成任意二维道具"，那会把
+ * "切苹果"静默渲染成"滑滑梯"。
+ */
+export const ACTION3D_PROP: Record<Action3DMotion, string> = {
+  slide: 'slide',
+  dribble: 'ball',
+};
+
+/** 动作声明是否违反"三维动作必须配对应布景道具"：propId 不写视为默认道具 */
+export function action3dPropViolation(verb: string, propId: string | undefined): boolean {
+  if (!(ACTION3D_MOTIONS as readonly string[]).includes(verb)) return false;
+  return !!propId && propId !== ACTION3D_PROP[verb as Action3DMotion];
+}
+
+/**
+ * 一幕原始演出声明里违约的三维动作（`verb:propId`），给分镜生成回喂用。
+ * normalizeSceneInteraction 会把它们作废；这里让作废可见，模型才知道该改什么。
+ */
+export function action3dPropViolations(scene: unknown): string[] {
+  const s = scene && typeof scene === 'object' ? (scene as Record<string, unknown>) : {};
+  const perf = s.performance as Record<string, unknown> | unknown[] | undefined;
+  const actions = Array.isArray(perf)
+    ? perf
+    : perf && Array.isArray((perf as Record<string, unknown>).actions)
+      ? ((perf as Record<string, unknown>).actions as unknown[])
+      : [];
+  const out: string[] = [];
+  for (const item of [...actions, s.interaction]) {
+    if (!item || typeof item !== 'object') continue;
+    const entry = item as Record<string, unknown>;
+    const verb = normalizeVerb(entry.verb);
+    const propId = clean(entry.propId).toLowerCase() || undefined;
+    if (verb && action3dPropViolation(verb, propId)) out.push(`${verb}:${propId}`);
+  }
+  return out;
+}
+
+/**
  * 二维全身角色能演的动作原语。
  *
  * 这份清单是"能力表"的一半：渲染器声明自己能演什么，选择器按"这一幕需要的
@@ -376,6 +419,7 @@ export function normalizeSceneInteraction(raw: unknown): SceneInteraction | null
 
   const puppet = normalizePuppet(source.puppet);
   const propId = clean(source.propId).toLowerCase() || undefined;
+  if (action3dPropViolation(verb, propId)) return null;
   const speech = clean(source.speech).slice(0, 32) || undefined;
   const caption = clean(source.caption).slice(0, 20) || undefined;
   const action3d = normalizeAction3D(source.action3d);
@@ -418,6 +462,31 @@ export const PERFORMANCE_MAX_ACTIONS = 3;
  * 再接一个从地面站姿开始的动作就会瞬移。所以它必须是最后一个。
  */
 export const TERMINAL_MOTIONS: ReadonlySet<PuppetMotion> = new Set<PuppetMotion>(['climb']);
+
+/**
+ * 必须独占一幕的动词：三维动作和没有二维骨架原语的双人动词。
+ * composePerformance 遇到它们只演它、丢掉同幕其它动作，所以提示词必须照此约束——
+ * 从能力表推导，提示词与渲染规则不会再各写一份（旧提示词写"slide 放最后即可"，
+ * 渲染端却把前面的 walk 整个丢掉）。
+ */
+export const SOLO_VERBS: readonly InteractionVerb[] = INTERACTION_VERBS.filter(
+  (verb) => (ACTION3D_MOTIONS as readonly string[]).includes(verb) || !VERB_AS_MOTION[verb],
+);
+
+/** 只能放在最后的动词（终态动作）：之后的动作会被丢弃 */
+export const TERMINAL_VERBS: readonly InteractionVerb[] = INTERACTION_VERBS.filter((verb) => {
+  const motion = VERB_AS_MOTION[verb];
+  return !!motion && TERMINAL_MOTIONS.has(motion);
+});
+
+/**
+ * 原始演出声明里会被渲染丢弃的动作（与渲染装配用同一个 composePerformance）。
+ * 给分镜生成回喂：丢动作不报错、成片只演一部分，必须在生成期可见。
+ */
+export function droppedPerformanceVerbs(rawPerformance: unknown): InteractionVerb[] {
+  const performance = normalizeScenePerformance(rawPerformance);
+  return performance ? composePerformance(performance).dropped : [];
+}
 
 /** 该动作需要三维舞台（接触关系）或双人舞台？ */
 function requiresOtherStage(action: SceneInteraction): boolean {

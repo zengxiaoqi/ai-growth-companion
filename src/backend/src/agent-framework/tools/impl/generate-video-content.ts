@@ -14,7 +14,28 @@ import {
   KNOWN_TEMPLATE_IDS,
 } from '../../../animations/animation-templates';
 import { checkActionTemplate } from '../../../modules/learning/video/action-scene-dsl';
-import { checkNativeTemplateFit } from '../../../modules/learning/video/native-template-fit';
+import {
+  normalizeVoiceRole,
+  type VoiceRole,
+} from '../../../modules/learning/video/voice-roles';
+import { checkTemplateFit } from '../../../modules/learning/video/native-template-fit';
+import type { DeclaredSemantics } from '../../../modules/learning/video/stage-pure/contract-capabilities';
+import {
+  auditSceneContract,
+  declaredSemanticsOf,
+  normalizeSceneContract,
+} from '../../../modules/learning/video/scene-contract';
+import { sceneContractMode } from '../../../modules/learning/video/scene-contract-mode';
+import { closeSubjectGaps } from '../../../modules/learning/video/subject-gap-repair';
+import {
+  action3dPropViolations,
+  droppedPerformanceVerbs,
+  SOLO_VERBS,
+  TERMINAL_VERBS,
+} from '../../../modules/learning/video/scene-interaction';
+import {
+  SCENE_CONTRACT_PROMPT,
+} from '../../../modules/learning/video/scene-contract-prompt';
 import { BaseTool } from '../base-tool';
 import { RegisterTool } from '../decorators/register-tool';
 import type { ToolMetadata, ToolResult, ToolExecutionContext } from '../../core';
@@ -56,6 +77,8 @@ export type StoryboardScene = {
   title: string;
   concept: string;
   narration: string;
+  /** 本幕旁白的音色角色；缺省即 narrator。只影响后端 TTS，渲染层不感知。 */
+  voiceRole?: VoiceRole;
   onScreenText: string;
   visualDescription: string;
   durationSec: number;
@@ -64,7 +87,13 @@ export type StoryboardScene = {
   animationTemplate?: {
     id: string;
     params: Record<string, any>;
+    /** 从本幕旁白摘出的原文片段，模板内容核对用 */
+    templateReason?: string;
   };
+  /** 本幕时段；v2 分镜必填，旧分镜缺省由 venue 逻辑兜底 */
+  setting?: { timeOfDay: string };
+  /** 编号轨道（action.track）的原始声明；归一化与核对在 learning 层 */
+  track?: Record<string, unknown>;
   /** 未校验的视觉关系图，由 learning 层的 normalizeSceneGraph 收敛后使用 */
   sceneGraph?: Record<string, unknown>;
   figure?: Record<string, unknown>;
@@ -232,26 +261,53 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
           continue;
         }
 
-        const storyboard = this.sanitizeStoryboard(parsed, topic, domain, sceneCount, ageGroup);
+        const templateDrops: string[] = [];
+        const storyboard = this.sanitizeStoryboard(
+          parsed,
+          topic,
+          domain,
+          sceneCount,
+          ageGroup,
+          templateDrops,
+        );
         assertTopicSpecificScienceFacts({ scenes: storyboard.scenes }, topic);
         await this.repairRejectedFigures(storyboard);
         const audit = this.auditNarrationCoverage(storyboard);
-        if (audit.missingCount === 0 && audit.crowdedCount === 0) {
+        const coverage = this.auditContractCoverage(storyboard);
+        const staging = this.auditStageProps(storyboard);
+        if (
+          audit.missingCount === 0 &&
+          audit.crowdedCount === 0 &&
+          coverage.problems === 0 &&
+          staging.length === 0
+        ) {
           this.logger.log(
             `Generated storyboard for "${topic}": ${storyboard.scenes.length} scenes`,
           );
+          await this.closeSubjectGapsOnce(storyboard, ageGroup);
           return this.ok(storyboard);
         }
-        // 画面节点没被旁白念到 = 孩子看见一个没讲过的概念；一屏塞太多概念 = 旁白只能连报。
-        // 带具体话术重试一轮；用尽重试仍不达标就交出问题最少的那份并告警——宁可少讲一个
+        // 画面节点没被旁白念到 = 孩子看见一个没讲过的概念；一屏塞太多概念 = 旁白只能连报；
+        // 契约声明和旁白对不上（数字没绑定、quote 不在旁白里、锚点不存在）= 渲染一定画错。
+        // 三类都带具体话术重试；用尽重试仍不达标就交出问题最少的那份并告警——宁可少讲一个
         // 概念，也不要因为校验把整节课退化成通用卡片（buildFallbackStoryboard 更糟）。
-        // 留优按"缺几个节点 + 几个屏过密"合计比，不按"几个场景有问题"：两份都是 2 个场景
-        // 有问题时，一份缺 2 个节点、一份缺 6 个，按场景数比不出来，会把更差的留下来。
-        const score = audit.missingCount + audit.crowdedCount;
+        // 留优按"缺几个节点 + 几个屏过密 + 几条契约问题"合计比，不按"几个场景有问题"：两份都是
+        // 2 个场景有问题时，一份缺 2 个节点、一份缺 6 个，按场景数比不出来，会把更差的留下来。
+        const score =
+          audit.missingCount + audit.crowdedCount + coverage.problems + staging.length;
+        // 模板被丢只回喂、不计分：丢弃后落在推导舞台上，它兑现全部契约语义，
+        // 不一定是缺陷；计分会让几乎每份分镜都多掷一轮（实测每轮 3-4 次丢弃）。
+        // 主要手段是提示词里的能力标注（buildTemplatePromptContext），这里只让模型知道丢了什么。
+        const issues = [
+          ...audit.issues,
+          ...coverage.issues,
+          ...staging.slice(0, 2),
+          ...templateDrops.slice(0, 2),
+        ];
         if (!best || score < best.score) {
-          best = { storyboard, mismatches: audit.issues, missing: audit.missingCount, score };
+          best = { storyboard, mismatches: issues, missing: audit.missingCount, score };
         }
-        failures.push(`attempt ${attempt}: ${audit.issues.join(' | ')}`);
+        failures.push(`attempt ${attempt}: ${issues.join(' | ')}`);
       } catch (error: unknown) {
         failures.push(`attempt ${attempt}: ${error instanceof Error ? error.message : 'unknown'}`);
       }
@@ -259,9 +315,10 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
 
     if (best) {
       this.logger.warn(
-        `narration/graph mismatch accepted after ${MAX_ATTEMPTS} attempts for "${topic}" ` +
+        `narration/graph/contract mismatch accepted after ${MAX_ATTEMPTS} attempts for "${topic}" ` +
           `(best of ${MAX_ATTEMPTS}, ${best.missing} node(s) unspoken, score ${best.score}): ${best.mismatches.join(' | ')}`,
       );
+      await this.closeSubjectGapsOnce(best.storyboard, ageGroup);
       return this.ok(best.storyboard);
     }
 
@@ -302,13 +359,16 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
       "title": "string (场景标题，2-8个中文字符)",
       "concept": "string (该场景教授的具体知识点)",
       "narration": "string (TTS旁白，40-80个中文字符，2-3个完整句子，温暖师生对话风格)",
+      "voiceRole": "narrator | child | teacher | friend (可选，默认 narrator；仅当本幕旁白由某个角色说出时标注)",
       "onScreenText": "string (屏幕显示文字，4-12个中文字符)",
       "visualDescription": "string (30-60字的视觉构图描述：角色动作、物品位置、背景风格)",
-      "props": "array of 0-3 (先声明、再引用：这里写过的名字，performance.actions[].propId 才能引用。例：[{"name":"洒水壶","place":"hand","heightRatio":0.22}]。name 用孩子听得懂的具体名词，≤12字，不要写"东西""物品"这类泛指；heightRatio 是它占角色身高的比例——苹果≈0.1, 水桶≈0.22, 桌子≈0.55，不写按 0.35；place 说明在哪：hand=拿在手里 / floor=放在地上 / worn=穿在身上（暂只支持 hand 与 floor）；holder 可选手持者 id。只写旁白或画面描述里真的出现的，最多 3 个；没有就省略)",
+      "setting": { "timeOfDay": "day | dusk | night" },
+      "props": "array of 0-3 (先声明、再引用：这里写过的名字，performance.actions[].propId 才能引用。例：[{"name":"洒水壶","place":"hand","heightRatio":0.22}]。name 用孩子听得懂的具体名词，≤12字；heightRatio 占角色身高的比例（不写按 0.35）；place: hand=拿在手里 / floor=放在地上 / worn=穿在身上 / on=放在某物上 / in=在某物里；place=on/in 时必须写 anchor（承载道具名）；affords: surface/container/canopy/page/@sky；state: split(pieces 2-8) / open(shows) / empty(contents) / full(contents)；count 1-10；parts 1-10；只要写了 count/pieces/parts 就必须写 quote——本幕旁白里的原文片段，且恰好含这个数。组合：split 不与 count 同用；anchor 优先于 holder；worn 不与 anchor/state 同用；anchor 只允许一层；shows/contents 各占一个道具名额)",
+      "track": "object|null (仅编号轨道用：{ cells: [1-12个字符串], runner?: 主体名, path?: 索引数组, highlight?: 索引数组, quote: 旁白原文片段 }；cells.length 不是数量声明)",
       "performance": "object|null (这一幕角色真的在动时才填，否则省略。让画面演出动作，不是只把角色摆着)",
       "performance.actors": "array of 1-3 { id, label, role }，只写一次，后续 action 继承。id 用具体名词的英文小写(bear/rabbit/tiger); label 用旁白里的中文叫法(小熊/小兔); role 按动词: handover→giver+receiver, lift-together→helper+helper, speak→speaker+target, 其余→helper",
       "performance.actions": "array of 1-3 动作, 按时间先后排列（最多 3 个）。这是'一幕多动作'的载体: '走过去→指着滑梯→说一句话' 写在同一幕的 3 个 action 里, 不要拆成三幕",
-      "performance.actions[].verb": "walk | climb | point | speak | cheer | sit | hold | slide | dribble | handover | lift-together（climb/slide/dribble 只能放在最后一个: 它们结束时角色已在高处或滑行终点）",
+      "performance.actions[].verb": "walk | climb | point | speak | cheer | sit | hold | slide | dribble | handover | lift-together（${SOLO_VERBS.join('/')} 必须是这一幕唯一的动作，同幕其它动作不会播放；${TERMINAL_VERBS.join('/')} 只能放在最后一个: 结束时角色已在高处）",
       "performance.actions[].propId": "string (可选, 指向本幕 props[].name 里的一个名字, 或内置道具英文 id: slide | ball —— 只有这两个是三维舞台的模型名; slide 动词必须配 slide, dribble 必须配 ball)",
       "performance.actions[].action3d": "object (可选, 仅 slide/dribble 填: { motion: 'slide'|'dribble', actorId: 主角 id }。只描述意图，不要填坐标/高度/帧数——几何与时长由渲染层的资产注册表决定，填了也会被忽略)",
       "performance.actions[].speech": "string (可选, verb=speak 时角色说的话, 或递东西时说的'谢谢你'; 不要填提问式教学提示语)",
@@ -318,7 +378,8 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
       "emphasis": "intro | core-concept | example | practice | summary",
       "animationTemplate": {
         "id": "string (模板ID，从下方列表选择)",
-        "params": { "key": "value" }
+        "params": { "key": "value" },
+        "templateReason": "string (选知识模板时必填：本幕旁白的原文片段，≥4字，且提到模板画的内容)"
       },
       "visualMode": "figure | graph（先把概念画成图形，图形本身能说明知识就填 figure）",
       "figure": {
@@ -379,6 +440,7 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
       "- GOOD narration example: '小朋友，这是小兔子！兔子有长长的耳朵，短短的尾巴，最喜欢吃胡萝卜和青草。它跳起来蹦蹦跳跳的，好可爱呀！'",
       "- Each scene's concept must be a distinct knowledge point related to the topic.",
       '- visualDescription must describe specific characters, actions, items, and background.',
+      '- Set voiceRole only when this scene is spoken in a distinct voice (child role-play, teacher aside, friend dialogue); ordinary narration leaves it out.',
       '',
       '## Performance (MANDATORY when the scene shows someone DOING something):',
       '- When a character actually moves or acts, fill "performance". It is an ORDERED list of',
@@ -401,8 +463,11 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
       '- walk: one character moves across the frame — walking in from off-screen, or walking to a',
       '  place ("走过来""跑过去""走进森林"). Use it as the FIRST action of an intro scene, then',
       '  follow with point/speak, instead of leaving the character standing still.',
-      '- climb / slide / dribble must be the LAST action: they end with the character up a ladder or',
-      '  at the end of a slide, and any action after them would teleport.',
+      `- ${SOLO_VERBS.join(' / ')} must be the ONLY action of its scene: the renderer plays just that`,
+      '  action and drops every other action in the same scene. If the narration also walks over',
+      '  or speaks first, put that in the previous scene.',
+      `- ${TERMINAL_VERBS.join(' / ')} must be the LAST action: it ends with the character up high,`,
+      '  and any action after it would teleport.',
       '- climb / walk need no extra field: the verb IS the action. Do not invent a "puppet" or',
       '  "motion" sub-object.',
       '- For slide / dribble you may also fill performance.actions[].action3d = { motion, actorId }.',
@@ -445,6 +510,8 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
       style ? `## Visual Style: ${style}` : '',
       narration ? `## Additional Context: ${narration}` : '',
       '',
+      SCENE_CONTRACT_PROMPT,
+      '',
       buildTemplatePromptContext(),
       '',
       attempt && attempt > 1 ? retryNote : '',
@@ -462,12 +529,13 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
     domain: string,
     expectedSceneCount: number,
     ageGroup: AgeGroup,
+    templateDrops?: string[],
   ): VideoStoryboard {
     const rawScenes = Array.isArray(raw?.scenes) ? raw.scenes : [];
 
     const scenes = rawScenes
       .slice(0, expectedSceneCount)
-      .map((s: any, i: number) => this.sanitizeScene(s, i, ageGroup, topic));
+      .map((s: any, i: number) => this.sanitizeScene(s, i, ageGroup, templateDrops));
 
     if (scenes.length < 3) {
       throw new Error('Too few valid scenes');
@@ -530,6 +598,87 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
   }
 
   /**
+   * 旁白主体缺口回修（≤1 轮抽取 + ≤1 轮补全），在分镜定稿后只跑一次。
+   *
+   * 不放进 attempt 循环：补主体是定点修补，整份重掷反而会让别处变差；
+   * 也不放装配期：那里没有分镜回炉的预算，且 QA 之后会再次装配。
+   * 只在道具契约开启时跑（关闭时下游不读 props，补了也是白补）；
+   * 任何失败都保留原分镜。就地改写 storyboard.scenes。
+   */
+  private async closeSubjectGapsOnce(storyboard: VideoStoryboard, ageGroup: AgeGroup): Promise<void> {
+    if (sceneContractMode() === 'off' || process.env.SUBJECT_GAP_REPAIR === 'off') return;
+    try {
+      const { scenes, reports } = await closeSubjectGaps(
+        this.llmClient,
+        storyboard.scenes,
+        (index, patch) => {
+          const scene = storyboard.scenes[index] as StoryboardScene & Record<string, any>;
+          try {
+            return this.sanitizeScene(
+              {
+                ...scene,
+                ...(patch.props ? { props: patch.props } : {}),
+                ...(patch.performance ? { performance: patch.performance } : {}),
+              },
+              index,
+              ageGroup,
+            );
+          } catch {
+            return null;
+          }
+        },
+        this.llmClient.authorModel,
+      );
+      storyboard.scenes = scenes;
+      for (const report of reports) {
+        const label = `scene-${report.sceneIndex + 1}`;
+        if (report.repaired) {
+          this.logger.log(
+            `Subject gap repaired ${label}: [${report.before.join(',')}] -> still missing [${report.after.join(',')}]`,
+          );
+        } else {
+          this.logger.warn(`Subject gap unresolved ${label}: [${report.before.join(',')}]`);
+        }
+      }
+    } catch (error: unknown) {
+      this.logger.warn(
+        `Subject gap repair skipped: ${error instanceof Error ? error.message : 'unknown'}`,
+      );
+    }
+  }
+
+  /**
+   * 三维动作的布景契约：slide 只能配 slide、dribble 只能配 ball（或不写 propId）。
+   * 违约的动作会在演出校验里作废，这一幕的动作就丢了——所以作为问题回喂重试，
+   * 不在下游静默吞掉。与契约模式无关：演出字段在任何模式下都会被读。
+   *
+   * 同一类问题还有"会被丢弃的动作"：独占动词与别的动作同幕、终态动作后还有动作。
+   * 渲染装配用 composePerformance 丢掉它们只记一条 warn，成片里就只演了一部分
+   * （实测任务 85 第 3 幕"多动作幕只演了主动作"）。这里用同一个函数在生成期判定。
+   */
+  private auditStageProps(storyboard: VideoStoryboard): string[] {
+    const issues: string[] = [];
+    for (const scene of storyboard.scenes) {
+      for (const violation of action3dPropViolations(scene)) {
+        issues.push(
+          `scene「${scene.title}」 stage-prop-mismatch: action ${violation} is invalid — ` +
+            `slide must use propId "slide", dribble must use propId "ball"; ` +
+            `otherwise pick a verb that fits the narration (e.g. hold / point / cheer)`,
+        );
+      }
+      const dropped = droppedPerformanceVerbs(scene.performance);
+      if (dropped.length) {
+        issues.push(
+          `scene「${scene.title}」 performance-dropped: actions [${dropped.join(', ')}] will not play — ` +
+            `${SOLO_VERBS.join('/')} must be the only action of a scene and ${TERMINAL_VERBS.join('/')} must be last; ` +
+            `move the other actions to an adjacent scene or remove them`,
+        );
+      }
+    }
+    return issues;
+  }
+
+  /**
    * 逐场景检查两件事：画面节点是否都被旁白念到、一屏是否塞了太多概念。
    *
    * 旁白和 sceneGraph 是同一次调用产出的，但两边互不校验，于是会出现画面上挂着
@@ -574,11 +723,47 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
     return { issues: [...densityIssues, ...issues], missingCount, crowdedCount };
   }
 
+  /**
+   * 契约覆盖（方案 §5、§9）：v2 模式下逐幕核对声明与旁白——时段、数量/状态的
+   * `quote` 绑定、编号轨道、锚点。问题作为生成重试的话术回喂；`props` 模式下游
+   * 不读这些字段，提前要求只会让模型写一批会被静默丢掉的声明，所以不开。
+   *
+   * `quote` 里是否包含道具名只作提示（§5.3）：做成硬校验就要做同义词匹配，
+   * 又回到词表了。
+   */
+  private auditContractCoverage(storyboard: VideoStoryboard): {
+    issues: string[];
+    problems: number;
+  } {
+    if (sceneContractMode() !== 'v2') return { issues: [], problems: 0 };
+    const issues: string[] = [];
+    let problems = 0;
+    for (const scene of storyboard.scenes) {
+      const audit = auditSceneContract(
+        scene,
+        scene.narration,
+        scene.animationTemplate?.id,
+        scene.animationTemplate?.params,
+      );
+      problems += audit.problems.length;
+      const label = `scene「${scene.title}」`;
+      for (const problem of audit.problems) {
+        if (issues.length >= 4) break;
+        issues.push(`${label} ${problem.code}: ${problem.detail}`);
+      }
+      for (const hint of audit.hints) {
+        if (issues.length >= 4) break;
+        issues.push(`${label} 建议: ${hint}`);
+      }
+    }
+    return { issues, problems };
+  }
+
   private sanitizeScene(
     raw: Record<string, any>,
     index: number,
     ageGroup: AgeGroup,
-    topic = '',
+    templateDrops?: string[],
   ): StoryboardScene {
     const emphasis = this.toText(raw?.emphasis);
     const transition = this.toText(raw?.transitionToNext);
@@ -586,19 +771,19 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
     // beats 的推导/校验需要知道画面里有哪些可聚焦的主体：
     // graph 用生产同一个 normalize（非法图=null，退回无节点推导），figure 只取标签文字
     const graph = normalizeSceneGraph(raw?.sceneGraph);
+    const narration = this.toText(raw?.narration, `我们一起来学习吧。`).slice(0, 200);
+    const contract = normalizeSceneContract(raw);
+    const sceneDrops: string[] = [];
     // action.* 模板缺主体时，用分镜里已声明的 sceneGraph 节点兜底（实测 recap 因此只剩文字清单）
     const animationTemplate = this.sanitizeAnimationTemplate(
       raw?.animationTemplate,
       this.toText(raw?.title ?? raw?.scene),
       graph ? graph.nodes.map((node) => node.label) : undefined,
-      {
-        sceneText: this.toText(
-          `${this.toText(raw?.title)} ${this.toText(raw?.narration)} ${this.toText(raw?.visualDescription)} ${this.toText(raw?.onScreenText)}`,
-        ),
-        topic,
-      },
+      { narration, declaredSemantics: declaredSemanticsOf(contract) },
+      sceneDrops,
     );
-    const narration = this.toText(raw?.narration, `我们一起来学习吧。`).slice(0, 200);
+    const sceneTitle = this.toText(raw?.title, `场景${index + 1}`).slice(0, 24);
+    for (const drop of sceneDrops) templateDrops?.push(`scene「${sceneTitle}」 template-dropped: ${drop}`);
     const figureLabels = Array.isArray(raw?.figure?.labels)
       ? raw.figure.labels
           .map((l: any) => this.toText(l?.text))
@@ -613,6 +798,7 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
       title: this.toText(raw?.title, `场景${index + 1}`).slice(0, 24),
       concept: this.toText(raw?.concept).slice(0, 60) || `知识点${index + 1}`,
       narration,
+      voiceRole: normalizeVoiceRole(raw?.voiceRole),
       onScreenText: this.toText(raw?.onScreenText).slice(0, 30) || undefined,
       visualDescription: this.toText(raw?.visualDescription).slice(0, 120) || undefined,
       durationSec: Math.max(3, Math.min(30, this.toSafeInt(raw?.durationSec, 6))),
@@ -625,6 +811,11 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
           ? 'intro'
           : 'core-concept',
       ...(animationTemplate ? { animationTemplate } : {}),
+      ...(contract.setting ? { setting: contract.setting } : {}),
+      // 编号轨道可以写在根字段；下游装配要能读到原始声明（归一化在 learning 层）
+      ...(raw?.track && typeof raw.track === 'object' && !Array.isArray(raw.track)
+        ? { track: raw.track as Record<string, unknown> }
+        : {}),
       ...(raw?.figure && typeof raw.figure === 'object'
         ? { figure: raw.figure as Record<string, unknown> }
         : {}),
@@ -655,29 +846,41 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
     raw: any,
     title?: string,
     subjectHints?: string[],
-    fitInput?: { sceneText: string; topic: string },
-  ): { id: string; params: Record<string, any> } | undefined {
+    fitInput?: { narration: string; declaredSemantics: DeclaredSemantics },
+    drops?: string[],
+  ): { id: string; params: Record<string, any>; templateReason?: string } | undefined {
     if (!raw || typeof raw !== 'object') return undefined;
     const id = this.toText(raw?.id);
     if (!id || !KNOWN_TEMPLATE_IDS.has(id)) return undefined;
-    // 知识模板（情绪脸、水循环…）与本幕/本课对不上就在生成时丢掉，
-    // 与 preflight 审计、渲染仲裁共用 native-template-fit 的同一条规则
-    if (fitInput) {
-      const fit = checkNativeTemplateFit(id, fitInput);
-      if (!fit.fit) {
-        this.logger.warn(
-          `[sanitizeAnimationTemplate] drop ${id} (${fit.reason}): ${fit.detail}`,
-        );
-        return undefined;
-      }
-    }
     const params =
       raw.params && typeof raw.params === 'object' ? (raw.params as Record<string, any>) : {};
     // action.* 模板：参数补不齐就丢弃（回退到无模板的旧路径），不渲染空画面
     const check = checkActionTemplate(id, params, { title, subjectHints });
     if (check.kind === 'rejected') return undefined;
-    if (check.kind === 'ok') return { id, params: check.params as unknown as Record<string, any> };
-    return { id, params };
+    const normalizedParams =
+      check.kind === 'ok' ? (check.params as unknown as Record<string, any>) : params;
+    const templateReason = this.toText(raw?.templateReason).slice(0, 120) || undefined;
+    // 引用 + 能力核对：没有 templateReason 时按开关走灰度（off=保留并记 unverified）
+    if (fitInput) {
+      const fit = checkTemplateFit(id, {
+        templateReason,
+        narration: fitInput.narration,
+        params: normalizedParams,
+        declaredSemantics: fitInput.declaredSemantics,
+      });
+      if (!fit.fit) {
+        this.logger.warn(
+          `[sanitizeAnimationTemplate] drop ${id} (${fit.reason}): ${fit.detail}`,
+        );
+        drops?.push(`${id} (${fit.reason}): ${fit.detail}`);
+        return undefined;
+      }
+    }
+    return {
+      id,
+      params: normalizedParams,
+      ...(templateReason ? { templateReason } : {}),
+    };
   }
 
   private buildFallbackStoryboard(

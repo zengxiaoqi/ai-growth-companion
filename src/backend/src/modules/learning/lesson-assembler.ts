@@ -61,6 +61,15 @@ export interface StructuredLessonContent {
   };
   generatedAt: string;
   quality?: LessonQualityInfo;
+  /** Set when generation cannot vouch for the draft without a parent review. */
+  confirmation?: LessonConfirmationInfo;
+}
+
+export interface LessonConfirmationInfo {
+  required: boolean;
+  reasons: string[];
+  confirmedAt?: string;
+  confirmedWithWarnings?: boolean;
 }
 
 export interface AssembleLessonMeta {
@@ -92,6 +101,7 @@ export function assembleStructuredLesson(
     ? dataType
     : resolveDeterministicGameType(domain);
   const practiceScene = resolvePracticeScene(coursePack, practiceData, practiceType, topicLabel);
+  const speakingModule = resolveSpeakingModule(coursePack);
 
   const steps: LessonStep[] = [
     {
@@ -117,11 +127,22 @@ export function assembleStructuredLesson(
       },
     },
     buildOutputStep(coursePack, plan.step3, topicLabel),
+    ...(speakingModule
+      ? [
+          {
+            id: 'speak',
+            label: '说',
+            icon: 'mic',
+            order: 4,
+            module: speakingModule,
+          },
+        ]
+      : []),
     {
       id: 'practice',
       label: '练',
       icon: 'gamepad',
-      order: 4,
+      order: speakingModule ? 5 : 4,
       module: {
         type: 'game',
         scene: practiceScene,
@@ -207,6 +228,35 @@ function buildOutputStep(
       writing: modules.writing || {},
     },
   };
+}
+
+/**
+ * Speaking/listening payloads used to be discarded here. Keep them as a
+ * dedicated step whenever the course pack actually carries content; packs
+ * without either module keep the four-step shape.
+ */
+function resolveSpeakingModule(
+  coursePack: Record<string, any>,
+): { type: 'speaking'; speaking: Record<string, any>; listening: Record<string, any> } | null {
+  const speaking = coursePack?.modules?.speaking;
+  const listening = coursePack?.modules?.listening;
+  const hasSpeaking = hasModuleData(speaking);
+  const hasListening = hasModuleData(listening);
+  if (!hasSpeaking && !hasListening) return null;
+  return {
+    type: 'speaking',
+    speaking: hasSpeaking ? speaking : {},
+    listening: hasListening ? listening : {},
+  };
+}
+
+function hasModuleData(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return Object.values(value as Record<string, unknown>).some((entry) => {
+    if (Array.isArray(entry)) return entry.length > 0;
+    if (typeof entry === 'string') return entry.trim().length > 0;
+    return entry != null;
+  });
 }
 
 function resolveWatchScene(

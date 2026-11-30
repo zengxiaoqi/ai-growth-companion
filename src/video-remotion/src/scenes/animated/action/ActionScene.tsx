@@ -6,6 +6,8 @@ import { ParallaxBackground } from "../../../stage/ParallaxBackground";
 import { cameraAt } from "../../../stage/camera";
 import { buildRevealFrames } from "../../../stage/reveal";
 import { resolveTheme } from "../../../stage/themes";
+import { applyTimeOfDay } from "../../../stage/time-of-day";
+import { countLayout } from "../../../stage/count-layout";
 import {
   normalizeActionParams,
   type ActionMode,
@@ -89,6 +91,8 @@ const Glyph: React.FC<{ subject: { name: string; emoji: string }; size: number; 
       {subject.name.slice(0, 1)}
     </span>
   );
+
+
 
 /** 弹入 + 待机浮动的定位容器。(x, y) 是容器中心，px。 */
 const Pop: React.FC<{
@@ -351,11 +355,11 @@ const CountLayout: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
   const { W, H, params, reveals } = ctx;
   const n = params.count;
   const subject = params.subjects[0];
-  const twoRows = n > 5;
-  const cols = twoRows ? Math.ceil(n / 2) : n;
-  const size = Math.min(H * 0.2, ((W * 0.8) / cols) * 0.8);
-  const gapX = (W * 0.8) / cols;
-  const rowY = twoRows ? [H * 0.4, H * 0.62] : [H * 0.52];
+  const layout = countLayout(n);
+  // 可用区域：屏幕坐标由这里投影，槽位本身只描述"第几个在格子的哪里"
+  const area = { x: W * 0.1, y: H * 0.3, w: W * 0.8, h: H * 0.44 };
+  const cell = Math.min(area.w / layout.cols, area.h / layout.rows);
+  const size = Math.min(H * 0.2, cell * 0.78);
   const shown = reveals.filter((r) => ctx.frame >= r).length;
   const lastAt = reveals[reveals.length - 1] ?? 0;
   const done = ctx.frame >= lastAt + 18;
@@ -363,11 +367,9 @@ const CountLayout: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
   return (
     <>
       {Array.from({ length: n }, (_, i) => {
-        const row = twoRows ? (i < cols ? 0 : 1) : 0;
-        const col = twoRows ? (i < cols ? i : i - cols) : i;
-        const rowCount = twoRows ? (row === 0 ? cols : n - cols) : n;
-        const x = W / 2 + (col - (rowCount - 1) / 2) * gapX;
-        const y = rowY[row];
+        const slot = layout.slots[i];
+        const x = area.x + slot.x * area.w;
+        const y = area.y + slot.y * area.h;
         return (
           <React.Fragment key={i}>
             <Shadow ctx={ctx} at={reveals[i]} x={x} y={y + size * 0.52} w={size * 0.8} />
@@ -533,6 +535,116 @@ const StepsLayout: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
           </React.Fragment>
         );
       })}
+    </>
+  );
+};
+
+/**
+ * 编号轨道：格子按顺序揭示，runner 沿 path 逐格移动，highlight 格全程强调。
+ * cells 的文字与顺序都来自契约；这里不猜"这是第几个"。
+ */
+const TrackLayout: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
+  const { W, H, params, reveals, frame } = ctx;
+  const track = params.track;
+  if (!track) return null;
+  const n = track.cells.length;
+  const order = track.path && track.path.length ? track.path : Array.from({ length: n }, (_, i) => i);
+  const highlight = new Set(track.highlight || []);
+  const left = W * 0.1;
+  const right = W * 0.9;
+  const y = H * 0.62;
+  const stepX = n > 1 ? (right - left) / (n - 1) : 0;
+  const xOf = (cellIndex: number) => left + cellIndex * stepX;
+  const revealOf = (cellIndex: number) => {
+    const pos = order.indexOf(cellIndex);
+    return reveals[Math.min(reveals.length - 1, Math.max(0, pos))] ?? 0;
+  };
+  const activeStep = Math.min(order.length - 1, Math.max(0, reveals.filter((r) => frame >= r).length - 1));
+  const activeCell = order[activeStep];
+  const prevCell = order[Math.max(0, activeStep - 1)];
+  const moveAt = reveals[activeStep] ?? 0;
+  const moveP = interpolate(frame, [moveAt, moveAt + 14], [0, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  const runnerX = xOf(prevCell) + (xOf(activeCell) - xOf(prevCell)) * moveP;
+  const runner = params.subjects[0];
+  const labelSize = Math.min(H * 0.036, Math.max(H * 0.02, stepX * 0.26));
+  return (
+    <>
+      <svg width={W} height={H} style={{ position: "absolute", left: 0, top: 0 }}>
+        <polyline
+          points={order.map((cellIndex) => `${xOf(cellIndex)},${y}`).join(" ")}
+          fill="none"
+          stroke={ctx.accent}
+          strokeWidth={Math.max(6, H * 0.01)}
+          strokeLinecap="round"
+          strokeDasharray={`${H * 0.02} ${H * 0.018}`}
+          opacity={0.55}
+        />
+      </svg>
+      {track.cells.map((cell, i) => {
+        const at = revealOf(i);
+        const active = i === activeCell && frame >= at;
+        const ring = highlight.has(i) || active;
+        return (
+          <Pop key={i} ctx={ctx} at={at} x={xOf(i)} y={y} bob={active ? H * 0.005 : 0} seed={i}>
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: H * 0.008 }}>
+              <div
+                style={{
+                  width: H * 0.09,
+                  height: H * 0.09,
+                  borderRadius: "50%",
+                  background: active ? ctx.accent : "rgba(255,255,255,0.95)",
+                  border: `${Math.max(4, H * 0.006)}px solid ${ring ? ctx.accent : "rgba(255,255,255,0)"}`,
+                  color: active ? "#FFFFFF" : ctx.ink,
+                  fontFamily: FONT_FAMILY,
+                  fontWeight: 900,
+                  fontSize: H * 0.05,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  boxShadow: "0 8px 20px rgba(40,60,90,0.18)",
+                }}
+              >
+                {i + 1}
+              </div>
+              <Chip
+                ctx={ctx}
+                text={cell}
+                size={labelSize}
+                maxWidth={stepX ? stepX * 0.92 : W * 0.6}
+                bg={active ? "rgba(255,255,255,0.98)" : "rgba(255,255,255,0.9)"}
+              />
+            </div>
+          </Pop>
+        );
+      })}
+      <div
+        style={{
+          position: "absolute",
+          left: runnerX,
+          top: y - H * 0.145,
+          transform: "translate(-50%, -50%)",
+        }}
+      >
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
+          {runner ? (
+            <Glyph subject={runner} size={H * 0.1} accent={ctx.accent} />
+          ) : (
+            <div
+              style={{
+                width: H * 0.05,
+                height: H * 0.05,
+                borderRadius: "50%",
+                background: ctx.accent,
+                boxShadow: "0 6px 16px rgba(0,0,0,0.2)",
+              }}
+            />
+          )}
+          <div style={{ fontSize: H * 0.045, color: ctx.accent, fontWeight: 900, fontFamily: FONT_FAMILY }}>▼</div>
+        </div>
+      </div>
     </>
   );
 };
@@ -910,6 +1022,8 @@ const revealCount = (mode: ActionMode, p: ActionParams): number => {
       return p.options.length;
     case "recap":
       return p.points.length;
+    case "track":
+      return p.track?.cells.length ?? 1;
     default:
       return 1;
   }
@@ -919,8 +1033,15 @@ export const ActionScene: React.FC<SceneProps & { mode: ActionMode }> = ({ data,
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
   const duration = Math.max(30, data.durationFrames || durationInFrames);
-  const { params } = normalizeActionParams(mode, data.animationTemplate?.params, { title: data.title });
-  const theme = resolveTheme(params.theme);
+  const rawParams = data.animationTemplate?.params;
+  // 契约里的 track 与模板 params 是同一份声明的两种落点（见后端 rawTrackOf）；
+  // 模板只写了 cells 而契约在场景顶层时，这里补齐，避免"声明了但没画"。
+  const paramsInput =
+    data.contract?.track && !(rawParams as Record<string, any> | undefined)?.track
+      ? { ...(rawParams || {}), track: data.contract.track }
+      : rawParams;
+  const { params } = normalizeActionParams(mode, paramsInput, { title: data.title });
+  const theme = applyTimeOfDay(resolveTheme(params.theme), data.contract?.setting?.timeOfDay);
   const camera = cameraAt(params.camera, frame, duration);
   const accent = data.accentColor || "#FF8A3D";
   const reveals = buildRevealFrames(revealCount(mode, params), duration, data.subtitlePages);
@@ -949,12 +1070,13 @@ export const ActionScene: React.FC<SceneProps & { mode: ActionMode }> = ({ data,
     change: ChangeLayout,
     quiz: QuizLayout,
     recap: RecapLayout,
+    track: TrackLayout,
   }[mode];
 
   return (
     <AbsoluteFill style={{ fontFamily: FONT_FAMILY, overflow: "hidden", background: theme.sky.top }}>
       <AbsoluteFill style={{ transform: `scale(${bgScale})`, transformOrigin: "50% 62%" }}>
-        <ParallaxBackground themeId={params.theme} camera={camera} />
+        <ParallaxBackground themeId={params.theme} theme={theme} camera={camera} />
       </AbsoluteFill>
       <AbsoluteFill
         style={{

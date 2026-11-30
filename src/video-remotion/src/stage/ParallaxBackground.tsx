@@ -335,10 +335,12 @@ const Foreground: React.FC<{ theme: ThemeSpec }> = ({ theme }) => {
 
 export const ParallaxBackground: React.FC<{
   themeId?: string;
+  /** 已变换的主题（如时段变换后的 ThemeSpec）；提供时不再按 themeId 重新解析 */
+  theme?: ThemeSpec;
   camera: CameraState;
-}> = ({ themeId, camera }) => {
+}> = ({ themeId, theme: themeOverride, camera }) => {
   const frame = useCurrentFrame();
-  const theme = resolveTheme(themeId);
+  const theme = themeOverride ?? resolveTheme(themeId);
   return (
     <AbsoluteFill>
       <Layer factor={FACTORS.sky} camera={camera}>

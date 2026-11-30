@@ -12,6 +12,7 @@ import { PALETTE } from "../../../theme/colors";
 import { FONT_FAMILY, FONT_SIZES } from "../../../theme/fonts";
 import { staggerDelay } from "../../../utils/animation-helpers";
 import type { TeachingSlide } from "../../../data/topic-video";
+import { SceneCaption } from "../../../stage/SceneCaption";
 
 type AnimatedSceneProps = {
   data: TeachingSlide;
@@ -494,29 +495,7 @@ export const CharacterStrokeScene: React.FC<AnimatedSceneProps> = ({
         />
       )}
 
-      {/* Subtitle */}
-      {data.subtitle && (
-        <div
-          style={{
-            position: "absolute",
-            bottom: height * 0.08,
-            width: "100%",
-            textAlign: "center",
-            fontFamily: FONT_FAMILY,
-            fontSize: FONT_SIZES.label,
-            fontWeight: 700,
-            color: PALETTE.dark,
-            opacity: interpolate(
-              spring({ frame, fps, config: SPRING_CONFIGS.smooth, delay: 30 }),
-              [0, 1],
-              [0, 0.7],
-            ),
-            zIndex: 2,
-          }}
-        >
-          {data.subtitle}
-        </div>
-      )}
+      <SceneCaption text={data.subtitle} height={height} frame={frame} fps={fps} />
     </AbsoluteFill>
   );
 };

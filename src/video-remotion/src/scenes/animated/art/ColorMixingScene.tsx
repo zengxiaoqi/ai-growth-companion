@@ -12,6 +12,8 @@ import { PALETTE } from "../../../theme/colors";
 import { FONT_FAMILY, FONT_SIZES } from "../../../theme/fonts";
 import { pulseScale } from "../../../utils/animation-helpers";
 import type { TeachingSlide } from "../../../data/topic-video";
+import { SceneCaption } from "../../../stage/SceneCaption";
+import { labelsOf } from "../../../stage/scene-labels";
 
 type AnimatedSceneProps = {
   data: TeachingSlide;
@@ -25,9 +27,12 @@ type ColorMixingParams = {
   resultLabel?: string;
 };
 
+// 标签与 scene-labels 同源：后端按它核对"模板画了什么字"
+const MIX_LABELS = labelsOf("art.color-mixing");
+
 // Merge duplicate case-insensitive hex entries via normalization
 const COLOR_NAMES: Record<string, string> = {
-  red: "红", yellow: "黄", blue: "蓝", green: "绿",
+  red: MIX_LABELS[0], yellow: MIX_LABELS[1], blue: MIX_LABELS[2], green: MIX_LABELS[3],
 };
 
 const MIXING_TABLE: Record<string, string> = {
@@ -44,11 +49,11 @@ const MIXING_TABLE: Record<string, string> = {
 };
 
 const MIXED_NAMES: Record<string, string> = {
-  "#FF9800": "橙",
-  "#4CAF50": "绿",
-  "#9C27B0": "紫",
-  "#795548": "棕",
-  "#009688": "青",
+  "#FF9800": MIX_LABELS[4],
+  "#4CAF50": MIX_LABELS[3],
+  "#9C27B0": MIX_LABELS[5],
+  "#795548": MIX_LABELS[6],
+  "#009688": MIX_LABELS[7],
 };
 
 function normalizeColorKey(hex: string): string {
@@ -261,7 +266,7 @@ export const ColorMixingScene: React.FC<AnimatedSceneProps> = ({
   const resultLabel = params.resultLabel;
 
   const mixedColor = getMixedColor(color1, color2);
-  const mixedName = resultLabel ?? MIXED_NAMES[mixedColor] ?? "混合色";
+  const mixedName = resultLabel ?? MIXED_NAMES[mixedColor] ?? MIX_LABELS[8];
   const name1 = COLOR_NAMES[normalizeColorKey(color1)] ?? "色1";
   const name2 = COLOR_NAMES[normalizeColorKey(color2)] ?? "色2";
 
@@ -571,29 +576,7 @@ export const ColorMixingScene: React.FC<AnimatedSceneProps> = ({
           );
         })}
 
-      {/* Subtitle */}
-      {data.subtitle && (
-        <div
-          style={{
-            position: "absolute",
-            bottom: height * 0.1,
-            width: "100%",
-            textAlign: "center",
-            fontFamily: FONT_FAMILY,
-            fontSize: FONT_SIZES.label,
-            fontWeight: 700,
-            color: PALETTE.dark,
-            opacity: interpolate(
-              spring({ frame, fps, config: SPRING_CONFIGS.smooth, delay: 30 }),
-              [0, 1],
-              [0, 0.7],
-            ),
-            zIndex: 2,
-          }}
-        >
-          {data.subtitle}
-        </div>
-      )}
+      <SceneCaption text={data.subtitle} height={height} frame={frame} fps={fps} />
     </AbsoluteFill>
   );
 };

@@ -1096,6 +1096,8 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         // visualStory.scenes 里写了 props，装配层也接了（resolveLessonPropArt），
         // 中间这一环不断，孩子手里的洒水壶才画得出来。
         ...(raw?.props ? { props: raw.props } : {}),
+        // 音色角色也要透传：TTS 在后端合成，丢在这里就退回旁白音色。
+        ...(raw?.voiceRole ? { voiceRole: raw.voiceRole } : {}),
       };
     });
 
@@ -1539,18 +1541,36 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * 修复轮采纳：LLM 复述同一个问题必然换措辞，按 issue 文本认"新 blocker"
+   * 会把真实减少 blocker 的修法当成回退丢掉（58 号 blocker 9→7、分数 56→61，
+   * 仅因措辞不同被弃）。以幕为单位比较 blocker 数量：任一幕变多才拒绝，
+   * 总分不降即采纳。
+   */
   private shouldAdoptRepair(original: VisualQaVerdict, repaired: VisualQaVerdict): boolean {
     if (repaired.passed && !original.passed) return true;
     if (repaired.score < original.score) return false;
-    const originalBlockers = new Set(
-      original.issues
-        .filter((issue) => issue.severity === 'blocker')
-        .map((issue) => `${issue.sceneId}|${issue.issue}`),
-    );
-    return !repaired.issues.some(
-      (issue) =>
-        issue.severity === 'blocker' && !originalBlockers.has(`${issue.sceneId}|${issue.issue}`),
-    );
+    return this.blockerGainedScenes(original, repaired).length === 0;
+  }
+
+  private blockerGainedScenes(original: VisualQaVerdict, repaired: VisualQaVerdict): string[] {
+    const count = (verdict: VisualQaVerdict) => {
+      const counts = new Map<string, number>();
+      for (const issue of verdict.issues) {
+        if (issue.severity !== 'blocker') continue;
+        counts.set(issue.sceneId, (counts.get(issue.sceneId) || 0) + 1);
+      }
+      return counts;
+    };
+    const before = count(original);
+    const after = count(repaired);
+    const gained: string[] = [];
+    for (const [sceneId, n] of after) {
+      if (n > (before.get(sceneId) || 0)) {
+        gained.push(`${sceneId}:${before.get(sceneId) || 0}→${n}`);
+      }
+    }
+    return gained;
   }
 
   private qaGateMode(): 'off' | 'warn' | 'block' {
@@ -1580,6 +1600,60 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       if (mode === 'block') throw new VideoQaGateError(message);
       this.logger.warn(`[QA gate warn] ${message}`);
     }
+  }
+
+  /**
+   * dynamic 路径的契约证据（方案 §9.1）。装配期已经把每幕的契约核对与仲裁决定
+   * 写进 scene.contract；这里汇总进 qaEvidence，QA 不通过时能分清是哪一层：
+   * 没写契约、写了被丢、模板让位，还是道具画不出来落成了占位件/几何降级。
+   */
+  private collectContractEvidence(manifest: any): {
+    contractCoverage: Array<{
+      scene: string;
+      declared: boolean;
+      problems: Array<{ code?: string; detail?: string }>;
+      hints: string[];
+    }>;
+    arbitration: Array<{ scene: string; template: string; decision: string; reason?: string }>;
+    degradations: string[];
+  } {
+    const scenes: any[] = Array.isArray(manifest?.props?.scenes) ? manifest.props.scenes : [];
+    const contractCoverage: Array<{
+      scene: string;
+      declared: boolean;
+      problems: Array<{ code?: string; detail?: string }>;
+      hints: string[];
+    }> = [];
+    const arbitration: Array<{ scene: string; template: string; decision: string; reason?: string }> = [];
+    const degradations: string[] = [];
+    scenes.forEach((scene, index) => {
+      const label = `scene-${index + 1}:${this.safeString(scene?.title).slice(0, 12)}`;
+      const contract = scene?.contract;
+      contractCoverage.push({
+        scene: label,
+        declared: !!contract,
+        problems: Array.isArray(contract?.problems) ? contract.problems : [],
+        hints: Array.isArray(contract?.hints) ? contract.hints : [],
+      });
+      if (contract?.arbitration) {
+        arbitration.push({ scene: label, ...contract.arbitration });
+      }
+      // §6.4 的几何降级（找不到空腔、尖端不够、几何缺失）必须逐幕带出去，
+      // 否则 QA 低分时只剩"分数低"，分不清是模型没写还是画不出来。
+      for (const entry of Array.isArray(contract?.degradations) ? contract.degradations : []) {
+        if (typeof entry === 'string' && entry) degradations.push(`${label}:${entry}`);
+      }
+      for (const prop of Array.isArray(scene?.props) ? scene.props : []) {
+        if (prop?.art?.source === 'placeholder') {
+          degradations.push(`prop:placeholder:${this.safeString(prop.label || prop.id)}`);
+        }
+      }
+    });
+    return { contractCoverage, arbitration, degradations };
+  }
+
+  private safeString(value: unknown): string {
+    return typeof value === 'string' ? value : '';
   }
 
   private async generateByDynamicRemotion(
@@ -1638,6 +1712,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       payload,
       agentFiles,
     );
+    let activeManifest = manifest;
     let outputPath = this.attemptOutputPath(task, 'dynamic-remotion.mp4');
     await fs.mkdir(this.storageDir, { recursive: true });
 
@@ -1751,6 +1826,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
               await fs.rm(outputPath, { force: true });
               await fs.rename(repairedOutputPath, outputPath);
               activeStoryboard = repairedStoryboard;
+              activeManifest = repairedManifest;
               sceneTimeline = repairedTimeline;
               verdict = repairedVerdict;
               await this.updateTaskAttempt(task, { requestPayload: repairedPayload } as any);
@@ -1760,8 +1836,11 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
               );
             } else {
               await fs.rm(repairedOutputPath, { force: true });
+              const gained = repairedVerdict
+                ? this.blockerGainedScenes(verdict, repairedVerdict)
+                : [];
               this.logger.warn(
-                `[generateByDynamicRemotion] taskId=${task.id} discarded repaired candidate score=${repairedVerdict?.score ?? 'unknown'} original=${verdict.score}`,
+                `[generateByDynamicRemotion] taskId=${task.id} discarded repaired candidate score=${repairedVerdict?.score ?? 'unknown'} original=${verdict.score} blockersGained=[${gained.join(', ') || '-'}]`,
               );
             }
           }
@@ -1771,6 +1850,10 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
             qaScore: verdict.score,
             qaPassed: verdict.passed,
             qaRounds,
+            qaEvidence: {
+              verdict,
+              ...this.collectContractEvidence(activeManifest),
+            },
           });
         }
         this.enforceQaGate(verdict, 'dynamic-remotion');
@@ -1976,7 +2059,12 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       const extraTimes = scienceSummary
         ? this.narrationClauseSampleTimes(cursorSec, durationSec, String(scene.narration || ''))
         : [];
-      const times = [...new Set([...baseTimes, ...planTimes, ...extraTimes].map((time) => Math.round(time * 1e6) / 1e6))]
+      // 契约关键帧与渲染引擎无关：状态切换、最后一格/最后一个部位都落在
+      // 均匀帧之间，不补抽就等于验收从未看过它。
+      const contractTimes = (actual?.contractSamplesSec || [])
+        .map((offset) => cursorSec + offset)
+        .filter((time) => time > cursorSec && time < cursorSec + durationSec);
+      const times = [...new Set([...baseTimes, ...planTimes, ...extraTimes, ...contractTimes].map((time) => Math.round(time * 1e6) / 1e6))]
         .sort((a, b) => a - b);
       cursorSec += Math.max(1, durationSec - timing.transitionSec);
       return {

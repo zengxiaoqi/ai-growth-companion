@@ -5,6 +5,9 @@ import {
   KNOWN_TEMPLATE_IDS,
 } from '../../../../animations/animation-templates';
 import { checkActionTemplate } from '../../../learning/video/action-scene-dsl';
+import { checkTemplateFit } from '../../../learning/video/native-template-fit';
+import { SCENE_CONTRACT_PROMPT } from '../../../learning/video/scene-contract-prompt';
+import { normalizeVoiceRole } from '../../../learning/video/voice-roles';
 
 type AgeGroup = '3-4' | '5-6';
 
@@ -17,6 +20,8 @@ type GenerateVideoDataArgs = {
 export type AnimationTemplateData = {
   id: string;
   params: Record<string, any>;
+  /** 从本幕旁白摘出的原文片段，模板内容核对用 */
+  templateReason?: string;
 };
 
 export type SlideItem = {
@@ -27,6 +32,8 @@ export type SlideItem = {
 export type SceneVisual = {
   /** Scene background type: day, night, indoor, spring, summer, autumn, winter */
   bgType?: string;
+  /** 场景时段声明（v2）：day/dusk/night */
+  timeOfDay?: string;
   /** Scene caption / on-screen text */
   caption?: string;
   /** Named characters in the scene (e.g. ["老师", "小朋友"]) */
@@ -46,7 +53,11 @@ export type TeachingSlide = {
   layout: 'hero' | 'grid' | 'list';
   items?: SlideItem[];
   narration: string;
+  /** 本幕旁白的音色角色；缺省按 narrator。只影响后端 TTS。 */
+  voiceRole?: string;
   animationTemplate?: AnimationTemplateData;
+  /** 本幕时段声明（v2） */
+  setting?: { timeOfDay: string };
   /** Rich visual scene description for SVG-based rendering */
   visual?: SceneVisual;
 };
@@ -159,6 +170,7 @@ export class GenerateVideoDataTool {
         {"emoji": "string (emoji)", "label": "string (2-8 Chinese characters)"}
       ],
       "narration": "string (TTS narration in Chinese, 2-3 sentences, 30-80 characters, engaging and specific)",
+      "setting": { "timeOfDay": "day | dusk | night" },
       "visual": {
         "bgType": "string (day | night | indoor | spring | summer | autumn | winter)",
         "caption": "string (key phrase shown on screen, 4-12 Chinese characters)",
@@ -168,7 +180,8 @@ export class GenerateVideoDataTool {
       },
       "animationTemplate": {
         "id": "string (template ID from the list below)",
-        "params": { "key": "value (template-specific parameters)" }
+        "params": { "key": "value (template-specific parameters)" },
+        "templateReason": "string (for knowledge templates: an exact narration fragment, >=4 chars, naming what the template draws)"
       }
     }
   ]
@@ -223,6 +236,8 @@ export class GenerateVideoDataTool {
       '- Each slide should have 2-6 items with emoji + Chinese label (2-8 chars).',
       '- Pick the most recognizable emoji for each concept.',
       '',
+      SCENE_CONTRACT_PROMPT,
+      '',
       buildTemplatePromptContext(),
       '',
       attempt > 1 ? retryNote : '',
@@ -270,11 +285,14 @@ export class GenerateVideoDataTool {
       ? (rawLayout as TeachingSlide['layout'])
       : 'hero';
 
+    const narration = this.truncateAtSentenceEnd(this.toText(raw?.narration, '请和老师一起学习。'), 300);
     const animationTemplate = this.sanitizeAnimationTemplate(
       raw?.animationTemplate,
       this.toText(raw?.title),
+      narration,
     );
     const visual = this.sanitizeVisual(raw?.visual, raw);
+    const setting = this.sanitizeSetting(raw?.setting);
 
     return {
       title: this.toText(raw?.title, `知识点${index + 1}`).slice(0, 24),
@@ -284,10 +302,23 @@ export class GenerateVideoDataTool {
       accentColor: this.toHexColor(raw?.accentColor, ACCENT_PALETTE[index % ACCENT_PALETTE.length]),
       layout,
       items: items && items.length > 0 ? items : undefined,
-      narration: this.truncateAtSentenceEnd(this.toText(raw?.narration, '请和老师一起学习。'), 300),
+      narration,
+      ...(normalizeVoiceRole(raw?.voiceRole)
+        ? { voiceRole: normalizeVoiceRole(raw?.voiceRole) }
+        : {}),
       ...(animationTemplate ? { animationTemplate } : {}),
+      ...(setting ? { setting } : {}),
       ...(visual ? { visual } : {}),
     };
+  }
+
+  private sanitizeSetting(raw: any): { timeOfDay: string } | undefined {
+    const value = String(
+      typeof raw === 'string' ? raw : raw?.timeOfDay ?? raw?.time ?? raw?.tod ?? '',
+    )
+      .trim()
+      .toLowerCase();
+    return ['day', 'dusk', 'night'].includes(value) ? { timeOfDay: value } : undefined;
   }
 
   private sanitizeVisual(raw: any, slideRaw: Record<string, any>): SceneVisual | undefined {
@@ -383,7 +414,11 @@ export class GenerateVideoDataTool {
     return found.slice(0, 4);
   }
 
-  private sanitizeAnimationTemplate(raw: any, title?: string): AnimationTemplateData | undefined {
+  private sanitizeAnimationTemplate(
+    raw: any,
+    title?: string,
+    narration?: string,
+  ): AnimationTemplateData | undefined {
     if (!raw || typeof raw !== 'object') return undefined;
     const id = this.toText(raw?.id);
     if (!id || !KNOWN_TEMPLATE_IDS.has(id)) return undefined;
@@ -392,8 +427,20 @@ export class GenerateVideoDataTool {
     // action.* 模板：参数补不齐就丢弃，不渲染空画面
     const check = checkActionTemplate(id, params, { title });
     if (check.kind === 'rejected') return undefined;
-    if (check.kind === 'ok') return { id, params: check.params as unknown as Record<string, any> };
-    return { id, params };
+    const normalizedParams =
+      check.kind === 'ok' ? (check.params as unknown as Record<string, any>) : params;
+    const templateReason = this.toText(raw?.templateReason).slice(0, 120) || undefined;
+    const fit = checkTemplateFit(id, {
+      templateReason,
+      narration,
+      params: normalizedParams,
+    });
+    if (!fit.fit) return undefined;
+    return {
+      id,
+      params: normalizedParams,
+      ...(templateReason ? { templateReason } : {}),
+    };
   }
 
   private buildFallbackData(

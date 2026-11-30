@@ -13,6 +13,8 @@ import { LESSON_NODE_ASSET_FAMILIES } from './lesson-node-assets.config';
 import type { SceneGraph } from './video/scene-graph';
 import type { FigureSpec } from './video/figure-spec';
 import { AssetGenService, stripSvgOuter, type SvgContentBox } from './asset-gen.service';
+import { PROP_BUILTIN_CANVAS, PROP_BUILTIN_MARKUP } from './video/stage-pure/prop-builtin-markup';
+import type { PropGeometry } from './video/prop-geometry';
 
 export type VisualAssetKind = 'character' | 'background' | 'overlay';
 
@@ -656,7 +658,12 @@ export class VisualAssetService {
     subject: string,
     signal?: AbortSignal,
     options: VisualAssetResolutionOptions = {},
-  ): Promise<{ markup: string; canvas: number; box?: SvgContentBox } | null> {
+  ): Promise<{
+    markup: string;
+    canvas: number;
+    box?: SvgContentBox;
+    geometry?: PropGeometry;
+  } | null> {
     signal?.throwIfAborted();
     const request: AssetRequest = {
       kind: 'character',
@@ -678,26 +685,53 @@ export class VisualAssetService {
       const inline = await this.inlineLocalSvg(local.staticPath);
       if (inline) return inline;
     }
-    if (!this.assetGen?.isEnabled || options.allowExternalAssets === false) return null;
+    const cacheOnly = options.allowExternalAssets === false;
+    if (!this.assetGen || (!this.assetGen.isEnabled && !cacheOnly)) return null;
     const generatedSvg = signal
-      ? await this.assetGen.loadSubjectSvg(subject, signal)
-      : await this.assetGen.loadSubjectSvg(subject);
+      ? await this.assetGen.loadSubjectSvg(subject, signal, { cacheOnly })
+      : await this.assetGen.loadSubjectSvg(subject, undefined, { cacheOnly });
     signal?.throwIfAborted();
     return generatedSvg;
   }
 
+  /** 内置道具的几何：markup 来自渲染层事实源，光栅化一次后缓存（§6.2） */
+  async loadBuiltinPropSvg(
+    id: string,
+  ): Promise<{ markup: string; canvas: number; geometry?: PropGeometry } | null> {
+    const key = String(id || '').trim().toLowerCase();
+    const markup = PROP_BUILTIN_MARKUP[key];
+    if (!markup) return null;
+    const cached = this.builtinGeometryCache.get(key);
+    if (cached) return cached;
+    const pending = (async () => {
+      const inner = `<g transform="translate(${PROP_BUILTIN_CANVAS / 2} ${PROP_BUILTIN_CANVAS / 2})">${markup}</g>`;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${PROP_BUILTIN_CANVAS} ${PROP_BUILTIN_CANVAS}" width="${PROP_BUILTIN_CANVAS}" height="${PROP_BUILTIN_CANVAS}">${inner}</svg>`;
+      const geometry = this.assetGen?.measureSvgDetails(svg, PROP_BUILTIN_CANVAS).geometry;
+      return { markup: inner, canvas: PROP_BUILTIN_CANVAS, ...(geometry ? { geometry } : {}) };
+    })();
+    this.builtinGeometryCache.set(key, pending);
+    return pending;
+  }
+
+  private readonly builtinGeometryCache = new Map<
+    string,
+    Promise<{ markup: string; canvas: number; geometry?: PropGeometry } | null>
+  >();
+
   private async inlineLocalSvg(
     staticPath: string,
-  ): Promise<{ markup: string; canvas: number; box?: SvgContentBox } | null> {
+  ): Promise<{ markup: string; canvas: number; box?: SvgContentBox; geometry?: PropGeometry } | null> {
     const filePath = path.resolve(this.publicDir, staticPath);
     if (!filePath.startsWith(this.publicDir + path.sep)) return null;
     try {
       const raw = await fs.readFile(filePath, 'utf-8');
       const inner = stripSvgOuter(raw);
       if (!inner) return null;
+      const details = this.assetGen?.measureSvgDetails(raw, inner.canvas);
       return {
         ...inner,
-        box: this.assetGen?.measureSvgContent(raw, inner.canvas) || undefined,
+        box: details?.box || undefined,
+        ...(details?.geometry ? { geometry: details.geometry } : {}),
       };
     } catch (error: any) {
       this.logger.warn(
@@ -808,8 +842,12 @@ export class VisualAssetService {
       for (const alias of aliases) {
         const needle = String(alias).toLowerCase().trim();
         if (!needle) continue;
-        const exactHit = request.exact && query === needle;
-        if (!exactHit) {
+        // exact：query 本身就是一个具体名词（道具壳、关系图节点），别名必须
+        // 完全相等。子串匹配会让「苹果树」以「苹果」命中，把一整棵树画成
+        // 一颗苹果——道具 id 与素材名同形时这是最常见的错画。
+        if (request.exact) {
+          if (query !== needle) continue;
+        } else {
           // 单字别名只在完全相等时才算命中：否则「水蒸气」会被判成「水」
           if (needle.length < 2) continue;
           if (!haystack.includes(needle)) continue;

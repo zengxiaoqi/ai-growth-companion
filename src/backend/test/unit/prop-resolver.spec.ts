@@ -16,10 +16,18 @@ import {
   PROP_GEN_FILL,
   PROP_PLACEHOLDER_FILL,
   attachPropArt,
+  attachPropUsage,
   placeholderArt,
   resolveLessonPropArt,
   type PropSvgSource,
 } from '../../src/modules/learning/video/prop-resolver';
+import { propGeometryFromRows } from '../../src/modules/learning/video/prop-geometry';
+
+function rowsFrom(size: number, opaque: (x: number, y: number) => boolean): string[] {
+  return Array.from({ length: size }, (_, y) =>
+    Array.from({ length: size }, (_, x) => (opaque(x, y) ? '#' : '.')).join(''),
+  );
+}
 
 /** 假生成器：只认这几个名字，其余当失败 */
 function fakeSource(known: Record<string, string> = {}): PropSvgSource & { calls: string[] } {
@@ -162,5 +170,76 @@ describe('几何取自实测', () => {
       sourceWith({ fill: 0, anchorX: 0, anchorY: 0 }),
     );
     expect(art.get('毛巾')!.fill).toBe(PROP_GEN_FILL);
+  });
+});
+
+describe('使用级派生（§6.1 第二层）', () => {
+  const art = (geometry: ReturnType<typeof propGeometryFromRows>) => ({
+    markup: '<path d="M0 0"/>',
+    canvas: 256,
+    fill: 1,
+    source: 'generated' as const,
+    ...(geometry ? { geometry } : {}),
+  });
+  const cup = propGeometryFromRows(rowsFrom(21, (x, y) => y >= 14 || x <= 1 || x >= 19))!;
+  const solid = propGeometryFromRows(rowsFrom(20, () => true))!;
+  const star = propGeometryFromRows(
+    rowsFrom(23, (x, y) => {
+      const dx = x - 11;
+      const dy = y - 11;
+      const phase = ((((Math.atan2(dy, dx) / (Math.PI * 2)) * 5 + 0.5) % 1) + 1) % 1;
+      return Math.hypot(dx, dy) <= Math.max(3, 10.5 - 6 * Math.abs(phase - 0.5) * 2);
+    }),
+  )!;
+
+  it('承载方有几何时，on/in 的子道具拿到真实挂点', () => {
+    const scenes = [
+      {
+        contract: {} as { degradations?: string[] },
+        props: [
+          { id: 'cup', label: '杯子', affords: 'container' as const, art: art(cup) },
+          { id: 'apple', label: '苹果', place: 'in' as const, anchor: 'cup', count: 2 },
+        ],
+      },
+    ];
+    attachPropUsage(scenes);
+    const kid = scenes[0].props[1] as any;
+    expect(kid.usage.fulfilled).toBe(true);
+    expect(kid.usage.slots).toHaveLength(2);
+    expect(scenes[0].contract.degradations).toBeUndefined();
+  });
+
+  it('空腔找不到时不把 in 改成 floor，并写进这一幕的退化证据', () => {
+    const scenes = [
+      {
+        contract: {} as { degradations?: string[] },
+        props: [
+          { id: 'box', label: '箱子', affords: 'container' as const, art: art(solid) },
+          { id: 'apple', label: '苹果', place: 'in' as const, anchor: 'box', count: 2 },
+        ],
+      },
+    ];
+    attachPropUsage(scenes);
+    const kid = scenes[0].props[1] as any;
+    expect(kid.place).toBe('in');
+    expect(kid.usage.fulfilled).toBe(false);
+    expect(kid.usage.slots).toHaveLength(2);
+    expect(scenes[0].contract.degradations).toContain('apple:cavity-not-found');
+  });
+
+  it('parts 用道具自己的几何；@sky 不需要承载方几何', () => {
+    const scenes = [
+      {
+        props: [
+          { id: 'star', label: '星星', parts: 5, art: art(star) },
+          { id: 'kite', label: '风筝', place: 'on' as const, anchor: '@sky', count: 3 },
+        ],
+      },
+    ];
+    attachPropUsage(scenes);
+    const [starProp, kite] = scenes[0].props as any[];
+    expect(starProp.usage.tips).toHaveLength(5);
+    expect(kite.usage.fulfilled).toBe(true);
+    expect(kite.usage.slots).toHaveLength(3);
   });
 });

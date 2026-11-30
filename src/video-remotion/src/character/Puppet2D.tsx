@@ -274,17 +274,73 @@ const Head2D: React.FC<{ rig: ActorRig; head: [number, number]; r: number; tilt:
   const pivotY = head[1] + r;
   const transform = `rotate(${(tilt * 180) / Math.PI} ${head[0]} ${pivotY})`;
   const earY = head[1] - r * 0.74;
+  const earFill = rig.earColor || fur;
+  const face = rig.face || 'plain';
+  const eyeY = head[1] - r * 0.12;
   return (
     <g transform={transform}>
+      {/* 鬃毛画在头后面：一圈比头大的齿状毛团 */}
+      {face === 'mane' ? (
+        <g>
+          {Array.from({ length: 12 }).map((_, i) => {
+            const a = (i / 12) * Math.PI * 2;
+            return (
+              <circle
+                key={i}
+                cx={head[0] + Math.cos(a) * r * 0.98}
+                cy={head[1] + Math.sin(a) * r * 0.98}
+                r={r * 0.34}
+                fill="#a8641f"
+                stroke="#7a4513"
+                strokeWidth={2}
+              />
+            );
+          })}
+        </g>
+      ) : null}
+      {/* 鹿角 / 长颈鹿角：画在头后面，从头顶长出 */}
+      {face === 'antlers'
+        ? [-1, 1].map((side) => (
+            <path
+              key={`antler-${side}`}
+              d={`M ${head[0] + side * r * 0.3} ${head[1] - r * 0.86}
+                  L ${head[0] + side * r * 0.5} ${head[1] - r * 1.5}
+                  M ${head[0] + side * r * 0.42} ${head[1] - r * 1.2}
+                  L ${head[0] + side * r * 0.84} ${head[1] - r * 1.42}
+                  M ${head[0] + side * r * 0.5} ${head[1] - r * 1.5}
+                  L ${head[0] + side * r * 0.4} ${head[1] - r * 1.8}`}
+              stroke="#7a5230"
+              strokeWidth={r * 0.1}
+              strokeLinecap="round"
+              fill="none"
+            />
+          ))
+        : null}
+      {face === 'horns'
+        ? [-1, 1].map((side) => (
+            <g key={`horn-${side}`}>
+              <line
+                x1={head[0] + side * r * 0.3}
+                y1={head[1] - r * 0.86}
+                x2={head[0] + side * r * 0.34}
+                y2={head[1] - r * 1.34}
+                stroke={stroke}
+                strokeWidth={r * 0.12}
+                strokeLinecap="round"
+              />
+              <circle cx={head[0] + side * r * 0.34} cy={head[1] - r * 1.38} r={r * 0.11} fill="#6b4a2b" />
+            </g>
+          ))
+        : null}
       {rig.ears === 'round' ? (
         <>
           {[-1, 1].map((side) => (
             <circle
               key={side}
-              cx={head[0] + side * r * 0.62}
-              cy={earY}
-              r={r * 0.38}
-              fill={fur}
+              cx={head[0] + side * r * (face === 'mask' ? 0.98 : 0.62)}
+              cy={face === 'mask' ? head[1] - r * 0.1 : earY}
+              r={r * (face === 'mask' ? 0.34 : 0.38)}
+              fill={earFill}
               stroke={stroke}
               strokeWidth={3}
             />
@@ -292,8 +348,8 @@ const Head2D: React.FC<{ rig: ActorRig; head: [number, number]; r: number; tilt:
           {[-1, 1].map((side) => (
             <circle
               key={`in-${side}`}
-              cx={head[0] + side * r * 0.62}
-              cy={earY}
+              cx={head[0] + side * r * (face === 'mask' ? 0.98 : 0.62)}
+              cy={face === 'mask' ? head[1] - r * 0.1 : earY}
               r={r * 0.19}
               fill={belly}
               opacity={0.85}
@@ -349,6 +405,43 @@ const Head2D: React.FC<{ rig: ActorRig; head: [number, number]; r: number; tilt:
       ) : null}
 
       <circle cx={head[0]} cy={head[1]} r={r} fill={fur} stroke={stroke} strokeWidth={4} />
+      {/* 猴：心形浅色脸罩，罩住眼睛和口鼻 */}
+      {face === 'mask' ? (
+        <path
+          d={`M ${head[0]} ${head[1] - r * 0.02}
+              C ${head[0] - r * 0.18} ${head[1] - r * 0.4} ${head[0] - r * 0.8} ${head[1] - r * 0.34} ${head[0] - r * 0.7} ${head[1] + r * 0.18}
+              C ${head[0] - r * 0.6} ${head[1] + r * 0.62} ${head[0] - r * 0.2} ${head[1] + r * 0.86} ${head[0]} ${head[1] + r * 0.86}
+              C ${head[0] + r * 0.2} ${head[1] + r * 0.86} ${head[0] + r * 0.6} ${head[1] + r * 0.62} ${head[0] + r * 0.7} ${head[1] + r * 0.18}
+              C ${head[0] + r * 0.8} ${head[1] - r * 0.34} ${head[0] + r * 0.18} ${head[1] - r * 0.4} ${head[0]} ${head[1] - r * 0.02} Z`}
+          fill={belly}
+        />
+      ) : null}
+      {/* 熊猫：黑眼圈 */}
+      {face === 'eyepatch'
+        ? [-1, 1].map((side) => (
+            <ellipse
+              key={`patch-${side}`}
+              cx={head[0] + side * r * 0.36}
+              cy={eyeY}
+              rx={r * 0.24}
+              ry={r * 0.3}
+              fill="#2b2b2b"
+              transform={`rotate(${side * 22} ${head[0] + side * r * 0.36} ${eyeY})`}
+            />
+          ))
+        : null}
+      {/* 虎：额头三道横纹 */}
+      {face === 'stripes'
+        ? [-1, 0, 1].map((k) => (
+            <path
+              key={`stripe-${k}`}
+              d={`M ${head[0] + k * r * 0.26} ${head[1] - r * 0.98} L ${head[0] + k * r * 0.2} ${head[1] - r * 0.52}`}
+              stroke="#4a2a10"
+              strokeWidth={r * 0.1}
+              strokeLinecap="round"
+            />
+          ))
+        : null}
       {/* 口鼻 */}
       <ellipse cx={head[0]} cy={head[1] + r * 0.34} rx={r * 0.46} ry={r * 0.34} fill={belly} />
       <ellipse cx={head[0]} cy={head[1] + r * 0.18} rx={r * 0.15} ry={r * 0.11} fill="#3b2a20" />
@@ -357,12 +450,17 @@ const Head2D: React.FC<{ rig: ActorRig; head: [number, number]; r: number; tilt:
         <ellipse
           key={side}
           cx={head[0] + side * r * 0.36}
-          cy={head[1] - r * 0.12}
+          cy={eyeY}
           rx={r * 0.1}
           ry={r * 0.13}
-          fill="#241812"
+          fill={face === 'eyepatch' ? '#ffffff' : '#241812'}
         />
       ))}
+      {face === 'eyepatch'
+        ? [-1, 1].map((side) => (
+            <circle key={`pupil-${side}`} cx={head[0] + side * r * 0.36} cy={eyeY} r={r * 0.05} fill="#241812" />
+          ))
+        : null}
     </g>
   );
 };

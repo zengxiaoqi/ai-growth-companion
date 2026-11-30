@@ -792,6 +792,12 @@ describe('LessonContentService runGeneration quality closed-loop', () => {
       passed: true,
       warning: false,
     });
+    // The mocked assembleLesson returns no steps, so the structure gate is
+    // the only trigger left in this harness.
+    expect(draft.content.confirmation.required).toBe(true);
+    expect(draft.content.confirmation.reasons).toEqual(
+      expect.arrayContaining([expect.stringContaining('结构校验未通过')]),
+    );
     expect(generateCoursePackSpy).toHaveBeenCalledTimes(1);
   });
 
@@ -854,6 +860,69 @@ describe('LessonContentService runGeneration quality closed-loop', () => {
       warning: true,
     });
     expect(draft.content.quality.issues).toContain('目标对齐不足');
+    expect(draft.content.confirmation).toMatchObject({ required: true });
+    expect(draft.content.confirmation.reasons).toEqual(
+      expect.arrayContaining([expect.stringContaining('质量评分 55 未达标')]),
+    );
+  });
+
+  it('asks for parent confirmation when safety redaction is heavy', async () => {
+    generateCoursePackSpy.mockResolvedValue(
+      JSON.stringify(
+        basePack({
+          safety: { redacted: true, redactedFields: 3, totalFields: 6 },
+        }),
+      ),
+    );
+    toolRegistry.execute.mockResolvedValue(reviewResult(88));
+
+    await service.runGeneration(15, params);
+
+    const draft = savedDraft();
+    expect(draft.content.quality).toMatchObject({ score: 88, passed: true });
+    expect(draft.content.confirmation).toMatchObject({ required: true });
+    expect(draft.content.confirmation.reasons).toEqual(
+      expect.arrayContaining([expect.stringContaining('内容安全过滤比例过高')]),
+    );
+  });
+
+  const cleanQuality = {
+    passed: true,
+    score: 88,
+    issues: [],
+    suggestions: [],
+    breakdown: {},
+  };
+
+  it('collects no confirmation reasons when quality and gate are clean', () => {
+    const reasons = service.collectConfirmationReasons(basePack(), cleanQuality, {
+      ok: true,
+      issues: [],
+    });
+    expect(reasons).toEqual([]);
+  });
+
+  it('reports gate failures and heavy redaction together', () => {
+    const reasons = service.collectConfirmationReasons(
+      basePack({ safety: { redacted: true, redactedFields: 4, totalFields: 10 } }),
+      cleanQuality,
+      { ok: false, issues: [{ code: 'STEPS_INCOMPLETE', message: 'missing' }] },
+    );
+    expect(reasons).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('结构校验未通过：STEPS_INCOMPLETE'),
+        expect.stringContaining('内容安全过滤比例过高'),
+      ]),
+    );
+  });
+
+  it('keeps light redaction below the confirmation threshold', () => {
+    const reasons = service.collectConfirmationReasons(
+      basePack({ safety: { redacted: true, redactedFields: 1, totalFields: 10 } }),
+      cleanQuality,
+      { ok: true, issues: [] },
+    );
+    expect(reasons).toEqual([]);
   });
 
   it('skips quality scoring when the review tool is unavailable', async () => {

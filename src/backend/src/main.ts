@@ -16,6 +16,7 @@ import {
   waitForExclusiveAccess,
   workerSnapshot,
 } from './common/instance-guard';
+import { sceneContractConfigWarning } from './modules/learning/video/scene-contract-mode';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -198,6 +199,10 @@ async function bootstrap() {
     logger.warn(
       'CORS_ORIGINS 未配置，当前为兼容模式（反射任意来源）。建议配置自有域名白名单。',
     );
+  }
+  const contractWarning = sceneContractConfigWarning();
+  if (contractWarning) {
+    logger.warn(contractWarning);
   }
 }
 

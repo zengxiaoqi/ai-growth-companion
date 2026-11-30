@@ -30,7 +30,8 @@ export type AnimationTemplateId =
   | 'action.cause-effect'
   | 'action.change'
   | 'action.quiz'
-  | 'action.recap';
+  | 'action.recap'
+  | 'action.track';
 
 export type AnimationTemplateData = {
   id: AnimationTemplateId;
@@ -93,6 +94,31 @@ export type SceneVisual = {
   mood?: 'playful' | 'calm' | 'exciting' | 'mysterious' | 'warm';
 };
 
+/** v2 场景契约在渲染端读取的最小结构（由 AnimatedSceneRouter 按能力传入） */
+export type TeachingContract = {
+  setting?: { timeOfDay: 'day' | 'dusk' | 'night' };
+  props?: Array<{
+    id: string;
+    label: string;
+    place?: 'hand' | 'floor' | 'worn' | 'on' | 'in';
+    anchor?: string;
+    affords?: 'surface' | 'container' | 'canopy' | 'page' | '@sky';
+    count?: number;
+    parts?: number;
+    state?:
+      | { kind: 'split'; pieces: number; from?: number }
+      | { kind: 'open'; shows: string; from?: number }
+      | { kind: 'empty' | 'full'; contents: string; from?: number };
+  }>;
+  track?: {
+    cells: string[];
+    runner?: string;
+    path?: number[];
+    highlight?: number[];
+    quote?: string;
+  };
+};
+
 export type TeachingSlide = {
   title: string;
   emoji?: string;
@@ -108,6 +134,8 @@ export type TeachingSlide = {
   whiteboardAsset?: string;
   whiteboard?: ResolvedWhiteboardConfig;
   animationTemplate?: AnimationTemplateData;
+  /** v2 契约；只有声明了能力且能兑现的渲染组件会收到 */
+  contract?: TeachingContract;
   /** Rich visual scene description for SVG-based rendering */
   visual?: SceneVisual;
 };

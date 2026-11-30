@@ -9,6 +9,7 @@ import { BackgroundBubbles } from "../../../components/BackgroundBubbles";
 import { PALETTE } from "../../../theme/colors";
 import { FONT_FAMILY } from "../../../theme/fonts";
 import type { TeachingSlide } from "../../../data/topic-video";
+import { labelsOf } from "../../../stage/scene-labels";
 
 type Props = {
   data: TeachingSlide;
@@ -26,11 +27,12 @@ type SeasonConfig = {
   groundDetail: "snow" | "flowers" | "grass" | "leaves";
 };
 
+const SEASON_LABELS = labelsOf("science.seasons-cycle");
 const SEASONS: SeasonConfig[] = [
-  { label: "春", crownColor: "#FFB7C5", groundColor: "#90EE90", skyTop: "#87CEEB", skyBottom: "#E0F0FF", leafColors: ["#FFB7C5", "#FF69B4", "#FFD1DC"], groundDetail: "flowers" },
-  { label: "夏", crownColor: "#228B22", groundColor: "#3CB371", skyTop: "#4DA6FF", skyBottom: "#87CEEB", leafColors: ["#228B22", "#32CD32", "#2E8B57"], groundDetail: "grass" },
-  { label: "秋", crownColor: "#FF8C00", groundColor: "#DAA520", skyTop: "#FFB347", skyBottom: "#FFD89B", leafColors: ["#FF8C00", "#FF4500", "#DAA520"], groundDetail: "leaves" },
-  { label: "冬", crownColor: "#B0C4DE", groundColor: "#F0F0F0", skyTop: "#B0C4DE", skyBottom: "#E8E8E8", leafColors: ["#B0C4DE", "#C0C0C0"], groundDetail: "snow" },
+  { label: SEASON_LABELS[0], crownColor: "#FFB7C5", groundColor: "#90EE90", skyTop: "#87CEEB", skyBottom: "#E0F0FF", leafColors: ["#FFB7C5", "#FF69B4", "#FFD1DC"], groundDetail: "flowers" },
+  { label: SEASON_LABELS[1], crownColor: "#228B22", groundColor: "#3CB371", skyTop: "#4DA6FF", skyBottom: "#87CEEB", leafColors: ["#228B22", "#32CD32", "#2E8B57"], groundDetail: "grass" },
+  { label: SEASON_LABELS[2], crownColor: "#FF8C00", groundColor: "#DAA520", skyTop: "#FFB347", skyBottom: "#FFD89B", leafColors: ["#FF8C00", "#FF4500", "#DAA520"], groundDetail: "leaves" },
+  { label: SEASON_LABELS[3], crownColor: "#B0C4DE", groundColor: "#F0F0F0", skyTop: "#B0C4DE", skyBottom: "#E8E8E8", leafColors: ["#B0C4DE", "#C0C0C0"], groundDetail: "snow" },
 ];
 
 /* ---------- SVG Sub-components ---------- */

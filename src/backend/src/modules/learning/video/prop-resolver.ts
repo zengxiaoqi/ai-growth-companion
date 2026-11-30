@@ -17,7 +17,14 @@
  */
 
 import { PROP_LABELS } from './prop-lexicon';
-import { PROP_PLACES, propIdOf, type DeclaredProp, type PropPlace } from './prop-contract';
+import {
+  PROP_PLACES,
+  propIdOf,
+  type PropAfford,
+  type PropPlace,
+  type PropState,
+} from './prop-contract';
+import { derivePropUsage, type PropGeometry, type PropUsage } from './prop-geometry';
 
 /**
  * 量不出真实占位时的兜底高度占比。
@@ -60,6 +67,8 @@ export interface PropArtPayload {
   /** 内容底边在画布里的 y。缺省表示"按垂直居中推算"（内置道具的老假设） */
   anchorY?: number;
   source: 'builtin' | 'library' | 'generated' | 'placeholder';
+  /** 课程级 alpha 几何（§6.1）：同一 id 一课只算一次，使用级派生不写回这里 */
+  geometry?: PropGeometry;
 }
 
 /** 生成通道的抽象：单测传假实现，生产传视觉素材服务 */
@@ -68,7 +77,10 @@ export interface PropSvgSource {
     markup: string;
     canvas: number;
     box?: { fill: number; anchorX: number; anchorY: number };
+    geometry?: PropGeometry;
   } | null>;
+  /** 内置道具的几何（markup 来自渲染层事实源）；缺省时内置道具不贴 art */
+  loadBuiltin?(id: string): Promise<{ markup: string; canvas: number; geometry?: PropGeometry } | null>;
 }
 
 /**
@@ -85,7 +97,18 @@ export interface ScenePropEntry {
   heightRatio?: number;
   place?: PropPlace;
   holder?: string;
+  /** place=on/in 的承载道具 id */
+  anchor?: string;
+  affords?: PropAfford;
+  count?: number;
+  state?: PropState;
+  parts?: number;
+  quote?: string;
   art?: PropArtPayload;
+  /** state=open 的内页 / empty|full 的内容物几何：两者不是独立道具，但同样要画 */
+  stateArt?: { shows?: PropArtPayload; contents?: PropArtPayload };
+  /** 使用级派生（§6.1 第二层）：挂点/部位/降级证据，不写回共享 art */
+  usage?: PropUsage;
 }
 
 /**
@@ -118,19 +141,51 @@ export async function resolveLessonPropArt(
   /** id → 首次出现的展示名（生成时用名字，不用 id） */
   const wanted = new Map<string, string>();
   const order: string[] = [];
+  const add = (name: string, label?: string) => {
+    const id = propIdOf(name || label || '');
+    if (!id || wanted.has(id)) return;
+    wanted.set(id, label || name || id);
+    order.push(id);
+  };
   for (const scene of scenes) {
     for (const prop of scene.props || []) {
-      const id = propIdOf(prop.id || prop.label || '');
-      if (!id || wanted.has(id)) continue;
-      wanted.set(id, prop.label || id);
-      order.push(id);
+      add(prop.id || prop.label || '', prop.label);
+      // state 的内页/内容物也走同一条几何链：它们不是独立道具，但同样要画
+      if (prop.state && prop.state.kind !== 'split') {
+        add(prop.state.kind === 'open' ? prop.state.shows : prop.state.contents);
+      }
     }
   }
 
   const result = new Map<string, PropArtPayload>();
   const pending = order.filter((id) => !BUILTIN_IDS.has(id));
 
-  // 内置的不在这里出图：渲染层有它们（零调用、零时延、且是风格基线）
+  // 内置道具：markup 与几何由渲染层事实源预热（§6.2）；没有 loader 时保持旧行为（渲染端自带）
+  const builtins = await Promise.all(
+    order
+      .filter((id) => BUILTIN_IDS.has(id) && source?.loadBuiltin)
+      .map(async (id) => {
+        signal?.throwIfAborted();
+        try {
+          const svg = await source!.loadBuiltin!(id);
+          if (!svg || !svg.markup) return null;
+          const art: PropArtPayload = {
+            markup: svg.markup,
+            canvas: svg.canvas,
+            fill: 1,
+            source: 'builtin',
+            ...(svg.geometry ? { geometry: svg.geometry } : {}),
+          };
+          return [id, art] as const;
+        } catch {
+          signal?.throwIfAborted();
+          return null;
+        }
+      }),
+  );
+  for (const entry of builtins) if (entry) result.set(entry[0], entry[1]);
+
+  // 生成通道只处理非内置道具
   const resolved = await Promise.all(
     pending.map(async (id) => {
       signal?.throwIfAborted();
@@ -145,6 +200,7 @@ export async function resolveLessonPropArt(
           canvas: svg.canvas,
           fill: box && box.fill > 0 ? box.fill : PROP_GEN_FILL,
           source: 'generated',
+          ...(svg.geometry ? { geometry: svg.geometry } : {}),
         };
         // 只有量到了才写下锚点：缺省让渲染层走"居中"的老假设，
         // 而不是把 0 当成合法坐标（0 会把道具整个顶出画面）。
@@ -186,6 +242,59 @@ export function attachPropArt(
       const id = propIdOf(prop.id || prop.label || '');
       const payload = art.get(id);
       if (payload) prop.art = payload;
+      if (prop.state && prop.state.kind !== 'split') {
+        const inner = art.get(propIdOf(prop.state.kind === 'open' ? prop.state.shows : prop.state.contents));
+        if (inner) {
+          prop.stateArt = prop.state.kind === 'open' ? { shows: inner } : { contents: inner };
+        }
+      }
+    }
+  }
+}
+
+/**
+ * 使用级派生（§6.1 第二层）：按幕 + 道具 + affords/parts/count/state 算挂点。
+ *
+ * 声明的几何语义没兑现时（找不到空腔、部位尖端不足、local 策略缺几何），
+ * 问题码写进这一幕的 contract.degradations，但**不改 place**——把 on/in 悄悄
+ * 退成 floor 是方案明确禁止的。
+ */
+export function attachPropUsage(
+  scenes: Array<{
+    props?: ScenePropEntry[];
+    contract?: { degradations?: string[] };
+  }>,
+): void {
+  for (const scene of scenes) {
+    const byId = new Map((scene.props || []).map((prop) => [prop.id, prop]));
+    for (const prop of scene.props || []) {
+      const needsUsage =
+        (prop.parts !== undefined && prop.parts > 0) ||
+        prop.state !== undefined ||
+        prop.place === 'on' ||
+        prop.place === 'in';
+      if (!needsUsage) continue;
+      const anchor = prop.anchor && prop.anchor !== '@sky' ? byId.get(prop.anchor) : undefined;
+      const usage = derivePropUsage({
+        place: prop.place,
+        affords: prop.affords,
+        count: prop.count,
+        parts: prop.parts,
+        state: prop.state,
+        anchorAffords: prop.anchor === '@sky' ? '@sky' : anchor?.affords,
+        anchorGeometry: anchor?.art?.geometry ?? null,
+        ownGeometry: prop.art?.geometry ?? null,
+      });
+      prop.usage = usage;
+      if (usage.issues.length && scene.contract) {
+        const existing = scene.contract.degradations || [];
+        const added = usage.issues.map((issue) =>
+          issue.code === 'geometry-unavailable'
+            ? `${prop.id}:contract-unfulfilled: geometry-unavailable`
+            : `${prop.id}:${issue.code}`,
+        );
+        scene.contract.degradations = [...existing, ...added.filter((code) => !existing.includes(code))];
+      }
     }
   }
 }

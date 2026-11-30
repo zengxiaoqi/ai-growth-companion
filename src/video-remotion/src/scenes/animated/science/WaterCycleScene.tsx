@@ -11,6 +11,7 @@ import { SPRING_CONFIGS } from "../../../theme/animations";
 import { PALETTE } from "../../../theme/colors";
 import { FONT_FAMILY } from "../../../theme/fonts";
 import type { TeachingSlide } from "../../../data/topic-video";
+import { labelsOf } from "../../../stage/scene-labels";
 
 type Props = {
   data: TeachingSlide;
@@ -18,10 +19,12 @@ type Props = {
   height: number;
 };
 
+// 标签来自 scene-labels：后端核对的"模板画了什么字"必须是这里真正渲染的字
+const STAGE_LABELS = labelsOf("science.water-cycle");
 const STAGES = [
-  { label: "蒸发", color: "#4FC3F7" },
-  { label: "凝结", color: "#B0BEC5" },
-  { label: "降雨", color: "#42A5F5" },
+  { label: STAGE_LABELS[0], color: "#4FC3F7" },
+  { label: STAGE_LABELS[1], color: "#B0BEC5" },
+  { label: STAGE_LABELS[2], color: "#42A5F5" },
 ];
 
 // SVG teardrop shape for water drops

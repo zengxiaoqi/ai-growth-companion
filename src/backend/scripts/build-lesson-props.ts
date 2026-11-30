@@ -29,7 +29,7 @@ import { LlmClientService } from '../src/agent-framework/llm/llm-client.service'
 import { AssetGenService } from '../src/modules/learning/asset-gen.service';
 import { VideoGenerationAgentService } from '../src/modules/learning/video-generation-agent.service';
 import { VisualAssetService } from '../src/modules/learning/visual-asset.service';
-import { isPropDeclarationEnabled } from '../src/modules/learning/video/prop-contract';
+import { sceneContractMode } from '../src/modules/learning/video/scene-contract-mode';
 
 function arg(name: string, fallback?: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -53,8 +53,8 @@ async function createService(withGen: boolean): Promise<VideoGenerationAgentServ
     await (llm as any).onModuleInit();
     visual = new VisualAssetService(new AssetGenService(llm));
     console.log(
-      `[props] 生成链路已接：assetGen=${(visual as any).assetGen?.isEnabled ? 'on' : 'off'} PROP_GEN=${
-        isPropDeclarationEnabled() ? 'on' : 'off'
+      `[props] 生成链路已接：assetGen=${(visual as any).assetGen?.isEnabled ? 'on' : 'off'} SCENE_CONTRACT=${
+        sceneContractMode()
       }`,
     );
   } else {

@@ -11,6 +11,7 @@ import { SPRING_CONFIGS } from "../../../theme/animations";
 import { PALETTE } from "../../../theme/colors";
 import { FONT_FAMILY } from "../../../theme/fonts";
 import type { TeachingSlide } from "../../../data/topic-video";
+import { labelsOf } from "../../../stage/scene-labels";
 
 type Props = {
   data: TeachingSlide;
@@ -18,7 +19,8 @@ type Props = {
   height: number;
 };
 
-const STAGE_LABELS = ["种子", "发芽", "长叶", "开花"];
+// 与 scene-labels 共用同一份文字：后端校验的标签必须是画面实际渲染的字
+const STAGE_LABELS = labelsOf("science.plant-growth");
 
 // SVG Sun with radiating triangle rays
 const SunSVG: React.FC<{

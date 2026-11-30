@@ -104,6 +104,8 @@ class _LessonProgress {
   });
 }
 
+enum _LessonVideoUiState { idle, queued, rendering, qa, completed, failed }
+
 // ─── 主屏幕 ──────────────────────────────────────────────────────────────
 
 /// 结构化课程学习屏幕
@@ -157,9 +159,16 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
 
   // 视频生成状态
   String? _videoUrl;
-  bool _isVideoGenerating = false;
+  _LessonVideoUiState _videoState = _LessonVideoUiState.idle;
+  int? _videoTaskId;
+  String? _videoStage;
+  String? _videoErrorCode;
+  String? _videoErrorMessage;
+  bool _isVideoRetrying = false;
   Timer? _videoPollTimer;
   DateTime? _videoTaskCreatedAt;
+  int _videoStatusFailureCount = 0;
+  int _videoPollGeneration = 0;
 
   @override
   void initState() {
@@ -282,24 +291,44 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
   Future<void> _checkVideoStatus() async {
     if (widget.childId == null || !mounted) return;
 
+    final generation = ++_videoPollGeneration;
     final api = context.read<ApiService>();
     try {
       final status =
           await api.getVideoStatus(widget.contentId, widget.childId!);
-      if (!mounted) return;
+      if (!mounted || generation != _videoPollGeneration) return;
 
       // 瞬时请求失败不能断掉轮询链，否则占位图会永远转圈
       if (status == null) {
-        _scheduleVideoPoll();
+        if (_videoState == _LessonVideoUiState.idle) {
+          if (_videoStatusFailureCount < 3) {
+            _videoStatusFailureCount++;
+            _scheduleVideoPoll();
+          }
+        } else if (_videoState == _LessonVideoUiState.queued ||
+            _videoState == _LessonVideoUiState.rendering ||
+            _videoState == _LessonVideoUiState.qa) {
+          _scheduleVideoPoll();
+        }
         return;
       }
+      _videoStatusFailureCount = 0;
 
       final exists = status['exists'] == true;
       final taskStatus = status['status']?.toString() ?? '';
+      final taskId = int.tryParse(status['taskId']?.toString() ?? '');
 
       if (!exists) {
-        // No video task created yet — check if watch module already has videoUrl
         _syncVideoUrlFromModule();
+        if (_videoState != _LessonVideoUiState.completed) {
+          setState(() {
+            _videoState = _LessonVideoUiState.idle;
+            _videoTaskId = null;
+            _videoStage = null;
+            _videoErrorCode = null;
+            _videoErrorMessage = null;
+          });
+        }
         return;
       }
 
@@ -307,14 +336,16 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
         final videoUrl = api.getLessonVideoPlaybackUrl(
           widget.contentId,
           widget.childId!,
-          taskId: int.tryParse(status['taskId']?.toString() ?? ''),
+          taskId: taskId,
         );
-        if (mounted) {
-          setState(() {
-            _videoUrl = videoUrl;
-            _isVideoGenerating = false;
-          });
-        }
+        setState(() {
+          _videoUrl = videoUrl;
+          _videoState = _LessonVideoUiState.completed;
+          _videoTaskId = taskId;
+          _videoStage = 'completed';
+          _videoErrorCode = null;
+          _videoErrorMessage = null;
+        });
         return;
       }
 
@@ -322,22 +353,63 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
         final createdAt = DateTime.tryParse(
           status['createdAt']?.toString() ?? '',
         );
-        if (mounted) {
-          setState(() {
-            _isVideoGenerating = true;
-            _videoTaskCreatedAt = createdAt;
-          });
-        }
+        final stage = status['stage']?.toString();
+        setState(() {
+          _videoState = _stageToUiState(stage);
+          _videoTaskId = taskId;
+          _videoStage = stage;
+          _videoTaskCreatedAt = createdAt;
+          _videoErrorCode = null;
+          _videoErrorMessage = null;
+        });
         _scheduleVideoPoll();
         return;
       }
 
-      // failed or unknown — fall back to module check
-      _syncVideoUrlFromModule();
+      final message = status['errorMessage']?.toString();
+      setState(() {
+        _videoState = _LessonVideoUiState.failed;
+        _videoTaskId = taskId;
+        _videoStage = status['stage']?.toString() ?? 'failed';
+        _videoErrorCode = status['errorCode']?.toString() ?? 'video_failed';
+        _videoErrorMessage =
+            message?.isNotEmpty == true ? message : '视频生成未完成，请重试或先看动画版';
+      });
+      _videoPollTimer?.cancel();
     } catch (_) {
-      if (!mounted) return;
-      _syncVideoUrlFromModule();
-      _scheduleVideoPoll();
+      if (!mounted || generation != _videoPollGeneration) return;
+      if (_videoState == _LessonVideoUiState.idle) {
+        if (_videoStatusFailureCount < 3) {
+          _videoStatusFailureCount++;
+          _scheduleVideoPoll();
+        }
+      } else if (_videoState == _LessonVideoUiState.queued ||
+          _videoState == _LessonVideoUiState.rendering ||
+          _videoState == _LessonVideoUiState.qa) {
+        _scheduleVideoPoll();
+      }
+    }
+  }
+
+  void _dismissVideoStatus() {
+    _videoPollGeneration++;
+    _videoPollTimer?.cancel();
+    setState(() => _videoState = _LessonVideoUiState.idle);
+  }
+
+  _LessonVideoUiState _stageToUiState(String? stage) {
+    switch (stage) {
+      case 'qa':
+      case 'repair':
+        return _LessonVideoUiState.qa;
+      case 'storyboard':
+      case 'assets':
+      case 'authoring':
+      case 'rendering':
+      case 'finalizing':
+        return _LessonVideoUiState.rendering;
+      default:
+        return _LessonVideoUiState.queued;
     }
   }
 
@@ -362,7 +434,9 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
       if (mounted) {
         setState(() {
           _videoUrl = fullUrl;
-          _isVideoGenerating = false;
+          _videoState = _LessonVideoUiState.completed;
+          _videoErrorCode = null;
+          _videoErrorMessage = null;
         });
       }
     }
@@ -1000,7 +1074,8 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
                   boxShadow: isCurrent
                       ? [
                           BoxShadow(
-                            color: AppTheme.primaryColor.withValues(alpha: 0.28),
+                            color:
+                                AppTheme.primaryColor.withValues(alpha: 0.28),
                             blurRadius: 12,
                             offset: const Offset(0, 4),
                           ),
@@ -1260,7 +1335,8 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
             _buildTtsBar(),
             _buildStepTitle(step),
             const SizedBox(height: 10),
-            Expanded(child: switch (step.type) {
+            Expanded(
+                child: switch (step.type) {
               'read' => _buildReadStep(step, isCompleted),
               'write' => _buildWriteStep(step, isCompleted),
               _ => _buildPracticeStep(step, isCompleted),
@@ -1480,8 +1556,15 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
       );
     }
 
+    // Video failed → show an actionable state instead of a silent fallback
+    if (_videoState == _LessonVideoUiState.failed) {
+      return _buildVideoFailedPlaceholder(isCompleted);
+    }
+
     // Video is generating → show progress indicator
-    if (_isVideoGenerating) {
+    if (_videoState == _LessonVideoUiState.queued ||
+        _videoState == _LessonVideoUiState.rendering ||
+        _videoState == _LessonVideoUiState.qa) {
       return _buildVideoGeneratingPlaceholder(isCompleted);
     }
 
@@ -1511,7 +1594,8 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
   /// 场景优先：`module.scene` 是双端共享的结构化场景文档；旧课程没有时才走
   /// visualStory/videoLesson 的动画播放器。
   LessonSceneDocument? _extractSceneDocument(Map<String, dynamic> module) {
-    final raw = module['scene'] is Map ? module['scene'] as Map : null;
+    final raw =
+        module['scene'] is Map ? module['scene'] as Map : null;
     if (raw == null) return null;
     final json = raw.map((k, v) => MapEntry(k.toString(), v));
     try {
@@ -1579,15 +1663,93 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
     );
   }
 
+  String _videoStageLabel() {
+    switch (_videoStage) {
+      case 'storyboard':
+        return '正在设计分镜';
+      case 'assets':
+        return '正在准备画面素材';
+      case 'authoring':
+        return '正在创作动画';
+      case 'rendering':
+        return '正在绘制与渲染';
+      case 'qa':
+        return '正在检查画面质量';
+      case 'repair':
+        return '正在优化画面细节';
+      case 'finalizing':
+        return '正在完成视频封装';
+      case 'queued':
+        return '正在排队';
+      default:
+        switch (_videoState) {
+          case _LessonVideoUiState.queued:
+            return '正在排队';
+          case _LessonVideoUiState.rendering:
+            return '正在绘制与渲染';
+          case _LessonVideoUiState.qa:
+            return '正在检查画面质量';
+          default:
+            return '正在生成';
+        }
+    }
+  }
+
   String _videoWaitHint() {
     final createdAt = _videoTaskCreatedAt;
     final minutes = createdAt == null
         ? null
         : DateTime.now().difference(createdAt).inMinutes;
-    if (minutes == null || minutes < 1) {
-      return '生成通常需要几分钟到十几分钟，可先看动画版';
+    final elapsed = minutes == null || minutes < 1
+        ? '生成通常需要几分钟到十几分钟，可先看动画版'
+        : '已生成 $minutes 分钟 · 通常需要几分钟到十几分钟';
+    return '${_videoStageLabel()}\n$elapsed';
+  }
+
+  Future<void> _retryVideo() async {
+    final taskId = _videoTaskId;
+    final childId = widget.childId;
+    if (taskId == null || childId == null || _isVideoRetrying) return;
+
+    _videoPollGeneration++;
+    _videoPollTimer?.cancel();
+    _videoStatusFailureCount = 0;
+    setState(() => _isVideoRetrying = true);
+    final result = await context
+        .read<ApiService>()
+        .retryQuickGenerateTask(taskId, childId);
+    if (!mounted) return;
+    setState(() {
+      _isVideoRetrying = false;
+      if (result == null) {
+        _videoErrorMessage = '重新生成失败，请稍后再试';
+        return;
+      }
+      _videoState = _LessonVideoUiState.queued;
+      _videoStage = 'queued';
+      _videoTaskCreatedAt = DateTime.now();
+      _videoErrorCode = null;
+      _videoErrorMessage = null;
+    });
+    if (result != null) {
+      _videoPollTimer?.cancel();
+      _scheduleVideoPoll();
     }
-    return '已生成 $minutes 分钟 · 通常需要几分钟到十几分钟';
+  }
+
+  String _videoFailureMessage() {
+    switch (_videoErrorCode) {
+      case 'deadline_exceeded':
+        return '视频生成超时，未能完成最终验收';
+      case 'qa_failed':
+        return '视频画面质量未通过检查';
+      case 'preflight_failed':
+        return '分镜内容不完整，已停止生成以避免低质量视频';
+      case 'render_failed':
+        return '视频渲染失败';
+      default:
+        return _videoErrorMessage ?? '视频生成未完成';
+    }
   }
 
   /// 视频生成中的占位组件
@@ -1638,18 +1800,87 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
             ),
             const SizedBox(height: 24),
             OutlinedButton.icon(
-              onPressed: () {
-                // Allow skipping to animation fallback
-                setState(() {
-                  _isVideoGenerating = false;
-                  _videoPollTimer?.cancel();
-                });
-              },
+              onPressed: _dismissVideoStatus,
               icon: const Icon(Icons.skip_next_rounded),
               label: const Text('先看动画版'),
               style: OutlinedButton.styleFrom(
                 foregroundColor: AppTheme.primaryColor,
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVideoFailedPlaceholder(bool isCompleted) {
+    final detail = _videoErrorMessage;
+    final showDetail =
+        detail != null && detail.isNotEmpty && detail != _videoFailureMessage();
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 72,
+              height: 72,
+              decoration: BoxDecoration(
+                color: AppTheme.softOrange.withValues(alpha: 0.16),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.error_outline_rounded,
+                size: 38,
+                color: AppTheme.softOrange,
+              ),
+            ),
+            const SizedBox(height: 18),
+            Text(
+              '视频生成失败',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.textColor,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _videoFailureMessage(),
+              style: TextStyle(
+                fontSize: 14,
+                color: AppTheme.textSecondary,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            if (showDetail) ...[
+              const SizedBox(height: 6),
+              Text(
+                detail,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: AppTheme.textSecondary,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ],
+            const SizedBox(height: 22),
+            FilledButton.icon(
+              onPressed: _isVideoRetrying ? null : _retryVideo,
+              icon: _isVideoRetrying
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.refresh_rounded),
+              label: Text(_isVideoRetrying ? '正在重新生成...' : '重新生成'),
+            ),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: _dismissVideoStatus,
+              child: const Text('先看动画版'),
             ),
           ],
         ),
@@ -2174,8 +2405,8 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
                                   foregroundColor: palette.ctaInk,
                                   elevation: 0,
                                   shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(
-                                        palette.radiusMd),
+                                    borderRadius:
+                                        BorderRadius.circular(palette.radiusMd),
                                   ),
                                 ),
                               ),
@@ -2409,10 +2640,56 @@ class _WriteStepContentState extends State<_WriteStepContent> {
   TraceResult? _traceResult;
 
   static const Set<String> _ignoredTraceChars = {
-    '，', '。', '、', '；', '：', '！', '？', '“', '”', '‘', '’',
-    '（', '）', '《', '》', '「', '」', '『', '』', '…', '—', '·', '～',
-    ',', '.', ';', ':', '!', '?', '"', "'", '(', ')', '[', ']', '{', '}',
-    '/', '\\', '~', '_', '+', '=', '*', '&', '%', '@', '#', '^', '|',
+    '，',
+    '。',
+    '、',
+    '；',
+    '：',
+    '！',
+    '？',
+    '“',
+    '”',
+    '‘',
+    '’',
+    '（',
+    '）',
+    '《',
+    '》',
+    '「',
+    '」',
+    '『',
+    '』',
+    '…',
+    '—',
+    '·',
+    '～',
+    ',',
+    '.',
+    ';',
+    ':',
+    '!',
+    '?',
+    '"',
+    "'",
+    '(',
+    ')',
+    '[',
+    ']',
+    '{',
+    '}',
+    '/',
+    '\\',
+    '~',
+    '_',
+    '+',
+    '=',
+    '*',
+    '&',
+    '%',
+    '@',
+    '#',
+    '^',
+    '|',
   };
 
   @override
@@ -2475,8 +2752,8 @@ class _WriteStepContentState extends State<_WriteStepContent> {
 
     if (widget.checklist.isNotEmpty) {
       final allChecked = widget.checklist.asMap().entries.every(
-        (entry) => _checkedItems.contains(entry.key),
-      );
+            (entry) => _checkedItems.contains(entry.key),
+          );
       pages.add(WizardPage(
         label: '自检清单 · 做到一项勾一项',
         done: allChecked,
@@ -2637,9 +2914,8 @@ class _WriteStepContentState extends State<_WriteStepContent> {
                           color: isChecked
                               ? AppTheme.textSecondary
                               : AppTheme.textColor,
-                          decoration: isChecked
-                              ? TextDecoration.lineThrough
-                              : null,
+                          decoration:
+                              isChecked ? TextDecoration.lineThrough : null,
                         ),
                       ),
                     ),
@@ -2768,7 +3044,6 @@ class _WriteStepContentState extends State<_WriteStepContent> {
       ),
     ];
   }
-
 }
 
 // ─── 空内容占位 ─────────────────────────────────────────────────────────
@@ -3199,7 +3474,6 @@ class _LessonVideoPlayerState extends State<LessonVideoPlayer> {
       ),
     );
   }
-
 }
 
 // ─── 视频进度条（可拖动定位）────────────────────────────────────────────
@@ -3293,8 +3567,8 @@ class _VideoSeekBarState extends State<_VideoSeekBar> {
               onChanged: totalMs > 0
                   ? (v) => setState(() => _dragValueMs = v * totalMs)
                   : null,
-              onChangeStart: (_) => setState(() => _dragValueMs =
-                  value.position.inMilliseconds.toDouble()),
+              onChangeStart: (_) => setState(() =>
+                  _dragValueMs = value.position.inMilliseconds.toDouble()),
               onChangeEnd: (v) {
                 widget.controller.seekTo(
                   Duration(milliseconds: (v * totalMs).round()),

@@ -1,6 +1,7 @@
 import {
   arbitrateNativeTemplate,
   collectSceneCast,
+  textsIntersect,
   YIELDED_TEMPLATE_ID,
 } from '../../src/modules/learning/video/native-template-arbiter';
 
@@ -26,14 +27,25 @@ describe('arbitrateNativeTemplate', () => {
       expect(r.templateParams?.items).toEqual(['饼干']);
     });
 
-    it('本幕已有推导出的角色舞台（2D 全身等）时让位，全身骨架好过小图标', () => {
+    it('推导舞台覆盖本幕全部主角时让位，全身骨架好过小图标', () => {
       const r = arbitrateNativeTemplate({
         template: 'language.story-scene',
         templateParams: {},
-        cast: [bear],
-        hasDerivedStage: true,
+        cast: [bear, rabbit],
+        derivedStageCast: [bear, rabbit],
       });
       expect(r.decision).toBe('yield');
+    });
+
+    it('推导舞台只演了部分主角时保留 story-scene 并补齐其余主角（57 场景 4：小兔缺席）', () => {
+      const r = arbitrateNativeTemplate({
+        template: 'language.story-scene',
+        templateParams: {},
+        cast: [bear, rabbit],
+        derivedStageCast: [bear],
+      });
+      expect(r.decision).toBe('filled');
+      expect(r.templateParams?.characters).toEqual(['小熊', '小兔']);
     });
 
     it('没有任何角色和物品时让位，而不是画默认值', () => {
@@ -113,6 +125,69 @@ describe('arbitrateNativeTemplate', () => {
       });
       expect(r.decision).toBe('yield');
     });
+  });
+
+  describe('D 类：模板内容必须与本幕旁白/演出一致', () => {
+    it('步骤文字和本幕旁白毫无交集时让位（57 场景 2：步骤卡讲排队，旁白讲递积木）', () => {
+      const r = arbitrateNativeTemplate({
+        template: 'action.steps',
+        templateParams: { steps: ['排队', '一个一个滑', '轮到下一个'] },
+        cast: [bear, rabbit],
+        sceneNarration: '小熊把积木递给小兔，两个好朋友一起搭房子。',
+      });
+      expect(r.decision).toBe('yield');
+      expect(r.template).toBe(YIELDED_TEMPLATE_ID);
+      expect(r.reason).toMatch(/narration/);
+    });
+
+    it('步骤文字与旁白有交集（含改写插字）时保留模板', () => {
+      const r = arbitrateNativeTemplate({
+        template: 'action.steps',
+        templateParams: { steps: ['关上水龙头', '抹肥皂', '冲干净'] },
+        sceneNarration: '先关上水龙头，抹上香皂搓一搓，再用清水冲干净。',
+        cast: [],
+      });
+      expect(r.decision).not.toBe('yield');
+      expect(r.template).toBe('action.steps');
+    });
+
+    it('数量短语去量词后仍认得出旁白里的主体', () => {
+      const r = arbitrateNativeTemplate({
+        template: 'action.recap',
+        templateParams: { points: ['五只小鸭', '排队游'], subjects: ['五只小鸭'] },
+        cast: [],
+        sceneNarration: '河边的小鸭子一只一只排队游过来。',
+      });
+      expect(r.decision).not.toBe('yield');
+    });
+
+    it('本幕有动作演出时即使文字对得上也让位（演出优先于卡片）', () => {
+      const r = arbitrateNativeTemplate({
+        template: 'action.steps',
+        templateParams: { steps: ['爬上滑梯', '坐下来'] },
+        cast: [bear],
+        sceneNarration: '小熊爬上滑梯，坐下来滑下去。',
+        hasActionPerformance: true,
+      });
+      expect(r.decision).toBe('yield');
+      expect(r.reason).toMatch(/performance/);
+    });
+
+    it('没有旁白输入时跳过文字检查（TopicVideo 等调用方保持原行为）', () => {
+      const r = arbitrateNativeTemplate({
+        template: 'action.steps',
+        templateParams: { steps: ['排队', '轮流玩'] },
+        cast: [],
+      });
+      expect(r.decision).not.toBe('yield');
+    });
+  });
+
+  it('textsIntersect：子串与改写插字命中，同前缀不同主体不命中', () => {
+    expect(textsIntersect('五根手指', '一只手有五根手指')).toBe(true);
+    expect(textsIntersect('排队', '大家排好队一个一个玩')).toBe(true);
+    expect(textsIntersect('小熊', '小兔把皮球滚过来')).toBe(false);
+    expect(textsIntersect('苹果', '我们一起搭积木')).toBe(false);
   });
 
   it('白板、水循环这类承载知识的模板不受影响', () => {

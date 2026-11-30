@@ -336,6 +336,43 @@ describe('LessonVideoQueueService', () => {
     ).toBe(true);
   });
 
+  it('adopts a repair when blockers shrink per scene even if issues are reworded', () => {
+    const original: any = {
+      score: 56,
+      passed: false,
+      issues: [
+        { sceneId: 'scene-1', issue: '底部屏幕文字被黑色字幕条压住', severity: 'blocker', fixTarget: 'dsl', fixHint: '' },
+        { sceneId: 'scene-1', issue: '旁白主体手未出现', severity: 'blocker', fixTarget: 'asset', fixHint: '' },
+        { sceneId: 'scene-6', issue: '五只小鸭只画了一只', severity: 'blocker', fixTarget: 'asset', fixHint: '' },
+        { sceneId: 'scene-6', issue: '手指图标只有一根', severity: 'blocker', fixTarget: 'asset', fixHint: '' },
+      ],
+    };
+    // 同一幕的 blocker 换了一种说法、少了一个：按每幕数量比较应采纳
+    const repaired: any = {
+      score: 61,
+      passed: false,
+      issues: [
+        { sceneId: 'scene-1', issue: '标题被遮挡，字幕后透出另一层字', severity: 'blocker', fixTarget: 'dsl', fixHint: '' },
+        { sceneId: 'scene-1', issue: '手指图形未出现', severity: 'blocker', fixTarget: 'asset', fixHint: '' },
+        { sceneId: 'scene-6', issue: '手势图标与数量不符', severity: 'blocker', fixTarget: 'asset', fixHint: '' },
+      ],
+    };
+    expect((service as any).shouldAdoptRepair(original, repaired)).toBe(true);
+    expect((service as any).blockerGainedScenes(original, repaired)).toEqual([]);
+
+    // 某幕原本没有 blocker，修复后出现一个：即使总分更高也拒绝
+    const regressed: any = {
+      score: 70,
+      passed: false,
+      issues: [
+        ...repaired.issues,
+        { sceneId: 'scene-3', issue: '新增遮挡', severity: 'blocker', fixTarget: 'code', fixHint: '' },
+      ],
+    };
+    expect((service as any).shouldAdoptRepair(original, regressed)).toBe(false);
+    expect((service as any).blockerGainedScenes(original, regressed)).toEqual(['scene-3:0→1']);
+  });
+
   it('refreshes the payload and cache key when retrying a task without a persisted storyboard', async () => {
     const task = {
       id: 36,

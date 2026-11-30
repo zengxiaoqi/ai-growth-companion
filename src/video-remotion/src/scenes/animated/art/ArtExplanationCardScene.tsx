@@ -9,6 +9,7 @@ import {
 import { FONT_FAMILY } from "../../../theme/fonts";
 import { resolveSvgItem } from "../../../utils/animation-helpers";
 import type { TeachingSlide } from "../../../data/topic-video";
+import { labelsOf } from "../../../stage/scene-labels";
 
 type AnimatedSceneProps = {
   data: TeachingSlide;
@@ -23,12 +24,9 @@ type ArtExplanationParams = {
   drawingKind?: string;
 };
 
-const DEFAULT_STEPS = [
-  "观察主题的样子",
-  "用简单的线条画轮廓",
-  "添上主要的细节",
-  "涂上喜欢的颜色",
-];
+const EXPLANATION_LABELS = labelsOf("art.explanation-card");
+const DEFAULT_STEPS = EXPLANATION_LABELS.slice(0, 4);
+const DEFAULT_SUBJECT = EXPLANATION_LABELS[4];
 const EXAMPLE_EMOJI: Record<string, string> = {
   rainbow: "🌈",
   house: "🏠",
@@ -127,7 +125,7 @@ export const ArtExplanationCardScene: React.FC<AnimatedSceneProps> = ({
         .slice(0, 4)
     : [];
   const safeSteps = steps.length > 0 ? steps : DEFAULT_STEPS;
-  const subject = toText(params.subject, "小作品");
+  const subject = toText(params.subject, DEFAULT_SUBJECT);
   const kind = toText(params.drawingKind, "generic");
   const characterLabel = toText(params.characters?.[0], "老师");
   const character = characterDescriptor(characterLabel);

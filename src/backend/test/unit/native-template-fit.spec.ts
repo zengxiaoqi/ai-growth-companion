@@ -1,94 +1,137 @@
-import { checkNativeTemplateFit } from '../../src/modules/learning/video/native-template-fit';
+import { checkTemplateFit } from '../../src/modules/learning/video/native-template-fit';
 import {
   arbitrateNativeTemplate,
   YIELDED_TEMPLATE_ID,
 } from '../../src/modules/learning/video/native-template-arbiter';
 
 /**
- * 用例取自 2026-11-28 第三轮复测：任务 54/55/56 全部止步 preflight。
- * 现在同一条规则只让那一幕的模板让位，不再整任务失败。
+ * 原生模板不再按主题词表判断，而是两项确定性核对：
+ *  1. templateReason 必须是本幕旁白的原文片段；
+ *  2. 引用里必须出现模板真正画在画面上的标签（固定内容）或参数主体。
  */
-describe('checkNativeTemplateFit', () => {
-  it('分享课里讲感受的一幕可以用情绪脸（社会领域放宽主题）', () => {
+describe('checkTemplateFit', () => {
+  it('引用是旁白原文且点名了模板标签时保留', () => {
     expect(
-      checkNativeTemplateFit('social.emotion-faces', {
-        sceneText: '分享以后，小熊和小兔都很开心',
-        topic: '在幼儿园学会分享',
+      checkTemplateFit('social.emotion-faces', {
+        templateReason: '小熊很开心',
+        narration: '分享以后，小熊很开心',
+        params: {},
       }),
     ).toEqual({ fit: true });
   });
 
-  it('分享课里没讲情绪的一幕，情绪脸按 scene-text 让位（任务 54/55）', () => {
-    const r = checkNativeTemplateFit('social.emotion-faces', {
-      sceneText: '小熊带来了一辆小汽车',
-      topic: '在幼儿园学会分享',
+  it('引用不是旁白原文时让位（unquoted）', () => {
+    const r = checkTemplateFit('social.emotion-faces', {
+      templateReason: '情绪变化',
+      narration: '分享以后，小熊很开心',
+      params: {},
     });
-    expect(r).toMatchObject({ fit: false, reason: 'scene-text' });
+    expect(r).toMatchObject({ fit: false, reason: 'unquoted' });
   });
 
-  it('数学课第 2 幕没写"数数"时 counting-objects 按 scene-text 让位（任务 56）', () => {
-    const r = checkNativeTemplateFit('math.counting-objects', {
-      sceneText: '认识数字5 5像一个小钩子',
-      topic: '认识数字5和数数',
+  it('引用真实但没点名模板标签时让位（label-mismatch）', () => {
+    const r = checkTemplateFit('social.emotion-faces', {
+      templateReason: '小熊带来了一辆小汽车',
+      narration: '小熊带来了一辆小汽车',
+      params: {},
     });
-    expect(r).toMatchObject({ fit: false, reason: 'scene-text' });
+    expect(r).toMatchObject({ fit: false, reason: 'label-mismatch' });
   });
 
-  it('"一共有几个"算作计数文字', () => {
+  it('缺 templateReason 时默认保留并标记 unverified', () => {
+    expect(checkTemplateFit('social.emotion-faces', { narration: '小熊很开心' })).toEqual({
+      fit: true,
+      unverified: true,
+      detail: 'templateReason absent; content check skipped',
+    });
+  });
+
+  it('TEMPLATE_REASON_REQUIRED=on 时缺引用就让位（missing-reason）', () => {
+    const r = checkTemplateFit('social.emotion-faces', {
+      narration: '小熊很开心',
+      requireReason: true,
+    });
+    expect(r).toMatchObject({ fit: false, reason: 'missing-reason' });
+  });
+
+  it('未登记渲染能力的模板不能保留（unknown-template）', () => {
+    const r = checkTemplateFit('science.unknown', { narration: '随便' });
+    expect(r).toMatchObject({ fit: false, reason: 'unknown-template' });
+  });
+
+  it('本幕声明的语义模板兑现不了时先让位（semantics-unconsumed）', () => {
+    const r = checkTemplateFit('science.rainbow', {
+      templateReason: '彩虹有红橙黄绿青蓝紫',
+      narration: '彩虹有红橙黄绿青蓝紫',
+      declaredSemantics: { track: true },
+    });
+    expect(r).toMatchObject({ fit: false, reason: 'semantics-unconsumed', missing: ['track'] });
+  });
+
+  it('参数化模板核对引用里是否出现参数主体', () => {
     expect(
-      checkNativeTemplateFit('math.counting-objects', {
-        sceneText: '盘子里一共有多少个苹果？',
-        topic: '认识数字5和数数',
-      }).fit,
-    ).toBe(true);
-  });
-
-  it('彩虹课里的水循环按 topic 让位，科学类不做领域放宽', () => {
-    const r = checkNativeTemplateFit('science.water-cycle', {
-      sceneText: '水蒸气变成云',
-      topic: '彩虹',
-    });
-    expect(r).toMatchObject({ fit: false, reason: 'topic' });
-  });
-
-  it('参数化/白板类模板不受约束', () => {
-    expect(
-      checkNativeTemplateFit('action.compare', { sceneText: '', topic: '' }),
+      checkTemplateFit('action.show', {
+        templateReason: '这是老虎',
+        narration: '这是老虎',
+        params: { subjects: [{ name: '老虎', emoji: '🐯' }] },
+      }),
     ).toEqual({ fit: true });
+
+    const r = checkTemplateFit('action.show', {
+      templateReason: '这是老虎',
+      narration: '这是老虎',
+      params: { subjects: [{ name: '狮子', emoji: '🦁' }] },
+    });
+    expect(r).toMatchObject({ fit: false, reason: 'label-mismatch' });
   });
 });
 
-describe('arbitrateNativeTemplate + topic fit', () => {
-  it('提供 sceneText 时，对不上的知识模板让位给推导演出', () => {
+describe('arbitrateNativeTemplate + template fit', () => {
+  it('引用对不上的知识模板让位给推导演出', () => {
     const r = arbitrateNativeTemplate({
       template: 'social.emotion-faces',
       templateParams: {},
       cast: [],
-      sceneText: '小熊带来了一辆小汽车',
-      topic: '在幼儿园学会分享',
+      sceneNarration: '小熊带来了一辆小汽车',
+      templateReason: '小熊带来了一辆小汽车',
     });
     expect(r.decision).toBe('yield');
     expect(r.template).toBe(YIELDED_TEMPLATE_ID);
-    expect(r.reason).toMatch(/^scene-text:/);
+    expect(r.reason).toMatch(/^label-mismatch:/);
   });
 
-  it('对得上的知识模板原样保留', () => {
+  it('引用点名模板标签的知识模板原样保留', () => {
     const r = arbitrateNativeTemplate({
       template: 'science.rainbow',
       templateParams: {},
       cast: [],
-      sceneText: '彩虹有七种颜色',
-      topic: '彩虹',
+      sceneNarration: '彩虹有红橙黄绿青蓝紫七种颜色',
+      templateReason: '彩虹有红橙黄绿青蓝紫七种颜色',
     });
     expect(r.decision).toBe('keep');
     expect(r.template).toBe('science.rainbow');
   });
 
-  it('不提供 sceneText 时行为与旧版一致（TopicVideo 链路）', () => {
+  it('没有引用时按灰度行为保留（unverified）', () => {
     const r = arbitrateNativeTemplate({
       template: 'social.emotion-faces',
       templateParams: {},
       cast: [],
+    });
+    expect(r.decision).toBe('keep');
+  });
+
+  it('action 模板的主体必须在本幕旁白里出现', () => {
+    const r = arbitrateNativeTemplate({
+      template: 'action.compare',
+      templateParams: {
+        subjects: [
+          { name: '老虎', emoji: '🐯' },
+          { name: '狮子', emoji: '🦁' },
+        ],
+      },
+      cast: [],
+      sceneNarration: '老虎和狮子谁更大',
     });
     expect(r.decision).toBe('keep');
   });

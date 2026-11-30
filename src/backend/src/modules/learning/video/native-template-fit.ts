@@ -1,89 +1,188 @@
 /**
- * 原生"知识模板"与本幕 / 本课是否对得上——生成校验、preflight、渲染仲裁共用的唯一规则。
+ * 原生"知识模板"能不能用在本幕：引用核对 + 能力核对，两项都过才保留。
  *
- * 背景（2026-11-28 第三轮复测，任务 54/55/56）：preflight 把"模板词表与场景文字/主题不符"
- * 当成整任务致命错误，生成侧又只校验 action.* 参数，`social.emotion-faces` 带 `{}`
- * 能过生成、随后在 preflight 判死。三次入队全部止步 preflight，渲染端的仲裁一次都没执行。
+ * 旧版用一张主题正则表（`TEMPLATE_TOPIC_PATTERNS`、`MATH_DOMAIN_TOPIC`、
+ * `SOCIAL_DOMAIN_TOPIC`）判断"这节课讲的是不是这个"，等于让主题词表决定
+ * 模板选择；旁白换了说法就误让位，词表外的新主题永远配不上。现在改成两个
+ * 确定性检查：
  *
- * 现在的分工：
- *  - 规则只在这里定义一次；
- *  - 不匹配的后果是"这一幕不用这个模板"（让位给推导出的演出 / 标准页），不是整任务失败；
- *  - 原因拆成 scene-text（这一幕没讲这个东西）和 topic（这节课不是讲这个的），日志可解释。
+ *  1. 引用真实：`templateReason` 必须是本幕旁白的原文片段（去标点 ≥4 字）。
+ *     它证明"模板引用的那句话真的存在"，不解释语义。
+ *  2. 能力匹配：
+ *     - 固定内容模板：引用里必须出现模板实际画在画面上的某个文字标签
+ *       （`renderedLabels`，组件导出的同一个常量），否则无法确定性核对；
+ *     - 参数化模板：引用里必须出现某个参数里的主体文字；
+ *     - 本幕声明的契约语义必须被模板 `consumes` 覆盖。
  *
- * 纯函数，无 Nest 依赖。
+ * 不通过时**只让这一幕换渲染路径**，不让整个任务失败。`templateReason`
+ * 缺失的灰度行为由 `TEMPLATE_REASON_REQUIRED` 决定：off（默认）保留模板并
+ * 标记 `unverified`，on 则让位。
+ *
+ * 纯函数，无 Nest 依赖；能力与标签来自 `stage-pure/contract-capabilities.ts`，
+ * 由 sync:three-stage 从渲染端同步，保证校验和实际渲染是同一份数据。
  */
 
-/** 模板画的是固定内容，旁白必须讲到它，否则画面和声音对不上 */
-export const TEMPLATE_TOPIC_PATTERNS: Record<string, RegExp> = {
-  'science.water-cycle': /水循环|蒸发|凝结|降水|水汽|云|雨/,
-  'science.day-night-cycle': /昼夜|白天|黑夜|日出|日落|地球自转/,
-  'science.plant-growth': /植物|种子|发芽|生长|开花|树|花/,
-  'science.seasons-cycle': /四季|春夏秋冬|季节/,
-  'science.rainbow': /彩虹/,
-  'science.light-refraction': /折射|放大镜|棱镜|光线|光的折射/,
-  'art.color-mixing': /颜色|混色|调色|红.*黄|黄.*蓝|蓝.*红/,
-  'art.drawing-steps': /画画|绘画|简笔画|折纸|手工/,
-  'math.counting-objects': /计数|数数|数一数|数量|几个|多少|一共/,
-  'math.shape-builder':
-    /形状|圆形|三角形|正方形|长方形|图形|五角星|星形|多边形|菱形|梯形|椭圆|爱心|圆圈/,
-  'math.number-line': /数轴|加减|加法|减法|数数/,
-  'math.abacus': /算盘|计算|加减/,
-  'social.emotion-faces': /情绪|心情|感受|开心|高兴|快乐|难过|伤心|生气|害怕|表情/,
-  'social.daily-routine': /作息|习惯|刷牙|洗脸|睡觉|起床|日常/,
+import { capabilityOf, missingCapabilities } from './stage-pure/contract-capabilities';
+import type { DeclaredSemantics } from './stage-pure/contract-capabilities';
+import { stripPunctuation } from './scene-contract';
+
+export type TemplateFitReason =
+  | 'missing-reason'
+  | 'unquoted'
+  | 'label-mismatch'
+  | 'semantics-unconsumed'
+  | 'unknown-template';
+
+export type TemplateFitResult =
+  | { fit: true; reason?: undefined; unverified?: boolean; detail?: string }
+  | { fit: false; reason: TemplateFitReason; detail: string; missing?: string[] };
+
+export type TemplateFitInput = {
+  templateReason?: string;
+  narration?: string;
+  params?: Record<string, any>;
+  declaredSemantics?: DeclaredSemantics;
+  /** 覆盖环境变量，便于单测 */
+  requireReason?: boolean;
 };
 
-/** 数学领域级别的主题判断：宽泛的数学单元下，任意 math.* 模板都可能是某一幕的合理选择 */
-export const MATH_DOMAIN_TOPIC = /数|算|形|图|加|减|比|量|分|序|规律|数学|计/;
+export function isTemplateReasonRequired(env: NodeJS.ProcessEnv = process.env): boolean {
+  return String(env.TEMPLATE_REASON_REQUIRED || '').toLowerCase() === 'on';
+}
 
-/** 社会领域级别的主题判断：分享/交朋友这类课里，讲感受的一幕配情绪脸是合理的 */
-export const SOCIAL_DOMAIN_TOPIC =
-  /情绪|朋友|分享|合作|礼貌|家庭|习惯|安全|幼儿园|规则|轮流|帮助|作息|节日|社交|相处/;
+const PARAM_META_KEYS = new Set([
+  'id',
+  'kind',
+  'mode',
+  'theme',
+  'quote',
+  'reason',
+  'templateReason',
+  'bgType',
+  'mood',
+  'layout',
+  'style',
+  'color',
+  'accentColor',
+  'bgColor',
+]);
 
-export type TemplateFitReason = 'scene-text' | 'topic';
-
-export type TemplateFitResult = {
-  fit: boolean;
-  /** fit=false 时给出 */
-  reason?: TemplateFitReason;
-  detail?: string;
-};
-
-/** 这个模板是否受"内容必须对得上"规则约束（参数化 / 白板类模板不受约束） */
-export function isContentBoundTemplate(templateId: string): boolean {
-  return Object.prototype.hasOwnProperty.call(TEMPLATE_TOPIC_PATTERNS, templateId);
+/** 参数里"主体文字"：字符串值、字符串数组、或对象里的 label/text/name */
+export function subjectTextsOf(params: Record<string, any> | undefined): string[] {
+  const out: string[] = [];
+  const visit = (value: unknown, key: string, depth: number) => {
+    // { subjects: [{ name }] } 的主体在深度 3，嵌套分组在深度 4；
+    // 深度 2 的旧上限会把最常见的参数形状整段跳过，等于从不核对主体。
+    if (depth > 4 || value === null || value === undefined) return;
+    if (typeof value === 'string') {
+      const text = value.trim();
+      if (!PARAM_META_KEYS.has(key) && text.length >= 2 && !/^[#\d.%+-]+$/.test(text)) out.push(text);
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.slice(0, 12).forEach((item) => visit(item, key, depth + 1));
+      return;
+    }
+    if (typeof value === 'object') {
+      const record = value as Record<string, any>;
+      for (const subKey of ['label', 'text', 'name', 'title']) {
+        if (record[subKey] !== undefined) visit(record[subKey], key, depth + 1);
+      }
+      for (const [subKey, subValue] of Object.entries(record)) {
+        if (['label', 'text', 'name', 'title'].includes(subKey)) continue;
+        visit(subValue, subKey, depth + 1);
+      }
+    }
+  };
+  visit(params, '', 0);
+  return [...new Set(out)];
 }
 
 /**
- * 判断一幕的知识模板是否可用。
- *  - scene-text：本幕文字必须命中模板词表（模板画的东西得是旁白讲的东西）。
- *  - topic：科学/艺术类现象彼此不可替换，整节课主题也要命中；math.* / social.* 只要求
- *    主题属于本领域（"认识数字5"里一幕讲五角星、"学会分享"里一幕讲开心，都合理）。
+ * 判断一幕能否保留原生模板。
+ *
+ * `narration` 缺省时只做能力核对；需要内容核对时必须提供旁白。
  */
-export function checkNativeTemplateFit(
-  templateId: string,
-  input: { sceneText: string; topic: string },
-): TemplateFitResult {
-  const pattern = TEMPLATE_TOPIC_PATTERNS[templateId];
-  if (!pattern) return { fit: true };
-  const sceneText = String(input.sceneText || '');
-  const topic = String(input.topic || '');
-
-  if (!pattern.test(sceneText)) {
+export function checkTemplateFit(templateId: string, input: TemplateFitInput): TemplateFitResult {
+  const capability = capabilityOf(templateId);
+  if (!capability) {
     return {
       fit: false,
-      reason: 'scene-text',
-      detail: `scene text does not mention what ${templateId} draws`,
+      reason: 'unknown-template',
+      detail: `${templateId} has no registered renderer capability`,
     };
   }
-  const topicFits =
-    pattern.test(topic) ||
-    (templateId.startsWith('math.') && MATH_DOMAIN_TOPIC.test(topic)) ||
-    (templateId.startsWith('social.') && SOCIAL_DOMAIN_TOPIC.test(topic));
-  if (!topicFits) {
+
+  const missing = missingCapabilities(capability, input.declaredSemantics);
+  if (missing.length > 0) {
     return {
       fit: false,
-      reason: 'topic',
-      detail: `lesson topic "${topic}" is not about what ${templateId} draws`,
+      reason: 'semantics-unconsumed',
+      detail: `${templateId} does not consume declared semantics: ${missing.join(', ')}`,
+      missing,
+    };
+  }
+
+  const reason = String(input.templateReason || '').trim();
+  const requireReason = input.requireReason ?? isTemplateReasonRequired();
+  if (!reason) {
+    if (requireReason) {
+      return {
+        fit: false,
+        reason: 'missing-reason',
+        detail: `${templateId} needs templateReason (a narration fragment)`,
+      };
+    }
+    return { fit: true, unverified: true, detail: 'templateReason absent; content check skipped' };
+  }
+
+  const narration = input.narration;
+  if (narration !== undefined) {
+    const said = stripPunctuation(narration);
+    const quoted = stripPunctuation(reason);
+    if (quoted.length < 4 || !said.includes(quoted)) {
+      return {
+        fit: false,
+        reason: 'unquoted',
+        detail: `templateReason "${reason}" is not a narration fragment (>=4 chars after punctuation strip)`,
+      };
+    }
+  }
+
+  const said = stripPunctuation(reason);
+  if (capability.subjectSource === 'fixed') {
+    const labels = capability.renderedLabels || [];
+    if (labels.length === 0) {
+      return {
+        fit: false,
+        reason: 'label-mismatch',
+        detail: `${templateId} draws no text labels; cannot verify what it shows`,
+      };
+    }
+    if (!labels.some((label) => said.includes(stripPunctuation(label)))) {
+      return {
+        fit: false,
+        reason: 'label-mismatch',
+        detail: `templateReason mentions none of ${templateId} labels: ${labels.join(' / ')}`,
+      };
+    }
+    return { fit: true };
+  }
+
+  // 参数化模板：主体来自参数，引用里要出现至少一个主体文字
+  const subjects = subjectTextsOf(input.params);
+  if (subjects.length === 0) {
+    return {
+      fit: false,
+      reason: 'label-mismatch',
+      detail: `${templateId} has no subject text in params to verify`,
+    };
+  }
+  if (!subjects.some((subject) => said.includes(stripPunctuation(subject)))) {
+    return {
+      fit: false,
+      reason: 'label-mismatch',
+      detail: `templateReason mentions none of ${templateId} param subjects`,
     };
   }
   return { fit: true };

@@ -12,6 +12,7 @@ import { readCompleteStillsEvidence, validateCandidateFrames } from '../../agent
 import type { VideoStoryboard } from '../../agent-framework/tools/impl/generate-video-content';
 import type { VideoGenerationTask } from '../../database/entities/video-generation-task.entity';
 import { RemotionRenderService } from './remotion-render.service';
+import { resolveVoiceForRole } from './video/voice-roles';
 import { buildSceneTimeline, RENDERED_QA_VERSION, type SceneTimelineEntry, type VisualQaVerdict } from './visual-qa.service';
 import { VideoGenerationAgentService } from './video-generation-agent.service';
 import {
@@ -570,7 +571,12 @@ export class AgentRemotionService {
       throwIfVideoAborted(signal);
       const narration = String(s.narration || '');
       if (!narration) return null;
-      const audio = await this.remotionRender.tryGenerateNarrationAudio(narration, s.title || `scene-${i + 1}`, signal);
+      const audio = await this.remotionRender.tryGenerateNarrationAudio(
+        narration,
+        s.title || `scene-${i + 1}`,
+        signal,
+        resolveVoiceForRole(s.voiceRole),
+      );
       throwIfVideoAborted(signal);
       if (!audio) return null;
       const hash = createHash('sha1').update(`${i}:${narration}`).digest('hex').slice(0, 12);

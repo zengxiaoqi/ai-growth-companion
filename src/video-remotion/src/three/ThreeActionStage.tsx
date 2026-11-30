@@ -55,6 +55,8 @@ export type ThreeRig = {
   ears: "round" | "long" | "pointy" | "flap" | "none";
   tail: "stub" | "long" | "bushy";
   scale: number;
+  face?: "plain" | "mask" | "eyepatch" | "stripes" | "mane" | "antlers" | "horns";
+  earColor?: string;
 };
 
 export type ThreeStageScene = {

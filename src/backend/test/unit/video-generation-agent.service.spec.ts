@@ -7,9 +7,12 @@ import { transpileModule, ModuleKind, ScriptTarget } from 'typescript';
 
 describe('VideoGenerationAgentService', () => {
   const originalPropGen = process.env.PROP_GEN;
+  const originalTemplateReason = process.env.TEMPLATE_REASON_REQUIRED;
   afterEach(() => {
     if (originalPropGen === undefined) delete process.env.PROP_GEN;
     else process.env.PROP_GEN = originalPropGen;
+    if (originalTemplateReason === undefined) delete process.env.TEMPLATE_REASON_REQUIRED;
+    else process.env.TEMPLATE_REASON_REQUIRED = originalTemplateReason;
   });
 
   const createService = (visualAssetService?: VisualAssetService) =>
@@ -36,7 +39,11 @@ describe('VideoGenerationAgentService', () => {
     return new Function(`${js}\nreturn ${name};`)();
   };
 
-  it('preflight rejects generic scenes with no renderable subject structure', () => {
+  it('preflight rejects generic scenes with no renderable subject structure once the reason gate is on', () => {
+    // 灰度期（TEMPLATE_REASON_REQUIRED 默认 off）没有引用的知识模板会被保留并标
+    // unverified，所以"只有模板、没有画面结构"这一幕不再判死；显式打开引用门禁后，
+    // 模板失去承载主体的资格，预检才以"没有可画的主体结构"拦下。
+    process.env.TEMPLATE_REASON_REQUIRED = 'on';
     const service = createService();
     const errors = service.preflightStoryboard({
       title: '磁铁为什么能吸住铁钉',
@@ -96,7 +103,7 @@ describe('VideoGenerationAgentService', () => {
     expect(errors).toEqual([]);
   });
 
-  it('preflight no longer fails the task for a contradicting native template; the audit reports a topic yield', () => {
+  it('a scene with its own visual structure survives a mismatching native template; the audit reports the yield', () => {
     const service = createService();
     const storyboard = {
       title: '彩虹',
@@ -116,21 +123,28 @@ describe('VideoGenerationAgentService', () => {
           durationSec: 6,
           transitionToNext: 'fade',
           emphasis: 'intro',
-          animationTemplate: { id: 'science.water-cycle', params: {} },
+          // 幕自身有可画的结构（道具），模板让位后整任务仍然可渲染
+          props: [{ name: '云朵', place: 'floor' }],
+          animationTemplate: {
+            id: 'science.water-cycle',
+            params: {},
+            // 引用真实（逐字来自旁白），但没点名模板画在画面上的任何标签（蒸发/凝结/降雨）
+            templateReason: '水蒸气变成云',
+          },
         },
       ],
       visualTheme: { primaryPalette: '#fff', accentColor: '#00B4D8', mood: 'playful' },
       narrativeArc: 'intro',
     } as any;
 
-    // 彩虹课里配水循环仍然不会被画出来：仲裁会让这一幕让位，但不再整任务判死
     expect(service.preflightStoryboard(storyboard)).toEqual([]);
     const notes = service.auditNativeTemplateFit(storyboard);
     expect(notes).toHaveLength(1);
-    expect(notes[0]).toContain('science.water-cycle will yield (topic');
+    expect(notes[0]).toContain('science.water-cycle will yield (label-mismatch');
+    expect(notes[0]).toContain('蒸发 / 凝结 / 降雨');
   });
 
-  it('audits scene-text mismatches separately (social.emotion-faces in a sharing scene, task 54)', () => {
+  it('audits label mismatches separately (social.emotion-faces in a sharing scene, task 54)', () => {
     const service = createService();
     const storyboard = {
       title: '在幼儿园学会分享',
@@ -150,7 +164,15 @@ describe('VideoGenerationAgentService', () => {
           durationSec: 6,
           transitionToNext: 'fade',
           emphasis: 'intro',
-          animationTemplate: { id: 'social.emotion-faces', params: {} },
+          performance: {
+            actors: [{ id: 'bear', label: '小熊', role: 'main' }],
+            actions: [{ verb: 'speak', speech: '这是我的小汽车' }],
+          },
+          animationTemplate: {
+            id: 'social.emotion-faces',
+            params: {},
+            templateReason: '小熊带来了一辆小汽车',
+          },
         },
       ],
       visualTheme: { primaryPalette: '#fff', accentColor: '#00B4D8', mood: 'playful' },
@@ -159,7 +181,7 @@ describe('VideoGenerationAgentService', () => {
 
     expect(service.preflightStoryboard(storyboard)).toEqual([]);
     expect(service.auditNativeTemplateFit(storyboard)[0]).toContain(
-      'social.emotion-faces will yield (scene-text',
+      'social.emotion-faces will yield (label-mismatch',
     );
   });
 
@@ -545,7 +567,7 @@ describe('VideoGenerationAgentService', () => {
     expect(generatedCode).toContain('AnimatedSceneRouter');
     expect(generatedCode).toContain('isKnownAnimationTemplate');
     expect(generatedCode).toContain('const NativeTemplateStage');
-    expect(generatedCode).toContain('hasNativeTemplate ? (');
+    expect(generatedCode).toContain('hasNativeTemplateStage ? (');
     const paths = manifest.files.map((file) => file.path);
     expect(paths).toEqual(
       expect.arrayContaining([
@@ -1420,7 +1442,7 @@ describe('VideoGenerationAgentService', () => {
     );
 
     const generatedCode = manifest.files.map((file) => file.content).join('\n');
-    expect(generatedCode).toContain('const actionCarriesScene = !figureHasEnvironment');
+    expect(generatedCode).toContain('const actionCarriesScene = contractNeedsPropStage ||');
     expect(generatedCode).toContain('const hasFigure = !hasInteraction && rawFigure');
     expect(generatedCode).toContain('activeReveal.has(glyph.id)');
     expect(generatedCode).toContain('fill={label.color || "#12303a"}');
@@ -1884,7 +1906,7 @@ describe('VideoGenerationAgentService', () => {
     expect(scenes[4].figure?.shapes?.length).toBeGreaterThan(0);
     const generated = manifest.files.map((file) => file.content).join('\n');
     expect(generated).toContain('const figureHasEnvironment');
-    expect(generated).toContain('const actionCarriesScene = !figureHasEnvironment');
+    expect(generated).toContain('const actionCarriesScene = contractNeedsPropStage ||');
     expect(generated).toContain('if (rain) return <SceneBackground scene={scene} />');
     const stage = manifest.files.find(
       (file) => file.path === 'character/SnailShellStudyStage.tsx',
@@ -1927,9 +1949,14 @@ describe('VideoGenerationAgentService', () => {
     );
     expect(generated).toContain('border: "8px solid #D9534F"');
     expect(generated).toContain('drop-shadow(0 0 9px rgba(217,83,79,0.72))');
-    // 指认物占用一侧后，同侧装饰必须向外错位，不能把蜗牛和标签压在下面。
-    expect(generated).toContain('let pointPropPlaced = false');
-    expect(generated).toContain('floorPropStep(slot, pointPropPlaced, side, pointSide)');
+    // 指认物占用一侧后，同侧装饰从已占最外沿往外接，不能把蜗牛和标签压在下面；
+    // 前一组可能是 N 份并排，位移必须按整组宽度算。
+    expect(generated).toContain('const floorSlotForGroup = (');
+    expect(generated).toContain('const x = floorSlotForGroup(side, desired, span, sideOuter.get(side));');
+    // 承载方与子道具的标签锚点只差一个字号，必须去重；整屏只有一件地面承载方时按主体取景。
+    expect(generated).toContain('const hiddenLabels = new Set<number>()');
+    expect(generated).toContain('hiddenLabels.has(i)');
+    expect(generated).toContain('const singleSubjectTree =');
     expect(generated).toContain('pointedLeafCarrier(');
     expect(generated).toContain(
       'y: carrierSize > 0 ? carrierSize + pointSlot.size / 2 - 0.02 : pointSlot.y',
@@ -1981,14 +2008,78 @@ describe('VideoGenerationAgentService', () => {
     expect(narrationCueFrame(scene, /盛开/)).toBeNull();
   });
 
-  it('keeps floor decorations out of the pointed teaching prop slot', () => {
-    const floorPropStep = loadTemplateHelper('floorPropStep');
+  it('keeps same-side floor groups clear of each other by their real span', () => {
+    const floorSlotForGroup = loadTemplateHelper('floorSlotForGroup');
 
-    expect(floorPropStep(0, true, -1, 1)).toBe(0);
-    expect(floorPropStep(1, true, 1, 1)).toBe(1);
-    expect(floorPropStep(3, true, -1, 1)).toBe(1);
-    expect(floorPropStep(1, true, 1, -1)).toBe(0);
-    expect(floorPropStep(1, false, 1, 1)).toBe(0);
+    // 这一侧还空着：用默认槽位。
+    expect(floorSlotForGroup(-1, -1.2, 0.3, undefined)).toBe(-1.2);
+    // 左侧已占到 -1.95：5 份并排的整组居中后，左沿必须落在缝外。
+    expect(floorSlotForGroup(-1, -1.2, 0.3, -1.95)).toBeCloseTo(-2.22);
+    // 右侧对称。
+    expect(floorSlotForGroup(1, 1.2, 0.3, 1.95)).toBeCloseTo(2.22);
+    // 默认槽位已经比要求更靠外时不再往里拉。
+    expect(floorSlotForGroup(-1, -3, 0.3, -1.2)).toBe(-3);
+    expect(floorSlotForGroup(1, 3, 0.3, 1.2)).toBe(3);
+  });
+
+  it('stacks @sky groups into their own bands instead of one shared row', () => {
+    const skyBandRows = loadTemplateHelper('skyBandRows');
+
+    // 先声明的（月亮）在上，后声明的（星星）贴最低一条带；带宽间距按两组半高之和。
+    const rows = skyBandRows([0.3, 0.15]);
+    expect(rows[1]).toBeCloseTo(1.35);
+    expect(rows[0] - rows[1]).toBeGreaterThanOrEqual((0.3 + 0.15) / 2);
+    expect(skyBandRows([0.3])).toEqual([1.35]);
+    expect(skyBandRows([])).toEqual([]);
+  });
+
+  it('shrinks grouped anchor children to the real gap between their slots', () => {
+    const fitChildGlyphSize = loadTemplateHelper('fitChildGlyphSize');
+
+    // 单个子道具不受约束。
+    expect(fitChildGlyphSize(0.4, [{ x: 0, y: 0 }])).toBe(0.4);
+    // 两个中心相距 0.2：字号收缩到 0.184，不再叠成一团。
+    expect(fitChildGlyphSize(0.4, [
+      { x: 0, y: 0 },
+      { x: 0.2, y: 0 },
+    ])).toBeCloseTo(0.184);
+    // 间距足够时保持原字号。
+    expect(fitChildGlyphSize(0.2, [
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+    ])).toBe(0.2);
+  });
+
+  it('times prop state changes from the declared sentence, not scene start', () => {
+    const propStateFrameOf = loadTemplateHelper('propStateFrameOf');
+    const scene = {
+      subtitlePages: [
+        { tokens: ['吃', '点心', '。'], starts: [0, 10, 20] },
+        { tokens: ['切', '成', '四份', '。'], starts: [30, 40, 50, 60] },
+      ],
+    };
+
+    // 没有声明 from 时在幕中偏前切换（孩子要看得见），不是一开场就终态。
+    expect(propStateFrameOf(scene, 240, undefined)).toBe(77);
+    expect(propStateFrameOf(scene, 240, 0)).toBe(0);
+    expect(propStateFrameOf(scene, 240, 1)).toBe(30);
+    // from 超出句数时停在最后一句起点，不越界。
+    expect(propStateFrameOf(scene, 240, 9)).toBe(30);
+  });
+
+  it('draws every on-screen prop through the state-aware PropGlyphNode', () => {
+    const source = readFileSync(
+      join(__dirname, '../../src/modules/learning/video-generation-agent.service.ts'),
+      'utf8',
+    );
+
+    // 徽章/矢量演出幕曾直接 PropArt：state（切开/翻开/装满）在那条路径上被丢掉。
+    expect(source).not.toContain('<PropArt glyph={propGlyphOf(');
+    const handoverStart = source.indexOf('if (it.verb === "handover" && giver && receiver)');
+    const liftStart = source.indexOf('if (it.verb === "lift-together"', handoverStart);
+    expect(handoverStart).toBeGreaterThan(0);
+    expect(liftStart).toBeGreaterThan(handoverStart);
+    expect(source.slice(handoverStart, liftStart)).toContain('<PropGlyphNode');
   });
 
   it('uses a floor leaf as the carrier only for a pointed snail', () => {
@@ -2098,5 +2189,49 @@ describe('VideoGenerationAgentService', () => {
     expect(generated).toContain('每只蜗牛的花纹都不一样');
     expect(generated).toContain('棕色、黄色、黑色条纹');
     expect(generated).not.toContain('棕色、黄色、白色条纹');
+  });
+});
+
+/**
+ * 分镜没写模板时不再合成不存在的模板 id（science.animal-*）：
+ * 那个 id 在渲染路由与能力表里都不存在，仲裁每次以 unknown-template 让位，
+ * 证据里多出假的"模板能力缺口"。
+ */
+describe('VideoGenerationAgentService · 无作者模板时落在推导舞台', () => {
+  it('动物幕没有 animationTemplate：证据里不出现假模板与 unknown-template 让位', async () => {
+    const saved = { p: process.env.PROP_GEN, v: process.env.SCENE_CONTRACT_V2 };
+    process.env.PROP_GEN = 'on';
+    process.env.SCENE_CONTRACT_V2 = 'on';
+    try {
+      const service = new VideoGenerationAgentService(
+        { getToolDefinitions: jest.fn().mockReturnValue([]) } as any,
+        {} as any,
+        { runLoop: jest.fn() } as any,
+        { getSkillsForAgent: jest.fn().mockReturnValue([]) } as any,
+        undefined,
+      );
+      const scenes = await service.buildDynamicSceneProps(
+        {
+          topic: '小熊',
+          scenes: [
+            {
+              title: '小熊',
+              narration: '小熊在森林里跑步。',
+              visualDescription: 'a cheerful bear runs in the forest',
+              setting: { timeOfDay: 'day' },
+              durationSec: 6,
+            },
+          ],
+        } as any,
+        { topic: '小熊' },
+      );
+      expect(scenes[0].template).toBe('dynamic.story-scene');
+      expect(scenes[0].contract?.arbitration).toEqual({ template: 'dynamic.story-scene', decision: 'keep' });
+    } finally {
+      for (const [key, value] of [['PROP_GEN', saved.p], ['SCENE_CONTRACT_V2', saved.v]] as const) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   });
 });

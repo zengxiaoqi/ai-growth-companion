@@ -527,6 +527,17 @@ export class LessonContentService implements OnModuleInit {
         };
       }
 
+      const confirmationReasons = this.collectConfirmationReasons(finalCoursePack, quality, gate);
+      lessonContent.confirmation = {
+        required: confirmationReasons.length > 0,
+        reasons: confirmationReasons,
+      };
+      if (confirmationReasons.length > 0) {
+        this.logger.warn(
+          `[contentId=${contentId}] Draft needs parent confirmation: ${confirmationReasons.join('；')}`,
+        );
+      }
+
       const title = finalCoursePack.title || `${topic} 全方位学习课`;
       const subtitle = finalCoursePack.summary || `围绕${topic}的四步综合课程`;
 
@@ -735,6 +746,37 @@ export class LessonContentService implements OnModuleInit {
       );
       return null;
     }
+  }
+
+  /**
+   * A draft only interrupts the parent when the pipeline cannot stand behind
+   * it: weak quality, failed structure gate, or heavy safety redaction.
+   * Practice data and reading text always have fallbacks, so they are not
+   * triggers today.
+   */
+  private collectConfirmationReasons(
+    coursePack: Record<string, any>,
+    quality: CourseQualityResult | null,
+    gate: { ok: boolean; issues: Array<{ code: string }> },
+  ): string[] {
+    const reasons: string[] = [];
+    if (quality && !quality.passed) {
+      reasons.push(`质量评分 ${quality.score} 未达标`);
+    }
+    if (!gate.ok) {
+      reasons.push(`结构校验未通过：${gate.issues.map((issue) => issue.code).join('、')}`);
+    }
+    const safety = coursePack?.safety as
+      | { redacted?: boolean; redactedFields?: number; totalFields?: number }
+      | undefined;
+    if (safety?.redacted && safety.totalFields) {
+      const ratio = (safety.redactedFields || 0) / safety.totalFields;
+      const maxRatio = Number(process.env.COURSE_SAFETY_CONFIRM_RATIO) || 0.3;
+      if (ratio > maxRatio) {
+        reasons.push(`内容安全过滤比例过高（${safety.redactedFields}/${safety.totalFields}）`);
+      }
+    }
+    return reasons;
   }
 
   /**
@@ -1154,6 +1196,13 @@ export class LessonContentService implements OnModuleInit {
     content.content = {
       ...lesson,
       steps: updatedSteps,
+      confirmation: lesson.confirmation?.required
+        ? {
+            ...lesson.confirmation,
+            confirmedAt: new Date().toISOString(),
+            confirmedWithWarnings: true,
+          }
+        : lesson.confirmation,
     } as any;
 
     const saved = await this.contentRepo.save(content);

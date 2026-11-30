@@ -207,6 +207,7 @@ class _DraftManagerScreenState extends State<DraftManagerScreen> {
     final quality = _parseQuality(draft);
     final hasWarning = quality != null && quality['warning'] == true;
     final issues = (quality?['issues'] as List?)?.cast<String>() ?? const [];
+    final confirmationReasons = _parseConfirmationReasons(draft);
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -281,6 +282,57 @@ class _DraftManagerScreenState extends State<DraftManagerScreen> {
                           ),
                         ),
                       ],
+                    ],
+                  ),
+                ),
+              ],
+              if (confirmationReasons.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFB74D).withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(Icons.rule_rounded,
+                              size: 18, color: Color(0xFFE65100)),
+                          SizedBox(width: 6),
+                          Text(
+                            '这堂课需要您确认',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13,
+                              color: Color(0xFFE65100),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      ...confirmationReasons.take(4).map(
+                            (reason) => Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: Text(
+                                '· $reason',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFF5D4037),
+                                ),
+                              ),
+                            ),
+                          ),
+                      const Text(
+                        '发布记录会标记为"知情发布"。',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontStyle: FontStyle.italic,
+                          color: Color(0xFF8D6E63),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -400,6 +452,15 @@ class _DraftManagerScreenState extends State<DraftManagerScreen> {
           ? (quality['suggestions'] as List).map((e) => e.toString()).toList()
           : <String>[],
     };
+  }
+
+  /// 解析生成管线写入的家长确认要求（content.confirmation，见设计文档 §9.5）
+  List<String> _parseConfirmationReasons(Map<String, dynamic> draft) {
+    final confirmation = _parseContent(draft)?['confirmation'];
+    if (confirmation is! Map || confirmation['required'] != true) return const [];
+    final reasons = confirmation['reasons'];
+    if (reasons is! List) return const [];
+    return reasons.map((e) => e.toString()).toList();
   }
 
   /// 格式化日期字符串
@@ -558,6 +619,7 @@ class _DraftManagerScreenState extends State<DraftManagerScreen> {
     final courseType = _primaryCourseType(draft);
     final typeInfo = _courseTypeInfo[courseType];
     final quality = _parseQuality(draft);
+    final confirmationReasons = _parseConfirmationReasons(draft);
     final createdAt = _formatDate(draft['created_at']?.toString());
     final updatedAt = _formatDate(draft['updated_at']?.toString());
 
@@ -702,6 +764,32 @@ class _DraftManagerScreenState extends State<DraftManagerScreen> {
                                 color: quality['warning'] == true
                                     ? const Color(0xFFC62828)
                                     : const Color(0xFF0B8F55),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    // 需家长确认标签（§9.5）
+                    if (confirmationReasons.isNotEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFB74D).withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.rule_rounded,
+                                size: 14, color: Color(0xFFE65100)),
+                            SizedBox(width: 4),
+                            Text(
+                              '需家长确认',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFFE65100),
                               ),
                             ),
                           ],

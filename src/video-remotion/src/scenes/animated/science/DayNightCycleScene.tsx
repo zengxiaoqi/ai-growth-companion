@@ -9,6 +9,7 @@ import { BackgroundBubbles } from "../../../components/BackgroundBubbles";
 import { PALETTE } from "../../../theme/colors";
 import { FONT_FAMILY } from "../../../theme/fonts";
 import type { TeachingSlide } from "../../../data/topic-video";
+import { labelsOf } from "../../../stage/scene-labels";
 
 type Props = {
   data: TeachingSlide;
@@ -16,11 +17,12 @@ type Props = {
   height: number;
 };
 
+const PHASE_LABELS = labelsOf("science.day-night-cycle");
 const PHASES = [
-  { label: "白天", skyTop: "#4DA6FF", skyBottom: "#87CEEB", groundColor: "#90EE90", groundDark: "#6BBF6B", bodyType: "sun" as const, bodyArcY: 0.2 },
-  { label: "黄昏", skyTop: "#FF6B35", skyBottom: "#FF8C42", groundColor: "#C8A96E", groundDark: "#A08050", bodyType: "sun" as const, bodyArcY: 0.35 },
-  { label: "夜晚", skyTop: "#0D1B3E", skyBottom: "#1A237E", groundColor: "#2E4053", groundDark: "#1C2A38", bodyType: "moon" as const, bodyArcY: 0.15 },
-  { label: "黎明", skyTop: "#FFB74D", skyBottom: "#FF9800", groundColor: "#A8C68F", groundDark: "#8BA670", bodyType: "sun" as const, bodyArcY: 0.3 },
+  { label: PHASE_LABELS[0], skyTop: "#4DA6FF", skyBottom: "#87CEEB", groundColor: "#90EE90", groundDark: "#6BBF6B", bodyType: "sun" as const, bodyArcY: 0.2 },
+  { label: PHASE_LABELS[1], skyTop: "#FF6B35", skyBottom: "#FF8C42", groundColor: "#C8A96E", groundDark: "#A08050", bodyType: "sun" as const, bodyArcY: 0.35 },
+  { label: PHASE_LABELS[2], skyTop: "#0D1B3E", skyBottom: "#1A237E", groundColor: "#2E4053", groundDark: "#1C2A38", bodyType: "moon" as const, bodyArcY: 0.15 },
+  { label: PHASE_LABELS[3], skyTop: "#FFB74D", skyBottom: "#FF9800", groundColor: "#A8C68F", groundDark: "#8BA670", bodyType: "sun" as const, bodyArcY: 0.3 },
 ];
 
 /* ---------- SVG Sub-components ---------- */

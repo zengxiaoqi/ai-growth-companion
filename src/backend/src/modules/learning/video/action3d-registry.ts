@@ -14,6 +14,7 @@
  */
 
 import {
+  ACTION3D_PROP,
   PUPPET_MOTIONS,
   type Action3D,
   type Action3DBounce,
@@ -35,6 +36,13 @@ export interface ProceduralActorRig {
   tail: 'stub' | 'long' | 'bushy';
   /** 整体缩放：小动物矮一点，长颈鹿这类不在此列 */
   scale: number;
+  /**
+   * 面部特征。耳形/尾形相同的物种（熊/猴/熊猫/虎/狮）只差毛色时，观众认不出谁是谁，
+   * 必须靠它区分：mask=浅色脸罩（猴），eyepatch=黑眼圈（熊猫），stripes=条纹（虎），mane=鬃毛（狮）。
+   */
+  face?: 'plain' | 'mask' | 'eyepatch' | 'stripes' | 'mane' | 'antlers' | 'horns';
+  /** 耳朵单独着色（熊猫黑耳） */
+  earColor?: string;
 }
 
 /**
@@ -46,17 +54,17 @@ export const ACTOR_RIGS: Record<string, ProceduralActorRig> = {
   rabbit: { fur: '#f2efe9', belly: '#ffffff', ears: 'long', tail: 'stub', scale: 0.92 },
   cat: { fur: '#f0a94c', belly: '#fff3dd', ears: 'pointy', tail: 'long', scale: 0.9 },
   dog: { fur: '#c67b30', belly: '#f7e2c4', ears: 'flap', tail: 'bushy', scale: 0.95 },
-  tiger: { fur: '#e8912f', belly: '#fff0d6', ears: 'round', tail: 'long', scale: 0.98 },
-  lion: { fur: '#d9a441', belly: '#f9e8c4', ears: 'round', tail: 'long', scale: 1.02 },
-  panda: { fur: '#efece7', belly: '#ffffff', ears: 'round', tail: 'stub', scale: 1 },
-  monkey: { fur: '#9b6b43', belly: '#e8c9a5', ears: 'round', tail: 'long', scale: 0.9 },
+  tiger: { fur: '#e8912f', belly: '#fff0d6', ears: 'round', tail: 'long', scale: 0.98, face: 'stripes' },
+  lion: { fur: '#d9a441', belly: '#f9e8c4', ears: 'round', tail: 'long', scale: 1.02, face: 'mane' },
+  panda: { fur: '#efece7', belly: '#ffffff', ears: 'round', tail: 'stub', scale: 1, face: 'eyepatch', earColor: '#2b2b2b' },
+  monkey: { fur: '#8a5a36', belly: '#f1d3ae', ears: 'round', tail: 'long', scale: 0.9, face: 'mask' },
   fox: { fur: '#df6c2a', belly: '#fbe8d6', ears: 'pointy', tail: 'bushy', scale: 0.9 },
   mouse: { fur: '#b9b4ae', belly: '#f2eee9', ears: 'round', tail: 'long', scale: 0.75 },
   elephant: { fur: '#9aa3ae', belly: '#cfd6de', ears: 'flap', tail: 'long', scale: 1.05 },
   penguin: { fur: '#3d4b5a', belly: '#f6f2ea', ears: 'none', tail: 'stub', scale: 0.88 },
   squirrel: { fur: '#a9764a', belly: '#f0d8bc', ears: 'round', tail: 'bushy', scale: 0.82 },
-  giraffe: { fur: '#e3b34a', belly: '#f8e9c6', ears: 'round', tail: 'long', scale: 1.1 },
-  deer: { fur: '#b08b63', belly: '#f3e3cd', ears: 'long', tail: 'stub', scale: 0.95 },
+  giraffe: { fur: '#e3b34a', belly: '#f8e9c6', ears: 'round', tail: 'long', scale: 1.1, face: 'horns' },
+  deer: { fur: '#b08b63', belly: '#f3e3cd', ears: 'long', tail: 'stub', scale: 0.95, face: 'antlers' },
 };
 
 /** 未登记角色的中立形象：颜色由场景 accent 覆盖，形状按常见四足/直立卡通走 */
@@ -85,11 +93,8 @@ export function resolveActorRig(actorId: string | undefined): ProceduralActorRig
 export const PROP_MESHES = ['slide', 'ball'] as const;
 export type PropMesh = (typeof PROP_MESHES)[number];
 
-/** 三维动作与它必须配的道具（滑梯只能配 slide，球只能配 dribble） */
-export const MOTION_PROP: Record<Action3DMotion, PropMesh> = {
-  slide: 'slide',
-  dribble: 'ball',
-};
+/** 三维动作与它必须配的道具（滑梯只能配 slide，球只能配 dribble）；契约层是唯一来源 */
+export const MOTION_PROP = ACTION3D_PROP as Record<Action3DMotion, PropMesh>;
 
 export function resolvePropMesh(propId: string | undefined): PropMesh | null {
   const id = String(propId || '').toLowerCase();

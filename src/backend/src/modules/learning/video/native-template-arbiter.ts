@@ -24,7 +24,8 @@ import {
   type ActionSubject,
 } from './stage-pure/action-params';
 import { lookupEmoji } from './stage-pure/emoji-lexicon';
-import { checkNativeTemplateFit, isContentBoundTemplate } from './native-template-fit';
+import type { DeclaredSemantics } from './stage-pure/contract-capabilities';
+import { checkTemplateFit } from './native-template-fit';
 
 /** 让位后使用的模板 ID：不在渲染路由表里，所以不会被当作原生模板 */
 export const YIELDED_TEMPLATE_ID = 'dynamic.story-scene';
@@ -44,13 +45,30 @@ export type ArbitrationInput = {
   graphLabels?: string[];
   title?: string;
   /**
-   * 本幕是否已推导出能演角色的舞台（2D 全身 / 3D / 矢量演员）。
-   * story-scene 只能画角色小图标，有这类舞台时直接让位——同一只小熊，全身骨架远好于图标。
+   * 本幕推导舞台实际演出的角色（2D 全身 / 3D / 矢量演员）。
+   * story-scene 只有舞台覆盖**全部**主角时才让位：舞台只演了小熊就放弃 story-scene，
+   * 旁白点名的小兔会从画面里消失（任务 57 场景 4：让位后只有小鸭，小兔缺席）。
    */
-  hasDerivedStage?: boolean;
-  /** 本幕文字（标题+旁白+画面描述+屏幕字）；提供时对知识模板做内容匹配仲裁 */
+  derivedStageCast?: CastMember[];
+  /**
+   * 本幕有能演出来的动作演出（滑梯 / 拍球 / 双人递物…）。
+   * action.* 是教学卡，演出已经在演同一件事时让位——否则孩子看到的是卡片，
+   * 而不是旁白说的"滑下来""递过去"（任务 57 场景 2/3）。
+   */
+  hasActionPerformance?: boolean;
+  /**
+   * 本幕旁白。action.* 的步骤/主体文字必须与它有交集，知识模板的
+   * templateReason 也按它核对（必须是旁白原文片段）。不提供时只做能力核对
+   * （TopicVideo 等没有本幕旁白的调用方）。
+   */
+  sceneNarration?: string;
+  /** 模型从本幕旁白里摘出的引用；知识模板/参数化模板的内容核对依据 */
+  templateReason?: string;
+  /** 本幕声明的契约语义；渲染器兑现不了就让位 */
+  declaredSemantics?: DeclaredSemantics;
+  /** 本幕文字（标题+旁白+画面描述+屏幕字），仅日志/兼容保留 */
   sceneText?: string;
-  /** 整节课主题 */
+  /** 整节课主题（已不参与模板判断，保留字段避免破坏调用方） */
   topic?: string;
 };
 
@@ -80,6 +98,14 @@ const textsOf = (params: ActionParams): ActionSubject[] => [
   { name: params.cause.text, emoji: params.cause.emoji },
   { name: params.effect.text, emoji: params.effect.emoji },
   ...params.points.map((point) => ({ name: point, emoji: '' })),
+  ...(params.track
+    ? [
+        ...(params.track.runner
+          ? [{ name: params.track.runner, emoji: emojiOfName(params.track.runner) }]
+          : []),
+        ...params.track.cells.map((cell) => ({ name: cell, emoji: emojiOfName(cell) })),
+      ]
+    : []),
 ];
 
 /** 一个名字（中文名、英文 id 或 emoji 本身）对应的 emoji */
@@ -104,6 +130,67 @@ function isCovered(member: CastMember, shown: ActionSubject[]): boolean {
   );
 }
 
+/** 两个主角是不是同一个人：id 相同，或名字互相包含（"小熊"/"小熊乐乐"） */
+function sameActor(a: CastMember, b: CastMember): boolean {
+  if (a.id && b.id && a.id.toLowerCase() === b.id.toLowerCase()) return true;
+  const left = a.label.trim();
+  const right = b.label.trim();
+  if (!left || !right) return false;
+  return left === right || left.includes(right) || right.includes(left);
+}
+
+const PUNCTUATION = /[\s，。！？、；：“”‘’（）《》…—,.!?;:"'·~\-()]/g;
+const stripPunctuation = (text: string): string => String(text || '').replace(PUNCTUATION, '');
+
+/** 最长公共子序列长度：中文改写常插字（"排队"↔"排好队"），纯子串匹配太硬 */
+function lcsLength(a: string, b: string): number {
+  const rows = a.length + 1;
+  const cols = b.length + 1;
+  const dp: number[][] = Array.from({ length: rows }, () => new Array<number>(cols).fill(0));
+  for (let i = 1; i < rows; i += 1) {
+    for (let j = 1; j < cols; j += 1) {
+      dp[i][j] =
+        a[i - 1] === b[j - 1]
+          ? dp[i - 1][j - 1] + 1
+          : Math.max(dp[i - 1][j], dp[i][j - 1]);
+    }
+  }
+  return dp[a.length][b.length];
+}
+
+/**
+ * 两段文字是否有交集：去标点后互为子串，或较短一方的大部分字按顺序出现在另一方
+ * （"五根手指" ⊂ "一只手有五根手指"；"抹肥皂" ↔ "抹上香皂"）。
+ * 阈值 0.6 是刻意保守的："小熊"与"小兔"只共用一个"小"，不能算同一主体。
+ */
+export function textsIntersect(a: string, b: string): boolean {
+  const left = stripPunctuation(a).toLowerCase();
+  const right = stripPunctuation(b).toLowerCase();
+  if (left.length < 2 || right.length < 2) return false;
+  if (left.includes(right) || right.includes(left)) return true;
+  const shorter = Math.min(left.length, right.length);
+  const common = lcsLength(left, right);
+  return common >= 2 && common / shorter >= 0.6;
+}
+
+/** action.* 画在画面上的文字：这类文字必须能在本幕旁白里找到 */
+function contentTextsOf(params: ActionParams): string[] {
+  return [
+    ...params.subjects.flatMap((subject) => [subject.name]),
+    ...params.steps.map((step) => step.text),
+    ...params.stages.map((stage) => stage.text),
+    ...params.groups.flatMap((group) => group.items.flatMap((item) => [item.name])),
+    params.question,
+    ...params.options.map((option) => option.text),
+    params.cause.text,
+    params.effect.text,
+    ...params.points,
+    ...(params.track ? [...params.track.cells, params.track.runner || ''] : []),
+  ]
+    .map((item) => String(item || '').trim())
+    .filter(Boolean);
+}
+
 const uniqueStrings = (values: unknown[], limit: number): string[] => {
   const out: string[] = [];
   for (const value of values) {
@@ -115,12 +202,18 @@ const uniqueStrings = (values: unknown[], limit: number): string[] => {
 };
 
 function arbitrateStoryScene(input: ArbitrationInput): ArbitrationResult {
-  if (input.hasDerivedStage && input.cast.length > 0) {
-    return {
-      template: YIELDED_TEMPLATE_ID,
-      decision: 'yield',
-      reason: 'scene already has a derived character stage for its cast',
-    };
+  const stageCast = input.derivedStageCast || [];
+  if (stageCast.length > 0 && input.cast.length > 0) {
+    const uncoveredByStage = input.cast.filter(
+      (member) => !stageCast.some((shown) => sameActor(shown, member)),
+    );
+    if (uncoveredByStage.length === 0) {
+      return {
+        template: YIELDED_TEMPLATE_ID,
+        decision: 'yield',
+        reason: 'scene already has a derived character stage covering its cast',
+      };
+    }
   }
   const params = { ...(input.templateParams || {}) };
   const original = JSON.stringify(params);
@@ -173,6 +266,39 @@ function arbitrateAction(input: ArbitrationInput, mode: NonNullable<ReturnType<t
     };
   }
   const params = result.params;
+  const fit = checkTemplateFit(input.template, {
+    templateReason: input.templateReason,
+    narration: input.sceneNarration,
+    params: params as unknown as Record<string, any>,
+    declaredSemantics: input.declaredSemantics,
+  });
+  if (!fit.fit) {
+    return {
+      template: YIELDED_TEMPLATE_ID,
+      decision: 'yield',
+      reason: `${fit.reason}: ${fit.detail}`,
+    };
+  }
+  // 步骤/主体文字必须在本幕旁白里出现：图文不符的卡片不如让位给演出或标准页
+  const narration = String(input.sceneNarration || '').trim();
+  if (narration) {
+    const contentTexts = contentTextsOf(params);
+    if (contentTexts.length > 0 && !contentTexts.some((item) => textsIntersect(item, narration))) {
+      return {
+        template: YIELDED_TEMPLATE_ID,
+        decision: 'yield',
+        reason: `action content (${contentTexts.slice(0, 3).join('/')}) does not appear in this scene narration`,
+      };
+    }
+  }
+  // 本幕的演出已经在演同一件事（滑梯、拍球、递物）：卡片不能把它顶掉
+  if (input.hasActionPerformance) {
+    return {
+      template: YIELDED_TEMPLATE_ID,
+      decision: 'yield',
+      reason: 'scene already has an action performance; an action card would replace it',
+    };
+  }
   const shown = textsOf(params);
   const uncovered = input.cast.filter((member) => !isCovered(member, shown)).slice(0, MAX_CAST);
   if (uncovered.length === 0) {
@@ -195,26 +321,41 @@ function arbitrateAction(input: ArbitrationInput, mode: NonNullable<ReturnType<t
   };
 }
 
-/** 对一幕做仲裁。不是 story-scene / action.* 的模板原样保留。 */
+/** 对一幕做仲裁。契约能力先于主体覆盖仲裁，两者都记录可解释的原因。 */
 export function arbitrateNativeTemplate(input: ArbitrationInput): ArbitrationResult {
-  // 知识模板（水循环、情绪脸…）画的是固定内容：本幕/本课没讲它就让位，
-  // 与 preflight、生成校验用同一条规则（native-template-fit.ts）
-  if (input.sceneText !== undefined && isContentBoundTemplate(input.template)) {
-    const fit = checkNativeTemplateFit(input.template, {
-      sceneText: input.sceneText,
-      topic: input.topic || '',
-    });
-    if (!fit.fit) {
-      return {
-        template: YIELDED_TEMPLATE_ID,
-        decision: 'yield',
-        reason: `${fit.reason}: ${fit.detail}`,
-      };
-    }
+  // 1) 能力核对：本幕声明的语义，模板的 consumes 兑现不了就让位。
+  //    这里不传 templateReason，避免内容开关影响能力判断。
+  const capabilityFit = checkTemplateFit(input.template, {
+    declaredSemantics: input.declaredSemantics,
+    requireReason: false,
+  });
+  if (!capabilityFit.fit) {
+    return {
+      template: YIELDED_TEMPLATE_ID,
+      decision: 'yield',
+      reason: `${capabilityFit.reason}: ${capabilityFit.detail}`,
+    };
   }
+
   const mode = actionModeOfTemplate(input.template);
   if (mode) return arbitrateAction(input, mode);
   if (input.template === STORY_SCENE_TEMPLATE_ID) return arbitrateStoryScene(input);
+
+  // 2) 引用 + 能力核对：知识模板/参数化模板画的内容必须被旁白原文引用。
+  //    story-scene 的主体由仲裁器从 cast 填充，不在这里做内容核对。
+  const fit = checkTemplateFit(input.template, {
+    templateReason: input.templateReason,
+    narration: input.sceneNarration,
+    params: input.templateParams,
+    declaredSemantics: input.declaredSemantics,
+  });
+  if (!fit.fit) {
+    return {
+      template: YIELDED_TEMPLATE_ID,
+      decision: 'yield',
+      reason: `${fit.reason}: ${fit.detail}`,
+    };
+  }
   return { template: input.template, templateParams: input.templateParams, decision: 'keep' };
 }
 

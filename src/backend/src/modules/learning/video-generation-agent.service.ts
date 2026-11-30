@@ -50,6 +50,8 @@ import {
 import {
   arbitrateNativeTemplate,
   collectSceneCast,
+  YIELDED_TEMPLATE_ID,
+  type ArbitrationResult,
 } from './video/native-template-arbiter';
 import {
   ACTOR_RIGS,
@@ -60,8 +62,7 @@ import {
   resolvePuppetSequence,
 } from './video/action3d-registry';
 import { PROP_LABELS, matchLegacyProps } from './video/prop-lexicon';
-import { isPropDeclarationEnabled, normalizeDeclaredProps } from './video/prop-contract';
-import { attachPropArt, resolveLessonPropArt, type ScenePropEntry } from './video/prop-resolver';
+import { attachPropArt, attachPropUsage, resolveLessonPropArt, type ScenePropEntry } from './video/prop-resolver';
 import { STAGE_TEMPLATE_FILES } from './video/stage-template';
 import { SNAIL_SHELL_STUDY_STAGE_SOURCE } from './video/snail-shell-study-source';
 import { resolveStudyMode, type StudyMode } from './video/study-mode-routes';
@@ -88,12 +89,16 @@ import {
   ENVIRONMENT_TAG_KEYWORDS,
   matchKeyword,
 } from './visual-keywords.config';
+import { checkTemplateFit } from './video/native-template-fit';
 import {
-  TEMPLATE_TOPIC_PATTERNS as SHARED_TEMPLATE_TOPIC_PATTERNS,
-  checkNativeTemplateFit,
-} from './video/native-template-fit';
-
-const TEMPLATE_TOPIC_PATTERNS = SHARED_TEMPLATE_TOPIC_PATTERNS;
+  auditSceneContract,
+  declaredSemanticsOf,
+  isTimeOfDay,
+  normalizeSceneContract,
+} from './video/scene-contract';
+import { sceneContractMode } from './video/scene-contract-mode';
+import { normalizeVoiceRole } from './video/voice-roles';
+import { lookupEmoji } from './video/stage-pure/emoji-lexicon';
 
 /**
  * 3D 舞台总开关。置 VIDEO_3D_STAGE=off 后，分镜不再挂 action3d，
@@ -338,7 +343,8 @@ export class VideoGenerationAgentService {
 
   /**
    * 确定性渲染前预检：只拦真正画不出来的问题（无主体结构、非法 figure/sceneGraph、超出安全区）。
-   * 知识模板与场景/主题不符不在这里判死——那是单幕取舍，由渲染仲裁让位（auditNativeTemplateFit 可查原因）。
+   * 模板与旁白对不上只在这一幕除模板外没有别的可画结构时才算"无主体结构"；
+   * 有 figure/关系图/演出/道具/白板的幕，模板会让位而不是整任务失败（auditNativeTemplateFit 可查原因）。
    * 返回空数组表示可渲染；非空时调用方应直接失败，避免烧掉完整渲染预算。
    * `validateNativeTemplates` 已不再产生错误，仅为兼容旧调用方保留。
    */
@@ -351,7 +357,6 @@ export class VideoGenerationAgentService {
     if (scenes.length === 0) return ['storyboard has no scenes'];
 
     const topic = this.toText(payload?.topic || storyboard?.topic);
-    const topicAnimal = inferAnimalFromText(topic)?.id || null;
     const errors: string[] = [];
 
     scenes.forEach((scene: any, index: number) => {
@@ -419,19 +424,14 @@ export class VideoGenerationAgentService {
         errors.push(`${label}: invalid sceneGraph`);
       }
 
-      // 知识模板与场景/主题不符不再是整任务致命错误：渲染仲裁会让这一幕不用该模板
-      // （见 auditNativeTemplateFit / native-template-fit.ts），这里只检查真正画不出来的问题。
-      const templatePattern = TEMPLATE_TOPIC_PATTERNS[template];
+      // 模板必须通过 §7.1 的引用 + 能力核对才算承载主体；不符时渲染仲裁会让这一幕
+      // 换一种画法（auditNativeTemplateFit 可查原因），只有"除此之外没有任何可画
+      // 结构"才会在预检阶段判死。
+      const templateFit = checkTemplateFit(template, this.nativeTemplateFitInput(scene, storyboard, payload));
       const hasExplicitVisual =
         figureResult.ok || !!graph || hasPerformance || hasProps || hasWhiteboard;
-      const templateCarriesSubject =
-        !!templatePattern?.test(sourceText) ||
-        (template.startsWith('science.animal-') && !!topicAnimal) ||
-        (template.startsWith('language.') &&
-          /字|词|故事|阅读|拼音|古诗|汉字|绘本/.test(sourceText)) ||
-        (template.startsWith('math.') && /数|加减|形状|算|计数|数学|图形|规律/.test(sourceText)) ||
-        (template.startsWith('social.') &&
-          /情绪|朋友|家庭|习惯|安全|礼貌|分享|作息|节日/.test(sourceText));
+      // 模板通过"引用 + 能力"核对，就算它承载了主体；不再按课程领域写主题正则
+      const templateCarriesSubject = templateFit.fit;
       if (
         options.requireExplicitVisual !== false &&
         !hasExplicitVisual &&
@@ -444,23 +444,37 @@ export class VideoGenerationAgentService {
     return errors;
   }
 
-  /** 知识模板匹配的输入：preflight 审计与渲染仲裁必须用同一份文本 */
+  /** 模板核对的输入：preflight 审计与渲染仲裁必须用同一份文本/语义 */
   private nativeTemplateFitInput(
     scene: any,
-    storyboard: VideoStoryboard,
-    payload: Record<string, any> = {},
-  ): { sceneText: string; topic: string } {
+    _storyboard: VideoStoryboard,
+    _payload: Record<string, any> = {},
+  ): {
+    templateReason?: string;
+    narration: string;
+    params?: Record<string, any>;
+    declaredSemantics: ReturnType<typeof declaredSemanticsOf>;
+  } {
+    const contract = normalizeSceneContract(scene);
+    const params = [
+      scene?.animationTemplate?.params,
+      scene?.animationParams,
+      scene?.visual?.templateParams,
+    ].find(
+      (value) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length > 0,
+    ) as Record<string, any> | undefined;
     return {
-      sceneText: this.toText(
-        `${scene?.title || ''} ${scene?.narration || ''} ${scene?.visualDescription || ''} ${scene?.onScreenText || ''}`,
-      ),
-      topic: this.toText(`${payload?.topic || ''} ${storyboard?.topic || ''}`),
+      templateReason:
+        this.toText(scene?.animationTemplate?.templateReason || scene?.templateReason) || undefined,
+      narration: this.toText(scene?.narration),
+      ...(params ? { params } : {}),
+      declaredSemantics: declaredSemanticsOf(contract),
     };
   }
 
   /**
    * 知识模板匹配审计（非致命）：列出哪些幕的模板会在渲染时让位，以及原因
-   * （scene-text = 这一幕没讲模板画的东西；topic = 这节课不是讲这个的）。
+   * （missing-reason/unquoted/label-mismatch/semantics-unconsumed）。
    * 只用于日志/诊断，不阻止渲染。
    */
   auditNativeTemplateFit(storyboard: VideoStoryboard, payload: Record<string, any> = {}): string[] {
@@ -471,7 +485,7 @@ export class VideoGenerationAgentService {
         scene?.animationTemplate?.id || scene?.animationTemplate || scene?.visual?.templateId,
       );
       if (!template) return;
-      const fit = checkNativeTemplateFit(
+      const fit = checkTemplateFit(
         template,
         this.nativeTemplateFitInput(scene, storyboard, payload),
       );
@@ -777,6 +791,7 @@ export class VideoGenerationAgentService {
     signal?.throwIfAborted();
     const topic = this.toText(storyboard.topic || payload?.topic, 'lesson');
     const ageGroup = payload?.ageGroup === '3-4' ? '3-4' : '5-6';
+    const contractMode = sceneContractMode();
     const scenes = Array.isArray(storyboard.scenes) ? storyboard.scenes : [];
     const sourceScenes =
       scenes.length > 0
@@ -812,10 +827,19 @@ export class VideoGenerationAgentService {
     }
     const lessonHint = this.resolveLessonWorld(renderScenes, topic);
     const sceneWorlds: SceneWorld[] = resolveSceneVenues(
-      renderScenes.map((scene: any) => ({
-        text: this.sceneVenueText(scene),
-        usesSlide: this.sceneUsesSlide(scene),
-      })),
+      renderScenes.map((scene: any, index: number) => {
+        const payloadScene = Array.isArray(payload?.watchScene?.scenes)
+          ? payload.watchScene.scenes[index]
+          : undefined;
+        const rawSetting =
+          scene?.setting ?? payloadScene?.setting ?? payloadScene?.visual?.setting;
+        const tod = typeof rawSetting === 'string' ? rawSetting : rawSetting?.timeOfDay;
+        return {
+          text: this.sceneVenueText(scene),
+          usesSlide: this.sceneUsesSlide(scene),
+          ...(isTimeOfDay(tod) ? { timeOfDay: tod } : {}),
+        };
+      }),
       lessonHint,
     );
 
@@ -827,6 +851,7 @@ export class VideoGenerationAgentService {
         `${topic} ${index + 1}`,
       ).slice(0, 32);
       const narration = this.toText(scene?.narration, title).slice(0, 260);
+      const voiceRole = normalizeVoiceRole(scene?.voiceRole);
       const visualDescription = this.toText(
         scene?.visualDescription || scene?.imagePrompt || scene?.visualPrompt,
         `${topic} animated teaching scene`,
@@ -874,7 +899,44 @@ export class VideoGenerationAgentService {
       //     不需要改代码、不需要发版。
       //  2. 词表兜底（`inferSceneProps`）——只服务没有 `props` 字段的历史分镜，
       //     随老任务淘汰。开关关掉时连声明也不读，等于完全回到旧行为。
-      const declaredProps = isPropDeclarationEnabled() ? normalizeDeclaredProps(scene?.props) : [];
+      /**
+       * 分镜声明是唯一开放的道具来源。开关关闭时连声明也不读，等于完全回到旧行为。
+       * - off：不读 props（`PROP_GEN` 未开）
+       * - props：只读 name/place/heightRatio/holder（旧契约）
+       * - v2：额外读 anchor/affords/count/state/parts/quote 与 setting
+       */
+      /**
+       * 课程包转来的 watchScene 是另一个入口：模板/参数一直按场景索引兜底，
+       * 新契约字段也走同一条规则，否则课程包里的 setting/props/track 会在
+       * 中途被静默丢掉（方案 §3.1 #5）。
+       */
+      const payloadScene = Array.isArray(payload?.watchScene?.scenes)
+        ? payload.watchScene.scenes[index]
+        : undefined;
+      const contractSource = {
+        setting: scene?.setting ?? payloadScene?.setting ?? payloadScene?.visual?.setting,
+        props: scene?.props ?? payloadScene?.props ?? payloadScene?.visual?.props,
+        track: scene?.track ?? payloadScene?.track ?? payloadScene?.visual?.track,
+        animationTemplate:
+          scene?.animationTemplate ??
+          payloadScene?.animationTemplate ??
+          (payloadScene?.visual?.templateId
+            ? { id: payloadScene.visual.templateId, params: payloadScene.visual.templateParams }
+            : undefined),
+      };
+      const contract = contractMode === 'off' ? null : normalizeSceneContract(contractSource);
+      const declaredProps: ScenePropEntry[] = contract
+        ? contractMode === 'v2'
+          ? contract.props
+          : contract.props.map((prop) => ({
+              id: prop.id,
+              label: prop.label,
+              heightRatio: prop.heightRatio,
+              // props 模式没有承载关系：on/in 不在这个契约里，退到地面
+              place: prop.place === 'on' || prop.place === 'in' ? 'floor' : prop.place,
+              ...(prop.holder ? { holder: prop.holder } : {}),
+            }))
+        : [];
       const props: ScenePropEntry[] = declaredProps.length
         ? declaredProps
         : this.inferSceneProps(`${visualDescription} ${narration} ${onScreenText}`);
@@ -947,21 +1009,23 @@ export class VideoGenerationAgentService {
             `无法串演（${composed.dropped.join('/')}），只播「${composed.primary.verb}」及之前的地面动作`,
         );
       }
-      const payloadScene = Array.isArray(payload?.watchScene?.scenes)
-        ? payload.watchScene.scenes[index]
-        : undefined;
-      const template =
-        this.toText(
-          scene?.animationTemplate?.id ||
-            scene?.animationTemplate ||
-            scene?.visual?.templateId ||
-            payloadScene?.animationTemplate?.id ||
-            payloadScene?.animationTemplate ||
-            payloadScene?.visual?.templateId,
-        ) ||
-        (assetKey !== 'topic'
-          ? `science.animal-${action === 'rest' ? 'habitat' : 'abilities'}`
-          : 'dynamic.story-scene');
+      /**
+       * 分镜没写模板时直接落在推导舞台上。
+       *
+       * 以前动物主题会合成一个 `science.animal-abilities/habitat` 的 id——它在
+       * 渲染路由和能力表里都不存在，仲裁每次都以 unknown-template 让位到推导舞台。
+       * 画面没差别，但证据里多出一条假的"模板能力缺口"（任务 84 第 5 幕就被误判成
+       * 需要补模板）。没有分镜作者选的模板，就没有可仲裁的对象。
+       */
+      const authoredTemplate = this.toText(
+        scene?.animationTemplate?.id ||
+          scene?.animationTemplate ||
+          scene?.visual?.templateId ||
+          payloadScene?.animationTemplate?.id ||
+          payloadScene?.animationTemplate ||
+          payloadScene?.visual?.templateId,
+      );
+      const template = authoredTemplate || YIELDED_TEMPLATE_ID;
 
       // 混色动画参数：storyboard 走 animationTemplate.params，course-pack 转来的
       // 分镜走 animationParams / visual.templateParams。三处都收，交给渲染模板
@@ -1285,6 +1349,84 @@ export class VideoGenerationAgentService {
           (sequence ?? []).some((segment) => segment.motion === 'climb'));
 
       /**
+       * 仲裁必须先算"渲染层到底会不会画角色舞台"。
+       *
+       * 生成模板里的 SceneLayer 在出现画板/关系图时会优先画它们：只有承载剧情的
+       * 动作（走、爬、滑、双人接触…）才能把画板顶掉，point/speak/hold 这类主持式
+       * 演出不行；画板自带环境锚点（树、河、太阳）时连走也不换。
+       * 仲裁若只看"有没有 interaction"，就会出现任务 61 场景 4 的错误：以为让位
+       * 给小猫的舞台，实际画的是"绘本→一起看→新字"关系图，旁白点名的主角消失。
+       */
+      const rawFigure = !!figure;
+      const rawGraph = !!sceneGraph;
+      const figureHasEnvironment = (figure?.shapes ?? []).some(
+        (shape) =>
+          shape.kind === 'subjectIcon' &&
+          /树叶|叶片|叶子|树冠|树枝|大树|花朵|草地|河流|水面|云朵|太阳|leaf|tree|flower|grass|river|water|cloud|sun/i.test(
+            String(shape.subject || ''),
+          ),
+      );
+      const performanceMotions: string[] = interaction
+        ? sequence?.map((step) => step.motion) ||
+          vectorPerformance?.steps.map((step) => step.motion) ||
+          [interaction.verb]
+        : [];
+      const actionCarriesScene =
+        !figureHasEnvironment &&
+        performanceMotions.some(
+          (motion) => ['speak', 'point', 'hold', 'wave', 'cheer', 'idle', 'sit'].indexOf(motion) < 0,
+        );
+      const actorStageRendered =
+        !!interaction &&
+        interaction.actors.length > 0 &&
+        (!(rawFigure || rawGraph) || actionCarriesScene);
+      /**
+       * 推导舞台实际演出的角色。story-scene 只有舞台覆盖全部主角时才让位：
+       * 舞台只演了小熊就放弃 story-scene，旁白点名的小兔会从画面里消失。
+       * 舞台根本不会出现时（被画板/关系图顶掉），也不让位。
+       */
+      const derivedStageActorIds = [
+        interactionForRender?.puppet?.actorId,
+        duoPartner?.id,
+        interactionForRender?.vectorPerformance?.actorId,
+        action3d?.actorId,
+      ].filter((id): id is string => !!id);
+      /**
+       * 剧场"演得出来"的前提：每个主角都得有可辨识的形象——登记骨架、动物字形
+       * 或名词词典。查不到的（乐乐/小雨这类人名）只能画成首字徽章/灰圆点，
+       * 这种舞台不能算"覆盖了主角"，story-scene 得留着（至少还有物品与场景）。
+       */
+      const canDepictActor = (actor: { id?: string; label?: string }): boolean => {
+        const id = String(actor.id || '');
+        if (id && Object.prototype.hasOwnProperty.call(ACTOR_RIGS, id)) return true;
+        if (id && ANIMAL_EMOJI_MAP[id]) return true;
+        const label = String(actor.label || '').trim();
+        return !!(label && (ANIMAL_EMOJI_MAP[label] || lookupEmoji(label)));
+      };
+      const derivedStageCast = actorStageRendered
+        ? (interaction?.actors ?? []).filter(
+            (actor) =>
+              derivedStageActorIds.some((id) => id.toLowerCase() === actor.id.toLowerCase()) &&
+              canDepictActor(actor),
+          )
+        : [];
+      /**
+       * 这一幕是不是有真的"动作演出"（滑梯、拍球、双人递物…），而不只是站着说话/指一下。
+       * action.* 教学卡在这种情况下必须让位，否则孩子看到的是卡片而不是旁白里演的动作。
+       *
+       * 只算"舞台在演这件事"的动作：3D 滑行/拍球、双人递物、攀爬。
+       * 走路、鼓掌、欢呼是环境动作——数学课的盘点卡、回顾清单不该因为旁边
+       * 有只小熊在走就被顶掉（数量图标正是 B 类修复的核心）。
+       */
+      const stageMotions: PuppetMotion[] = [
+        ...(puppet ? [puppet.motion] : []),
+        ...(sequence ?? []).map((segment) => segment.motion),
+        ...vectorSteps.map((step) => step.motion),
+      ];
+      const hasActionPerformance =
+        actorStageRendered && (!!action3d || !!duoPartner || stageMotions.indexOf('climb') >= 0);
+
+      /**
        * 原生模板仲裁（见 video/native-template-arbiter.ts）：模板画不出这一幕的主角时
        * 先补参数（story-scene 的角色/物品、action.* 的主角条），补不了就让位给上面
        * 推导出的演出。主角只看本幕自己的旁白与演出，不看课程主题——否则课程标题里
@@ -1297,8 +1439,18 @@ export class VideoGenerationAgentService {
         interactionForRender?.actors,
         findAnimalMentions(`${narration} ${onScreenText}`),
       ]);
-      const fitInput = this.nativeTemplateFitInput(scene, storyboard, payload);
-      const arbitration = arbitrateNativeTemplate({
+      const templateReason =
+        this.toText(
+          scene?.animationTemplate?.templateReason ||
+            scene?.templateReason ||
+            payloadScene?.animationTemplate?.templateReason ||
+            payloadScene?.templateReason ||
+            payloadScene?.visual?.templateReason,
+        ) || undefined;
+      const declaredSemantics = contract ? declaredSemanticsOf(contract) : undefined;
+      const arbitration: ArbitrationResult = !authoredTemplate
+        ? { template, decision: 'keep' }
+        : arbitrateNativeTemplate({
         template,
         templateParams: rawTemplateParams,
         cast: sceneCast,
@@ -1310,13 +1462,11 @@ export class VideoGenerationAgentService {
               .map((node) => node.label)
           : [],
         title,
-        sceneText: fitInput.sceneText,
-        topic: fitInput.topic,
-        hasDerivedStage: !!(
-          interactionForRender?.puppet ||
-          interactionForRender?.vectorPerformance ||
-          interactionForRender?.action3d
-        ),
+        derivedStageCast,
+        hasActionPerformance,
+        sceneNarration: narration,
+        ...(templateReason ? { templateReason } : {}),
+        ...(declaredSemantics ? { declaredSemantics } : {}),
       });
       if (arbitration.decision !== 'keep') {
         this.logger.log(
@@ -1329,11 +1479,32 @@ export class VideoGenerationAgentService {
       const sceneTemplate = arbitration.template;
       const sceneTemplateParams =
         arbitration.decision === 'yield' ? undefined : arbitration.templateParams;
+      // v2：契约核对结果进证据。这里不改变渲染决定，只让 QA 能分清
+      // "没写契约 / 写了被丢 / 让位了 / 数值和旁白对不上"。
+      const contractAudit =
+        contractMode === 'v2' && contract
+          ? auditSceneContract(contractSource, narration, template, rawTemplateParams)
+          : null;
+      const contractEvidence =
+        contractMode === 'v2' && contract
+          ? {
+              mode: contractMode,
+              problems: contractAudit?.problems || contract.problems,
+              hints: contractAudit?.hints || [],
+              arbitration: {
+                template,
+                decision: arbitration.decision,
+                ...(arbitration.reason ? { reason: arbitration.reason } : {}),
+              },
+              degradations: [] as string[],
+            }
+          : undefined;
 
       return {
         id: `scene-${index + 1}`,
         title,
         narration,
+        ...(voiceRole ? { voiceRole } : {}),
         onScreenText,
         visualDescription,
         assetKey,
@@ -1381,6 +1552,8 @@ export class VideoGenerationAgentService {
         ...(sceneTemplateParams && Object.keys(sceneTemplateParams).length
           ? { templateParams: sceneTemplateParams }
           : {}),
+        ...(contractMode === 'v2' && contract?.setting ? { setting: contract.setting } : {}),
+        ...(contractEvidence ? { contract: contractEvidence } : {}),
         caption: onScreenText,
         whiteboard:
           scene?.whiteboard || scene?.visual?.whiteboard || payloadScene?.whiteboard || undefined,
@@ -1409,15 +1582,21 @@ export class VideoGenerationAgentService {
      * 装配期不会拖慢任何现有课程。
      */
     const assetOptions = { allowExternalAssets: options.assetPolicy !== 'local' };
-    if (options.assetPolicy !== 'local') {
-      const propArt = await resolveLessonPropArt(
-        builtScenes,
-        this.visualAssetService
-          ? { loadSvg: (name: string) => this.visualAssetService!.loadPropSvg(name, signal, assetOptions) }
-          : undefined,
-      );
-      attachPropArt(builtScenes, propArt);
-    }
+    // local 策略不再整段跳过：只读已有缓存（内置几何 + 磁盘缓存），
+    // 缺几何的道具在附件里标 contract-unfulfilled（方案 §6.2）。
+    const propArt = await resolveLessonPropArt(
+      builtScenes,
+      this.visualAssetService
+        ? {
+            loadSvg: (name: string) =>
+              this.visualAssetService!.loadPropSvg(name, signal, assetOptions),
+            loadBuiltin: (id: string) => this.visualAssetService!.loadBuiltinPropSvg(id),
+          }
+        : undefined,
+      signal,
+    );
+    attachPropArt(builtScenes, propArt);
+    attachPropUsage(builtScenes);
     signal?.throwIfAborted();
 
     if (!this.visualAssetService) {
@@ -1649,8 +1828,11 @@ import { SnailShellStudyStage } from "./character/SnailShellStudyStage";
 import { WorldLayer } from "./character/WorldLayer";
 import { cameraForWorld, normalizeWorld } from "./character/world";
 import type { MotionOp } from "./character/pose";
-import { portraitFraming, propSlotForSize } from "./character/stage-layout";
+import { framingFor, portraitFraming, propBounds, propSlotForSize, SUBJECT_TOP, unionAll } from "./character/stage-layout";
 import { PropGlyph } from "./character/prop-glyph";
+import { lookupEmoji } from "./stage/emoji-lexicon";
+import { countLayout } from "./stage/count-layout";
+import { capabilityOf, hasSemantics, missingCapabilities, semanticsOfContractView } from "./stage/contract-capabilities";
 import {
   builtinPropGlyph,
   propHeightRatio,
@@ -1714,6 +1896,8 @@ type Action3DView = {
     ears: "round" | "long" | "pointy" | "flap" | "none";
     tail: "stub" | "long" | "bushy";
     scale: number;
+    face?: "plain" | "mask" | "eyepatch" | "stripes" | "mane" | "antlers" | "horns";
+    earColor?: string;
   };
 };
 /**
@@ -1810,8 +1994,17 @@ type GeneratedScene = {
     id: string;
     label: string;
     heightRatio?: number;
-    place?: "hand" | "floor" | "worn";
+    place?: "hand" | "floor" | "worn" | "on" | "in";
     holder?: string;
+    anchor?: string;
+    affords?: "surface" | "container" | "canopy" | "page" | "@sky";
+    count?: number;
+    state?:
+      | { kind: "split"; pieces: number; from?: number }
+      | { kind: "open"; shows: string; from?: number }
+      | { kind: "empty" | "full"; contents: string; from?: number };
+    parts?: number;
+    quote?: string;
     art?: {
       markup?: string;
       canvas: number;
@@ -1820,6 +2013,21 @@ type GeneratedScene = {
       anchorX?: number;
       anchorY?: number;
       source: "builtin" | "library" | "generated" | "placeholder";
+      /** 课程级 alpha 几何；渲染层不读，供使用级派生与证据 */
+      geometry?: { canvas: number; grid: { size: number; cells: string }; content: { left: number; top: number; right: number; bottom: number }; outline: Array<{ x: number; y: number }> };
+    };
+    /** state=open 的内页 / empty|full 的内容物几何 */
+    stateArt?: {
+      shows?: { markup?: string; canvas: number; fill: number; anchorX?: number; anchorY?: number; source: string };
+      contents?: { markup?: string; canvas: number; fill: number; anchorX?: number; anchorY?: number; source: string };
+    };
+    /** 使用级派生：挂点/部位/降级证据（归一化 0..1 绘图盒坐标） */
+    usage?: {
+      slots?: Array<{ x: number; y: number }>;
+      tips?: Array<{ x: number; y: number }>;
+      contentCenter?: { x: number; y: number };
+      issues: Array<{ code: string; detail: string }>;
+      fulfilled: boolean;
     };
   }>;
   /** 角色间的结构化动作关系；有它就按关系演出画面，见 scene-interaction.ts */
@@ -1850,6 +2058,17 @@ type GeneratedScene = {
   domain?: string;
   template?: string;
   templateParams?: Record<string, any>;
+  /** v2 场景时段；缺省 = day（老分镜） */
+  setting?: { timeOfDay: "day" | "dusk" | "night" };
+  /** v2 契约核对证据：不改变渲染，只供 QA/重试定位 */
+  contract?: {
+    mode: string;
+    problems: Array<{ code: string; detail: string; propId?: string }>;
+    hints: string[];
+    arbitration: { template: string; decision: "keep" | "filled" | "yield"; reason?: string };
+    /** §6.4 降级证据：契约声明了但几何没兑现 */
+    degradations?: string[];
+  };
   caption?: string;
   whiteboard?: Record<string, any>;
   /** 归一化后的混色对 [{ a, b, result, aName, bName, resultName }]，仅 art.color-mixing 场景有 */
@@ -1951,16 +2170,28 @@ const SceneBackground: React.FC<{ scene: GeneratedScene }> = ({ scene }) => {
   const style = scene.backgroundStyle || "environment";
   const accent = scene.accentColor || "#4d96ff";
   const habitat = scene.habitat || "forest";
-  const night = habitat === "night";
+  // 契约声明优先于栖息地推断：setting.timeOfDay 是本幕"什么时候发生"的事实。
+  // 没声明时保持老行为（栖息地=night 即夜晚）。
+  const tod = scene.setting?.timeOfDay;
+  const dusk = tod === "dusk";
+  const night = tod ? tod === "night" : habitat === "night";
   const rain = /下雨|雨滴|雨水|雨声|\brain(?:ing|y)?\b/i.test(
     (scene.narration || "") + " " + (scene.visualDescription || ""),
   );
   const river = habitat === "river" || (scene.assetTags || []).includes("river");
   const meadow = habitat === "grassland";
-  const sky = rain ? "#678399" : night ? "#13233f" : meadow ? "#bfeaff" : "#a7e8ff";
-  // 夜晚/雨天 的地面要跟着暗下去，否则白天草地直接铺在夜空下面
-  const groundGrass = night ? "#2c4636" : rain ? "#527860" : meadow ? "#8ed47a" : "#69b66d";
-  const ground = river ? (night ? "#1d3f56" : rain ? "#3f7182" : "#5bc0de") : groundGrass;
+  const sky = rain ? "#678399" : dusk ? "#e58a63" : night ? "#13233f" : meadow ? "#bfeaff" : "#a7e8ff";
+  // 夜晚/傍晚/雨天 的地面要跟着暗下去，否则白天草地直接铺在夜空下面
+  const groundGrass = night ? "#2c4636" : dusk ? "#5d7a4d" : rain ? "#527860" : meadow ? "#8ed47a" : "#69b66d";
+  const ground = river
+    ? night
+      ? "#1d3f56"
+      : dusk
+        ? "#7a5a56"
+        : rain
+          ? "#3f7182"
+          : "#5bc0de"
+    : groundGrass;
   const sunPulse = interpolate(Math.sin(frame / 18), [-1, 1], [0.94, 1.06]);
   const sceneDur = Math.max(90, scene.durationFrames || 180);
   const travel = interpolate(frame, [0, sceneDur], [0, 1], { extrapolateRight: "clamp" });
@@ -1977,16 +2208,19 @@ const SceneBackground: React.FC<{ scene: GeneratedScene }> = ({ scene }) => {
   if (style === "neutral") {
     const sway = Math.sin(frame / 110) * 28;
     const relation = (scene.sceneGraph && scene.sceneGraph.relation) || "";
+    // 抽象背景不画地平线，但"夜晚"仍是这一幕的事实（契约 setting）：底色与
+    // 纹样按时段换色，否则"夜晚的天空"会落在亮白底上（QA 实测 blocker）。
+    const dim = night || dusk;
     return (
-      <AbsoluteFill style={{ backgroundColor: "#fcfeff", overflow: "hidden" }}>
+      <AbsoluteFill style={{ backgroundColor: night ? "#0d1a33" : dusk ? "#2b1f3d" : "#fcfeff", overflow: "hidden" }}>
         <svg width="1920" height="1080" viewBox="0 0 1920 1080" style={{ position: "absolute", inset: 0 }}>
           <defs>
             <radialGradient id={"glow-" + scene.id} cx="0.5" cy="0.5" r="0.5">
-              <stop offset="0%" stopColor={accent} stopOpacity="0.30" />
+              <stop offset="0%" stopColor={accent} stopOpacity={dim ? 0.2 : 0.3} />
               <stop offset="100%" stopColor={accent} stopOpacity="0" />
             </radialGradient>
             <pattern id={"dots-" + scene.id} width="64" height="64" patternUnits="userSpaceOnUse">
-              <circle cx="3" cy="3" r="2.4" fill={accent} opacity="0.10" />
+              <circle cx="3" cy="3" r="2.4" fill={night ? "#cfe6ff" : accent} opacity={night ? 0.14 : 0.1} />
             </pattern>
           </defs>
           <rect width="1920" height="1080" fill={"url(#dots-" + scene.id + ")"} />
@@ -2068,14 +2302,14 @@ const SceneBackground: React.FC<{ scene: GeneratedScene }> = ({ scene }) => {
               opacity: 0.98,
             }}
           />
-          <div style={{ position: "absolute", inset: 0, background: night ? "rgba(7, 18, 42, 0.26)" : "rgba(222, 255, 239, 0.14)" }} />
+          <div style={{ position: "absolute", inset: 0, background: night ? "rgba(7, 18, 42, 0.26)" : dusk ? "rgba(122, 53, 80, 0.24)" : "rgba(222, 255, 239, 0.14)" }} />
         </>
       ) : null}
       <svg width="1920" height="1080" viewBox="0 0 1920 1080" style={{ position: "absolute", inset: 0 }}>
         <defs>
           <linearGradient id={"sky-" + scene.id} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={rain ? "#4e6e86" : night ? "#101b36" : "#82ddff"} />
-            <stop offset="100%" stopColor={rain ? "#9bb5bd" : night ? "#24385e" : "#d8f8ff"} />
+            <stop offset="0%" stopColor={rain ? "#4e6e86" : dusk ? "#e07a4f" : night ? "#101b36" : "#82ddff"} />
+            <stop offset="100%" stopColor={rain ? "#9bb5bd" : dusk ? "#7c4b63" : night ? "#24385e" : "#d8f8ff"} />
           </linearGradient>
           <linearGradient id={"water-" + scene.id} x1="0" y1="0" x2="1" y2="0">
             <stop offset="0%" stopColor="#22b8cf" />
@@ -2088,9 +2322,13 @@ const SceneBackground: React.FC<{ scene: GeneratedScene }> = ({ scene }) => {
             <circle key={i} cx={80 + i * 72} cy={44 + (i % 6) * 42} r={2 + (i % 3)} fill="#fff7b8" opacity={0.45 + (i % 4) * 0.1} />
           ))
         ) : !rain ? (
-          <g transform={"translate(1620 138) scale(" + sunPulse + ")"}>
-            <circle r="69" fill="#ffd166" />
-            <circle r="93" fill="#ffd166" opacity="0.2" />
+          <g
+            transform={
+              "translate(" + (dusk ? 1560 : 1620) + " " + (dusk ? 430 : 138) + ") scale(" + sunPulse + ")"
+            }
+          >
+            <circle r={dusk ? 88 : 69} fill={dusk ? "#ff9f43" : "#ffd166"} />
+            <circle r={dusk ? 124 : 93} fill={dusk ? "#ff7f50" : "#ffd166"} opacity="0.2" />
           </g>
         ) : null}
         {/* 夜晚/雨天 用远山剪影代替太阳，画面才不会所有场景都是同一张白天 */}
@@ -2607,6 +2845,231 @@ const PropArt: React.FC<{ glyph: ScenePropGlyph | null; frame: number }> = ({ gl
 };
 
 /**
+ * 部位编号：声明了 parts 就在道具四周依次点亮 1..N。
+ *
+ * 有真实尖端（§6.3 的 alpha 凸包顶点）时按尖端放；没有时退回圆周均分——
+ * 后者在证据里一定是 parts-degraded，不算 parts 已兑现。
+ * 出现节奏跟着本幕时长推进，不抢主体入场的前半段，也保证最后一个编号在收尾前有停留时间。
+ */
+const PartBadges: React.FC<{
+  count: number;
+  frame: number;
+  duration: number;
+  accent: string;
+  tips?: Array<{ x: number; y: number }>;
+}> = ({ count, frame, duration, accent, tips }) => {
+  const n = Math.max(1, Math.min(10, Math.round(Number(count) || 1)));
+  const start = duration * 0.1;
+  const end = duration * 0.62;
+  const realTips = tips && tips.length === n ? tips : null;
+  return (
+    <g>
+      {Array.from({ length: n }, (_, i) => {
+        const at = n === 1 ? start : start + ((end - start) * i) / (n - 1);
+        const k = Math.max(0, Math.min(1, (frame - at) / 8));
+        if (k <= 0.001) return null;
+        const angle = -Math.PI / 2 + (i * Math.PI * 2) / n;
+        const radius = n <= 3 ? 44 : 56;
+        const tip = realTips ? realTips[i] : null;
+        const x = tip ? (tip.x - 0.5) * PROP_BOX : Math.cos(angle) * radius;
+        const y = tip ? (tip.y - 0.5) * PROP_BOX : Math.sin(angle) * radius;
+        return (
+          <g key={i} transform={"translate(" + x + " " + y + ") scale(" + k + ")"}>
+            <circle r={15} fill={accent} stroke="#ffffff" strokeWidth={4} />
+            <text
+              x={0}
+              y={6}
+              textAnchor="middle"
+              fontSize={19}
+              fontWeight={900}
+              fill="#ffffff"
+              fontFamily='"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif'
+            >
+              {i + 1}
+            </text>
+          </g>
+        );
+      })}
+    </g>
+  );
+};
+
+/** 从装配期的 art 直接取 glyph：state 的内页/内容物没有独立的 props 条目 */
+const glyphFromArt = (id: string, label: string, art: any): ScenePropGlyph | null => {
+  if (!art) return null;
+  return {
+    id,
+    label: label || id,
+    size: PROP_BOX,
+    canvas: art.canvas,
+    fill: art.fill,
+    anchorX: art.anchorX,
+    anchorY: art.anchorY,
+    markup: art.markup,
+    source: art.source,
+  } as ScenePropGlyph;
+};
+
+/**
+ * 状态切换时刻：stateFrom 是"从第几句旁白开始"，与 TTS 的句起点对齐。
+ * 没有时间戳时取幕中偏前的位置——切换要让孩子看见，不能一开场就是终态。
+ */
+const propStateFrameOf = (scene: GeneratedScene, duration: number, from?: number): number => {
+  const fallback = Math.round(duration * 0.32);
+  if (from === undefined) return fallback;
+  const starts: number[] = [];
+  (scene.subtitlePages || []).forEach((page) => {
+    const tokens = page.tokens || [];
+    const tokenStarts = page.starts || [];
+    tokens.forEach((token, i) => {
+      if (i === 0 || /[。！？!?；;]/.test(tokens[i - 1] || "")) starts.push(tokenStarts[i] || 0);
+    });
+  });
+  if (!starts.length) return fallback;
+  return starts[Math.max(0, Math.min(starts.length - 1, Math.round(from)))];
+};
+
+const propStateProgress = (
+  scene: GeneratedScene,
+  duration: number,
+  frame: number,
+  declared: { state?: { from?: number } } | undefined,
+): number => {
+  if (!declared || !declared.state) return 1;
+  const start = propStateFrameOf(scene, duration, declared.state.from);
+  return Math.max(0, Math.min(1, (frame - start) / 16));
+};
+
+/**
+ * 道具的唯一画法：几何 + 状态 + 部位编号。
+ *
+ * 舞台只决定"摆在哪"，不决定"画成什么"。徽章/矢量演出幕以前直接调
+ * PropArt，丢掉 state——「切成四份」的苹果在递接弧线上一直是完整的。
+ * 现在所有舞台都从这里画，声明过的状态只有这一条路径兑现。
+ */
+const PropGlyphNode: React.FC<{
+  scene: GeneratedScene;
+  id: string;
+  label?: string;
+  frame: number;
+  duration: number;
+  accent: string;
+}> = ({ scene, id, label, frame, duration, accent }) => {
+  const declared = (scene.props || []).find((item) => item.id === id);
+  const baseGlyph = propGlyphOf(scene, id, label);
+  const st = declared ? declared.state : undefined;
+  const p = propStateProgress(scene, duration, frame, declared as any);
+  let body: React.ReactNode = <PropArt glyph={baseGlyph} frame={frame} />;
+  if (st && st.kind === "split") {
+    const center = declared && declared.usage ? declared.usage.contentCenter : undefined;
+    const cx = center ? (center.x - 0.5) * PROP_BOX : 0;
+    const cy = center ? (center.y - 0.5) * PROP_BOX : 0;
+    const pieces = Math.max(2, Math.min(8, Math.round(st.pieces) || 2));
+    const clipId = "prop-split-" + scene.id + "-" + id;
+    body = (
+      <g>
+        <defs>
+          {Array.from({ length: pieces }, (_, i) => {
+            const a0 = (i / pieces) * Math.PI * 2 - Math.PI / 2;
+            const a1 = ((i + 1) / pieces) * Math.PI * 2 - Math.PI / 2;
+            const r = 260;
+            const x0 = cx + Math.cos(a0) * r;
+            const y0 = cy + Math.sin(a0) * r;
+            const x1 = cx + Math.cos(a1) * r;
+            const y1 = cy + Math.sin(a1) * r;
+            const d =
+              "M " + cx + " " + cy + " L " + x0 + " " + y0 +
+              " A " + r + " " + r + " 0 0 1 " + x1 + " " + y1 + " Z";
+            return (
+              <clipPath key={i} id={clipId + "-" + i}>
+                <path d={d} />
+              </clipPath>
+            );
+          })}
+        </defs>
+        {Array.from({ length: pieces }, (_, i) => {
+          const aMid = ((i + 0.5) / pieces) * Math.PI * 2 - Math.PI / 2;
+          const dx = Math.cos(aMid) * p * 18;
+          const dy = Math.sin(aMid) * p * 18;
+          return (
+            <g key={i} transform={"translate(" + dx + " " + dy + ")"}>
+              <g clipPath={"url(#" + clipId + "-" + i + ")"}>
+                <PropArt glyph={baseGlyph} frame={frame} />
+              </g>
+            </g>
+          );
+        })}
+      </g>
+    );
+  } else if (st && st.kind === "open") {
+    const showsGlyph =
+      declared && declared.stateArt && declared.stateArt.shows
+        ? glyphFromArt(String(st.shows), String(st.shows), declared.stateArt.shows)
+        : null;
+    body = (
+      <g>
+        <g opacity={0.5}>
+          <PropArt glyph={baseGlyph} frame={frame} />
+        </g>
+        <g opacity={p}>
+          <rect x={-58} y={-64} width={116} height={96} rx={12} fill="#fffdf4" stroke={accent} strokeWidth={3} />
+          <text x={0} y={-42} textAnchor="middle" fontSize={16} fontWeight={900} fill={accent}>
+            {String(st.shows).slice(0, 6)}
+          </text>
+          {showsGlyph ? (
+            <g transform="translate(0 24) scale(0.42)">
+              <PropArt glyph={showsGlyph} frame={frame} />
+            </g>
+          ) : null}
+        </g>
+      </g>
+    );
+  } else if (st && (st.kind === "empty" || st.kind === "full")) {
+    const slots = declared && declared.usage && declared.usage.slots ? declared.usage.slots : [];
+    const contentsGlyph =
+      st.kind === "full"
+        ? declared && declared.stateArt && declared.stateArt.contents
+          ? glyphFromArt(String(st.contents), String(st.contents), declared.stateArt.contents)
+          : propGlyphOf(scene, String(st.contents).toLowerCase(), String(st.contents))
+        : null;
+    body = (
+      <g>
+        <PropArt glyph={baseGlyph} frame={frame} />
+        {st.kind === "full" && contentsGlyph
+          ? slots.map((slot, i) => (
+              <g
+                key={i}
+                opacity={p}
+                transform={
+                  "translate(" + ((slot.x - 0.5) * PROP_BOX) + " " + ((slot.y - 0.5) * PROP_BOX) + ")"
+                }
+              >
+                <g transform="scale(0.3)">
+                  <PropArt glyph={contentsGlyph} frame={frame} />
+                </g>
+              </g>
+            ))
+          : null}
+      </g>
+    );
+  }
+  return (
+    <g>
+      {body}
+      {declared && declared.parts ? (
+        <PartBadges
+          count={declared.parts}
+          tips={declared.usage ? declared.usage.tips : undefined}
+          frame={frame}
+          duration={duration}
+          accent={accent}
+        />
+      ) : null}
+    </g>
+  );
+};
+
+/**
  * 矢量角色：优先用素材库的动物 SVG（32x32 viewBox 的精细 path，放大不失真），
  * 用纯代码驱动动画——入场弹性、呼吸起伏、身体前倾、手臂递出/接过/挥手。
  * 交互幕要同时出现两个不同角色，characterAssetSrc 每幕只解析一个主角，
@@ -2621,8 +3084,17 @@ const ActorFigure: React.FC<{
   accent: string;
 }> = ({ actor, frame, facing, gesture, accent }) => {
   const hasVector = !!actor.assetSrc || VECTOR_ANIMAL_IDS.indexOf(actor.id) >= 0;
-  const emoji = ANIMAL_EMOJI_MAP[actor.id] || "\u{1F43A}";
-  const hasHumanoidArms = ["bear", "monkey", "cat", "dog", "fox", "wolf", "panda", "mouse"].indexOf(actor.id) >= 0;
+  /**
+   * 字形按"是谁"解析，不再兜底狼：演员表里的妈妈/老师/小朋友没有动物 id，
+   * 旧实现一律画 \u{1F43A}，QA 连续两轮判"人物画成动物"。动物走 id 表，
+   * 查不到按 label 查名词词典；两者都查不到画首字徽章——宁可画"明"，
+   * 也不能把一个孩子画成狼。
+   */
+  const animalEmoji = ANIMAL_EMOJI_MAP[actor.id];
+  const emoji = animalEmoji || lookupEmoji(actor.label);
+  const hasHumanoidArms =
+    ["bear", "monkey", "cat", "dog", "fox", "wolf", "panda", "mouse"].indexOf(actor.id) >= 0 ||
+    (!animalEmoji && !!emoji);
   // 入场弹性：每幕开头角色从小到大弹入
   const enter = spring({ frame, fps: 30, config: { damping: 13, stiffness: 140 } });
   const scale = 0.55 + enter * 0.45;
@@ -2667,8 +3139,34 @@ const ActorFigure: React.FC<{
               src={staticFile(actor.assetSrc || "assets/vector/animals/" + actor.id + ".svg")}
               style={{ width: 288, height: 288, objectFit: "contain", transform: "scaleX(" + facing + ")" }}
             />
+          ) : emoji ? (
+            <span
+              style={{
+                fontSize: 194,
+                lineHeight: 1,
+                fontFamily: '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif',
+                transform: "scaleX(" + facing + ")",
+              }}
+            >
+              {emoji}
+            </span>
           ) : (
-            <span style={{ fontSize: 194, lineHeight: 1, transform: "scaleX(" + facing + ")" }}>{emoji}</span>
+            <span
+              style={{
+                width: 240,
+                height: 240,
+                borderRadius: "50%",
+                background: accent,
+                color: "#fff",
+                fontSize: 120,
+                fontWeight: 900,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              {actor.label.slice(0, 1)}
+            </span>
           )}
         </div>
         {gesture !== "idle" && hasHumanoidArms ? (
@@ -2764,7 +3262,7 @@ const VectorPerformanceStage: React.FC<{ scene: GeneratedScene; duration: number
           </svg>
           <div style={{ position: "absolute", left: 1280, top: 490 }}>
             <svg width="260" height="260" viewBox="-80 -80 160 160" style={{ overflow: "visible", filter: "drop-shadow(0 14px 16px rgba(0,0,0,0.2))" }}>
-              <PropArt glyph={propGlyphOf(scene, propId)} frame={frame} />
+              <PropGlyphNode scene={scene} id={propId} frame={frame} duration={duration} accent={accent} />
             </svg>
             <div style={{ textAlign: "center", fontSize: 34, fontWeight: 900, color: accent }}>{propLabelOf(scene, propId)}</div>
           </div>
@@ -2960,7 +3458,7 @@ const ActionStage: React.FC<{ scene: GeneratedScene; duration: number }> = ({ sc
             </svg>
             <div style={{ position: "absolute", left: propX - 90, top: propY - 90 }}>
               <svg width={180} height={180} viewBox="-80 -80 160 160" style={{ overflow: "visible", filter: "drop-shadow(0 14px 16px rgba(0,0,0,0.2))" }}>
-                <PropArt glyph={propGlyphOf(scene, it.propId)} frame={frame} />
+                <PropGlyphNode scene={scene} id={it.propId} frame={frame} duration={duration} accent={accent} />
               </svg>
             </div>
           </>
@@ -2981,7 +3479,7 @@ const ActionStage: React.FC<{ scene: GeneratedScene; duration: number }> = ({ sc
         {it.propId ? (
           <div style={{ position: "absolute", left: 810, top: 540 + lift }}>
             <svg width={300} height={300} viewBox="-80 -80 160 160" style={{ overflow: "visible", filter: "drop-shadow(0 18px 20px rgba(0,0,0,0.2))" }}>
-              <PropArt glyph={propGlyphOf(scene, it.propId)} frame={frame} />
+              <PropGlyphNode scene={scene} id={it.propId} frame={frame} duration={duration} accent={accent} />
             </svg>
           </div>
         ) : null}
@@ -3013,7 +3511,7 @@ const ActionStage: React.FC<{ scene: GeneratedScene; duration: number }> = ({ sc
         {it.propId ? (
           <div style={{ position: "absolute", left: 1300, top: 480 }}>
             <svg width={260} height={260} viewBox="-80 -80 160 160" style={{ overflow: "visible", filter: "drop-shadow(0 14px 16px rgba(0,0,0,0.2))" }}>
-              <PropArt glyph={propGlyphOf(scene, it.propId)} frame={frame} />
+              <PropGlyphNode scene={scene} id={it.propId} frame={frame} duration={duration} accent={accent} />
             </svg>
             <div style={{ textAlign: "center", fontSize: 34, fontWeight: 900, color: accent }}>{propLabelOf(scene, it.propId)}</div>
           </div>
@@ -4578,12 +5076,59 @@ const narrationCueFrame = (scene: GeneratedScene, pattern: RegExp): number | nul
   );
 };
 
-const floorPropStep = (
-  slot: number,
-  pointPropPlaced: boolean,
+/**
+ * 同侧地面道具的中心 x：这一侧已经摆过东西（outer = 已占最外沿）时，从它
+ * 外面接排，并留 0.12 的缝；否则用该尺寸的默认槽位。按"第几个槽位"推步长
+ * 不知道前一组是 N 份并排（5 个苹果横宽 1.3），第二组会直接压上去。
+ */
+const floorSlotForGroup = (
   side: 1 | -1,
-  pointSide: 1 | -1,
-): number => Math.floor(slot / 2) + (pointPropPlaced && side === pointSide ? 1 : 0);
+  desired: number,
+  span: number,
+  outer?: number,
+): number => {
+  if (outer === undefined) return desired;
+  return side < 0
+    ? Math.min(desired, outer - 0.12 - span / 2)
+    : Math.max(desired, outer + 0.12 + span / 2);
+};
+
+/**
+ * @sky 的每一组各占一条横向轨道：先声明的在上，后面的依次往下排。
+ * 相邻两条带心的距离按两组的半高之和再加一条缝——只按下方一组的尺寸
+ * 排队，月亮这种更大的图形会压到下一组的标签上。
+ */
+const skyBandRows = (sizes: number[], start = 1.35): number[] => {
+  const rows = sizes.map(() => start);
+  let cursor = start;
+  for (let i = sizes.length - 1; i >= 0; i -= 1) {
+    rows[i] = cursor;
+    if (i > 0) cursor += (sizes[i] + sizes[i - 1]) / 2 + 0.1;
+  }
+  return rows;
+};
+
+/**
+ * 子道具字号必须认得挂点间距：按原尺寸画，5 个苹果会叠成一个红色团块。
+ * 同一组里最近的两个中心之间，至少容得下 92% 的间距。
+ */
+const fitChildGlyphSize = (
+  size: number,
+  centers: Array<{ x: number; y: number }>,
+): number => {
+  if (centers.length < 2) return size;
+  let minGap = Infinity;
+  for (let i = 0; i < centers.length; i += 1) {
+    for (let j = i + 1; j < centers.length; j += 1) {
+      minGap = Math.min(
+        minGap,
+        Math.hypot(centers[i].x - centers[j].x, centers[i].y - centers[j].y),
+      );
+    }
+  }
+  const fit = minGap * 0.92;
+  return Number.isFinite(fit) && fit > 0 ? Math.min(size, fit) : size;
+};
 
 /** 旁白说“在叶子上发现蜗牛”时，指认幕必须真的把蜗牛放到叶片上，而不是各画各的。 */
 const pointedLeafCarrier = (
@@ -5269,7 +5814,20 @@ const SceneGraphStage: React.FC<{ scene: GeneratedScene; duration: number }> = (
 /** 转场时长：12 帧 = 0.4s，短到不打断讲解，长到能看清是"推上来" */
 const SCENE_SLIDE_FRAMES = 12;
 
-const NativeTemplateStage: React.FC<{ scene: GeneratedScene; duration: number }> = ({ scene, duration }) => (
+const contractOfScene = (scene: GeneratedScene) =>
+  scene.setting || (scene.props && scene.props.length) || scene.template === "action.track"
+    ? {
+        ...(scene.setting ? { setting: scene.setting } : {}),
+        ...(scene.props && scene.props.length ? { props: scene.props } : {}),
+        ...(scene.template === "action.track" && scene.templateParams
+          ? { track: scene.templateParams as { cells: string[]; runner?: string; path?: number[]; highlight?: number[]; quote?: string } }
+          : {}),
+      }
+    : undefined;
+
+const NativeTemplateStage: React.FC<{ scene: GeneratedScene; duration: number }> = ({ scene, duration }) => {
+  const contract = contractOfScene(scene);
+  return (
   <AnimatedSceneRouter
     data={{
       title: scene.title,
@@ -5281,13 +5839,148 @@ const NativeTemplateStage: React.FC<{ scene: GeneratedScene; duration: number }>
       durationFrames: duration,
       subtitlePages: scene.subtitlePages,
       whiteboard: scene.whiteboard as TeachingSlide['whiteboard'],
+      ...(contract ? { contract } : {}),
       animationTemplate: {
         id: scene.template as AnimationTemplateId,
         params: scene.templateParams || {},
       },
     }}
   />
-);
+  );
+};
+
+/**
+ * 道具舞台：兑现契约声明的道具语义，但这一幕没有角色动作可演。
+ *
+ * 方案 §3.3 的让位顺序：原生模板（能力表能全部兑现）→ Puppet2D/道具舞台 →
+ * action.* → 关系图 → 标准页。图板、关系图、三维舞台都不读 props，让它们
+ * 压过契约等于"声明了却没画"（§0.2）。道具按与 Puppet2D 同一条投影摆上去：
+ * 世界坐标 × ppu，标签向上避让。背景、标题和字幕仍由 SceneLayer 统一负责。
+ */
+const PropStage: React.FC<{
+  scene: GeneratedScene;
+  props: Array<{
+    x: number;
+    y: number;
+    size: number;
+    label?: string;
+    /** 标签挂在整组道具的顶边中点，而不是某一份复制品的头顶 */
+    labelAt?: { x: number; y: number };
+    node: React.ReactNode;
+  }>;
+}> = ({ scene, props }) => {
+  const frame = useLocalFrame();
+  const world = normalizeWorld(scene.world);
+  // 时段优先于场地外观：WorldLayer 画的是白天配方，夜/傍晚幕叠上去会自相矛盾。
+  // 这种幕只用 SceneLayer 已按时段渲染的 SceneBackground。
+  const tod = scene.setting?.timeOfDay;
+  const showWorld = world && (!tod || tod === "day");
+  const boxes = props.map(propBounds);
+  const bounds = unionAll(boxes);
+  // 唯一一件立在地面的道具就是这一屏的教学主体，拉到特写；成组或承载在
+  // 其他道具上的（树上的苹果、天上的月亮）用全景——但如果整屏只有一件
+  // 地面道具、其余都挂在它身上，它就是主体，同样按特写取景（否则背景里
+  // 的装饰树比"树上的苹果"还抢眼）。
+  const declared = scene.props || [];
+  const floorProps = declared.filter(
+    (item) => item.place !== "on" && item.place !== "in",
+  );
+  const anchoredProps = declared.filter(
+    (item) => item.place === "on" || item.place === "in",
+  );
+  const singleSubjectTree =
+    floorProps.length === 1 &&
+    anchoredProps.length > 0 &&
+    anchoredProps.every((item) => item.anchor === floorProps[0].id);
+  const soloProp =
+    (declared.length === 1 &&
+      declared[0].place !== "on" &&
+      declared[0].place !== "in") ||
+    singleSubjectTree;
+  const shot: "wide" | "close" = soloProp ? "close" : "wide";
+  const worldCamera = showWorld && world ? cameraForWorld(world, shot, bounds) : null;
+  const baseFraming = worldCamera
+    ? worldCamera
+    : framingFor(
+        // 没有场地时取景仍按道具自身的包围盒：被讲解的主体必须占据画面，
+        // 而不是缩在角落等角色入场。
+        { bounds, subjectHeight: Math.max(0.35, ...props.map((p) => p.size)) },
+        shot,
+      );
+  // 纵向不许顶进标题带：标签画在道具上方，它的行高也要一起避让，否则
+  // 最高一排标签会落进标题胶囊。这里把标签预留量并从可用高度里扣掉。
+  const labelPad = props.some((p) => p.label) ? 46 : 0;
+  const ppu = Math.min(
+    baseFraming.ppu,
+    (baseFraming.groundY - SUBJECT_TOP - labelPad) / Math.max(0.2, bounds.maxY),
+  );
+  const framing = { originX: baseFraming.originX, groundY: baseFraming.groundY, ppu };
+  // 标签不许互相叠字：承载方（大树）与挂在它身上的子道具（苹果）的标签
+  // 锚点只差一个字号的高度，两条都画就糊成一团。碰撞时保留更具体的一方
+  // ——尺寸小的那个才是这一屏要讲的对象。
+  const labelAnchorOf = (p: { x: number; y: number; size: number; labelAt?: { x: number; y: number } }) =>
+    p.labelAt || { x: p.x, y: p.y + p.size / 2 + 0.02 };
+  const labelWidthOf = (p: { label?: string }) => String(p.label || "").length * 34;
+  const hiddenLabels = new Set<number>();
+  {
+    const order = props
+      .map((p, i) => ({ p, i }))
+      .filter(({ p }) => p.label)
+      .sort((a, b) => a.p.size - b.p.size);
+    const kept: number[] = [];
+    for (const cur of order) {
+      const c = labelAnchorOf(cur.p);
+      const collides = kept.some((ki) => {
+        const k = labelAnchorOf(props[ki]);
+        return (
+          Math.abs(c.x - k.x) * ppu < (labelWidthOf(cur.p) + labelWidthOf(props[ki])) / 2 + 8 &&
+          Math.abs(c.y - k.y) * ppu < 44
+        );
+      });
+      if (collides) hiddenLabels.add(cur.i);
+      else kept.push(cur.i);
+    }
+  }
+  const accent = scene.accentColor || "#4d96ff";
+  return (
+    <AbsoluteFill style={{ overflow: "hidden" }}>
+      {showWorld && world && worldCamera ? <WorldLayer world={world} camera={{ ...worldCamera, ppu }} frame={frame} /> : null}
+      <svg
+        width={1920}
+        height={1080}
+        viewBox="0 0 1920 1080"
+        style={{ position: "absolute", inset: 0, overflow: "visible" }}
+      >
+        {props.map((p, i) => {
+          const px = framing.originX + p.x * framing.ppu;
+          const py = framing.groundY - p.y * framing.ppu;
+          const sizePx = p.size * framing.ppu;
+          return (
+            <g key={"prop-" + i} transform={"translate(" + px + " " + py + ")"}>
+              {/* node 的绘制盒子是 -80..80，按目标尺寸缩放 */}
+              <g transform={"scale(" + sizePx / 160 + ")"}>{p.node}</g>
+              {p.label && !hiddenLabels.has(i) ? (
+                <text
+                  x={p.labelAt ? (p.labelAt.x - p.x) * framing.ppu : 0}
+                  y={p.labelAt ? (p.y - p.labelAt.y) * framing.ppu - 8 : -sizePx / 2 - 14}
+                  textAnchor="middle"
+                  fontSize={34}
+                  fontWeight={900}
+                  fill={accent}
+                  stroke="#ffffff"
+                  strokeWidth={6}
+                  paintOrder="stroke"
+                >
+                  {p.label}
+                </text>
+              ) : null}
+            </g>
+          );
+        })}
+      </svg>
+    </AbsoluteFill>
+  );
+};
 
 const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boolean }> = ({ scene, index, isLast }) => {
   const frame = useCurrentFrame();
@@ -5339,9 +6032,17 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
     ? scene.interaction.puppet?.sequence?.map((step) => step.motion) ||
       scene.interaction.vectorPerformance?.steps?.map((step) => step.motion) || [scene.interaction.verb]
     : [];
-  const actionCarriesScene = !figureHasEnvironment && performanceMotions.some((motion) =>
+  /**
+   * 契约声明的语义（状态/承载/数量/部位）只有会画道具的舞台能兑现。关系图、
+   * 图板、三维舞台都不读 props；让它们按"动作是否承载知识"压过角色舞台，
+   * "翻开绘本""树上的苹果"就只剩证据没有画面——违反 §0.2。所以声明了语义的幕，
+   * 角色舞台优先。
+   */
+  const contractSemantics = semanticsOfContractView(contractOfScene(scene));
+  const contractNeedsPropStage = hasSemantics(contractSemantics);
+  const actionCarriesScene = contractNeedsPropStage || (!figureHasEnvironment && performanceMotions.some((motion) =>
     !["speak", "point", "hold", "wave", "cheer", "idle", "sit"].includes(motion)
-  );
+  ));
   const hasInteraction =
     !!scene.interaction && (scene.interaction.actors || []).length > 0 &&
     (!(rawFigure || rawGraph) || actionCarriesScene);
@@ -5350,7 +6051,8 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
   // 命中就取代 2D 演出；关掉（VIDEO_3D_STAGE=off 或依赖缺失）时同一分镜
   // 仍走 ActionStage 的降级分支，内容不变、只是没有接触关系。
   const action3d = hasInteraction ? scene.interaction!.action3d : undefined;
-  const use3d = !!action3d && (action3d.motion === "slide" || action3d.motion === "dribble");
+  // 声明了道具语义时，动作的"接触"要让位给能画出道具状态的 2D 舞台
+  const use3d = !!action3d && !contractNeedsPropStage && (action3d.motion === "slide" || action3d.motion === "dribble");
   /**
    * 二维全身角色的准入。判断依据是"这一幕的动作需求有没有渲染器能演"，
    * 不是"哪个字段非空"：
@@ -5378,6 +6080,15 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
     !!scene.template &&
     isKnownAnimationTemplate(scene.template) &&
     (scene.template !== "language.whiteboard-story" || !!scene.whiteboard);
+  /**
+   * 原生模板只有在能力表里声明能兑现本幕全部语义时才能演这一幕。模板读不到
+   * contract、或者只兑现一部分，都得让位（§0.2、§3.3）——否则"同一条判断"
+   * 在后端仲裁和渲染端各写一套，最终成片还是旧画面。
+   */
+  const hasNativeTemplateStage =
+    hasNativeTemplate &&
+    (!contractNeedsPropStage ||
+      missingCapabilities(capabilityOf(scene.template), contractSemantics).length === 0);
   // 头像分支的取景盒子：贴地用底、离地 92%。徽章没有脚也没有地面，
   // 不算世界坐标，但它同样不能侵入标题带——位置与缩放都从这里来。
   const portrait = portraitFraming();
@@ -5402,19 +6113,35 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
   /** 声明为"拿在手里"的道具：单人手持时跟着手走，不占地面槽位 */
   const sceneHandProp = (scene.props || []).find((item) => item.place === "hand");
 
+  /** 从装配期的 art 直接取 glyph：state 的内页/内容物没有独立的 props 条目 */
+  /** 同一个道具的绘制入口：几何 + 状态 + 部位编号都在 PropGlyphNode 这一条路径上 */
+  const propNode = (id: string, label?: string) => (
+    <PropGlyphNode scene={scene} id={id} label={label} frame={stageFrame} duration={duration} accent={accent} />
+  );
+
   /**
    * 场地里的道具（世界坐标）。三处合并，同一个 id 只摆一次：
    *  - 指认幕的被指物：站在哪边就摆另一边（pointSlot），别挡住角色；
-   *  - 分镜声明的 floor 道具：左右交替排开，同侧第二个往外让一格；
+   *  - 分镜声明的 floor 道具：左右交替排开，同侧后续道具从已占最外沿往外接；
    *  - 声明为 hand 的道具不在这里——它跟着手走（见下面的 carry）。
    *
    * 为什么用 place 判断"是不是声明的"：老分镜的 props 只有 {id,label}，
    * 没有 place 字段，于是这个循环一个都不会收，画面与改动前逐字节一致。
    */
   const stageProps = (() => {
-    const list: Array<{ x: number; y: number; size: number; label?: string; node: React.ReactNode }> = [];
+    const list: Array<{
+      x: number;
+      y: number;
+      size: number;
+      label?: string;
+      labelAt?: { x: number; y: number };
+      node: React.ReactNode;
+    }> = [];
     const used = new Set<string>();
-    let pointPropPlaced = false;
+    /** 已摆放道具的世界位置：on/in 的子道具按承载方的真实盒子投影 */
+    const placedProps = new Map<string, { x: number; y: number; size: number }>();
+    /** 每侧已经占用的最外沿（世界 x）：同侧再摆道具时从它外面接着排 */
+    const sideOuter = new Map<1 | -1, number>();
     const propId = scene.interaction ? scene.interaction.propId : undefined;
     // 幕级变量在这里读不出来：puppet 可能不存在（徽章/关系图/纯静态幕），
     // 直接 puppet.motion 会让"没有全身角色"的幕整片渲染失败。
@@ -5425,6 +6152,56 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
       if (!id) return undefined;
       const hit = (scene.props || []).find((item) => item.id === id);
       return hit ? hit.place : undefined;
+    };
+    /** 一件道具（含 count 复制品）在世界上占的横向宽度，与 pushPropCopies 同源 */
+    const groupSpan = (item: { count?: number }, size: number): number => {
+      const n = Math.max(1, Math.min(10, Math.round(Number(item.count) || 1)));
+      if (n === 1) return size;
+      const layout = countLayout(n);
+      return layout.cols * size * Math.min(1, 3.2 / layout.cols) * 1.08;
+    };
+    /**
+     * 显式 count 是数量的唯一来源：声明了 N 个就把同一份 glyph 摆 N 份。
+     * 槽位来自 stage/count-layout（与 ActionScene 共享布局参数），这里投影到
+     * 世界坐标：x 以原槽位为中心铺开，y 从地面往上叠行。
+     * 标签只挂在整组一件上，但锚点是"整组顶边中点"——按第一份的头顶挂，
+     * 既会让"五个苹果"看起来只有一个有名字，又会被别组道具盖住。
+     */
+    const pushPropCopies = (
+      item: { id: string; label?: string; count?: number },
+      base: { x: number; y: number; size: number },
+      label: string,
+    ) => {
+      const n = Math.max(1, Math.min(10, Math.round(Number(item.count) || 1)));
+      const glyph = propNode(item.id, item.label);
+      if (n === 1) {
+        list.push({
+          ...base,
+          ...(label ? { label, labelAt: { x: base.x, y: base.y + base.size / 2 + 0.02 } } : {}),
+          node: glyph,
+        });
+        return;
+      }
+      const layout = countLayout(n);
+      // 同行 3 个以内保持原尺寸；再多就缩小，避免 N 个道具把镜头拉得太远
+      const copySize = base.size * Math.min(1, 3.2 / layout.cols);
+      const gap = copySize * 1.08;
+      const width = layout.cols * gap;
+      const bottom = Math.max(0, base.y - base.size / 2);
+      const groupTop = bottom + copySize + (layout.rows - 1) * gap + 0.02;
+      const labelRow = Math.floor(layout.cols / 2);
+      layout.slots.forEach((slot, i) => {
+        const row = layout.rows === 1 ? 0 : i < layout.cols ? 0 : 1;
+        list.push({
+          x: base.x + (slot.x - 0.5) * width,
+          y: bottom + copySize / 2 + (layout.rows - 1 - row) * gap,
+          size: copySize,
+          ...(i === labelRow && label
+            ? { label, labelAt: { x: base.x, y: groupTop } }
+            : {}),
+          node: glyph,
+        });
+      });
     };
     // 指认幕：被指的东西必须画出来，否则"指着空气"比不指更差。
     // 串演幕同理——point 可能不在第一段，光看 puppet.motion 会漏掉道具。
@@ -5450,42 +6227,133 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
           x: pointSlot.x,
           y: carrierSize / 2,
           size: carrierSize,
-          node: <PropArt glyph={propGlyphOf(scene, carrierId)} frame={stageFrame} />,
+          node: propNode(carrierId),
         });
       }
       used.add(propId);
-      list.push({
-        x: pointSlot.x,
-        y: carrierSize > 0 ? carrierSize + pointSlot.size / 2 - 0.02 : pointSlot.y,
-        size: pointSlot.size,
-        label: propLabelOf(scene, propId),
-        node: <PropArt glyph={propGlyphOf(scene, propId)} frame={stageFrame} />,
-      });
-      pointPropPlaced = true;
+      const pointed = (scene.props || []).find((item) => item.id === propId);
+      pushPropCopies(
+        pointed || { id: propId, label: propLabelOf(scene, propId) },
+        {
+          x: pointSlot.x,
+          y: carrierSize > 0 ? carrierSize + pointSlot.size / 2 - 0.02 : pointSlot.y,
+          size: pointSlot.size,
+        },
+        propLabelOf(scene, propId),
+      );
+      sideOuter.set(pointSide, pointSlot.x + (pointSide * groupSpan(pointed || {}, pointSlot.size)) / 2);
     }
     let slot = 0;
     for (const item of scene.props || []) {
-      if (!item.place || item.place === "hand" || item.place === "worn") continue;
+      if (
+        !item.place ||
+        item.place === "hand" ||
+        item.place === "worn" ||
+        item.place === "on" ||
+        item.place === "in"
+      ) {
+        continue;
+      }
       if (used.has(item.id)) continue;
       used.add(item.id);
       const side: 1 | -1 = slot % 2 === 0 ? -1 : 1;
-      // 指认物已经占了一侧。同侧装饰若仍从同一槽位起排，会与蜗牛和它的标签完全重叠；
-      // 从外侧第二格开始，既保留左右交替，又让每个标签都有自己的空间。
-      const step = floorPropStep(slot, pointPropPlaced, side, pointSide);
-      // 尺寸按这个道具自己的身高比；同侧第二个往外让"一格道具宽 + 一点缝"
+      // 尺寸按这个道具自己的身高比；同侧已经摆过东西时，从它的最外沿
+      // 继续往外排。原来按"第几个槽位"推步长，不知道前一组是 N 份并排
+      // （5 个苹果横宽 1.3），手这类第二组就会直接落在苹果上。
       const size = propSizeFor(propRatioOf(scene, item.id));
+      const span = groupSpan(item, size);
+      const desired = propSlotForSize(side, size).x;
+      const x = floorSlotForGroup(side, desired, span, sideOuter.get(side));
+      sideOuter.set(side, side < 0 ? x - span / 2 : x + span / 2);
       const base = propSlotForSize(side, size);
-      list.push({
-        x: side * (Math.abs(base.x) + step * (size + 0.12)),
-        y: base.y,
-        size,
-        label: item.label || PROP_LABELS[item.id] || "",
-        node: <PropArt glyph={propGlyphOf(scene, item.id, item.label)} frame={stageFrame} />,
-      });
+      const before = list.length;
+      pushPropCopies(
+        item,
+        {
+          x,
+          y: base.y,
+          size,
+        },
+        item.label || PROP_LABELS[item.id] || "",
+      );
+      if (list.length > before) {
+        placedProps.set(item.id, { x: list[before].x, y: list[before].y, size });
+      }
       slot += 1;
+    }
+    /**
+     * on/in：子道具贴着承载方的真实盒子投影（挂点来自装配期的 alpha 几何）。
+     * 承载方没画出来时仍留在"上方"而不是地面——把 on/in 悄悄退成 floor 是
+     * 方案 §6.4 明确禁止的；缺几何的证据已经写在 contract.degradations。
+     *
+     * @sky 不是"一个点"，是一整条天空：月亮和星星若共用同一个高度，
+     * 月亮会正好糊在中间那颗星星上。每个 @sky 组各占一条轨道，先声明的
+     * 在上（月亮），后面的往下叠，互不覆盖。
+     */
+    const skyGroups = (scene.props || []).filter(
+      (item) =>
+        (item.place === "on" || item.place === "in") &&
+        item.anchor === "@sky" &&
+        !used.has(item.id),
+    );
+    const skyRows = skyBandRows(
+      skyGroups.map((item) => propSizeFor(propRatioOf(scene, item.id))),
+    );
+    const skyBandY = new Map<string, number>();
+    skyGroups.forEach((item, i) => skyBandY.set(item.id, skyRows[i]));
+    for (const item of scene.props || []) {
+      if (item.place !== "on" && item.place !== "in") continue;
+      if (used.has(item.id)) continue;
+      used.add(item.id);
+      let size = propSizeFor(propRatioOf(scene, item.id));
+      const slots =
+        item.usage && item.usage.slots && item.usage.slots.length
+          ? item.usage.slots
+          : [{ x: 0.5, y: 0.12 }];
+      const anchorId = item.anchor || "";
+      const anchor = anchorId === "@sky" ? null : placedProps.get(anchorId);
+      const centers = slots.map((point) => {
+        if (anchorId === "@sky") {
+          return {
+            x: (point.x - 0.5) * 1.6,
+            y: (skyBandY.get(item.id) ?? 1.35) - point.y * 0.35,
+          };
+        }
+        if (anchor) {
+          return {
+            x: anchor.x + (point.x - 0.5) * anchor.size,
+            y: anchor.y + anchor.size / 2 - point.y * anchor.size + size / 2,
+          };
+        }
+        return { x: (point.x - 0.5) * 1.1, y: 0.95 };
+      });
+      // 挂点决定位置，字号必须认得这些挂点的间距：5 个苹果的原尺寸在
+      // 半个树冠里放不下时，不收缩就会叠成一个红色团块。
+      size = fitChildGlyphSize(size, centers);
+      const minX = Math.min(...centers.map((c) => c.x - size / 2));
+      const maxX = Math.max(...centers.map((c) => c.x + size / 2));
+      const maxY = Math.max(...centers.map((c) => c.y + size / 2));
+      const labelAt = { x: (minX + maxX) / 2, y: maxY + 0.02 };
+      centers.forEach((center, i) => {
+        list.push({
+          x: center.x,
+          y: center.y,
+          size,
+          ...(i === 0 && item.label ? { label: item.label, labelAt } : {}),
+          node: propNode(item.id, item.label),
+        });
+      });
     }
     return list.length ? list : undefined;
   })();
+
+  /**
+   * 声明了道具语义、却没有角色动作/能力匹配的原生模板时，画面只剩道具可画。
+   * 关系图和"标准页"都读不懂 place/anchor/count/state，让它们演这一幕就是 §0.2
+   * 禁止的"写了没画"；这里排到它们前面。
+   */
+  const propStageProps =
+    contractNeedsPropStage && !hasNativeTemplateStage && !hasInteraction ? stageProps : undefined;
 
   return (
     // 冻结在"子组件开始收尾淡出"之前（各组件都在 duration 前 ~12 帧起淡出）。
@@ -5499,35 +6367,9 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
         overflow: "hidden",
       }}
     >
-      {!hasNativeTemplate ? <SceneBackground scene={scene} /> : null}
+      {!hasNativeTemplateStage ? <SceneBackground scene={scene} /> : null}
       {/* 地面阴影只在有地面的环境背景里成立；中性背景没有地面，投影会变成"悬空的黑影" */}
-      {!hasNativeTemplate && backgroundStyle === "environment" ? <GroundShadow scene={scene} duration={duration} /> : null}
-      {!hasNativeTemplate ? (
-      <div
-        style={{
-          position: "absolute",
-          left: 0,
-          right: 0,
-          top: 42,
-          display: "flex",
-          justifyContent: "center",
-          transform: "translateY(" + titleY + "px)",
-        }}
-      >
-        <div
-          style={{
-            borderRadius: 999,
-            background: "rgba(255, 255, 255, 0.88)",
-            padding: "12px 36px",
-            fontSize: 42,
-            fontWeight: 900,
-            color: "#12303a",
-          }}
-        >
-          {sceneTitle}
-        </div>
-      </div>
-      ) : null}
+      {!hasNativeTemplateStage && backgroundStyle === "environment" ? <GroundShadow scene={scene} duration={duration} /> : null}
       {scene.snailShellStudy ? (
         <SnailShellStudyStage
           mode={scene.snailShellStudy}
@@ -5542,8 +6384,10 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
           houseAnalogy={/房子|房间|house|room/i.test(scene.narration || "")}
           badgeVisible={!!(shellBeat && shellBeat.current && (shellBeat.current.reveal || []).indexOf("observer-badge") >= 0)}
         />
-      ) : hasNativeTemplate ? (
+      ) : hasNativeTemplateStage ? (
         <NativeTemplateStage scene={scene} duration={duration} />
+      ) : propStageProps ? (
+        <PropStage scene={scene} props={propStageProps} />
       ) : hasFigure ? (
         <FigureStage scene={scene} duration={duration} />
       ) : use3d && action3d ? (
@@ -5601,9 +6445,7 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
             carry:
               puppet.partner && puppet.carryBy && scene.interaction!.propId
                 ? {
-                    node: (
-                      <PropArt glyph={propGlyphOf(scene, scene.interaction!.propId)} frame={stageFrame} />
-                    ),
+                    node: propNode(scene.interaction!.propId),
                     // 手里的东西与地上的是同一个尺寸协议：道具高 = 身高 × 比例。
                     // 以前这里硬编码 0.36，同一个苹果拿在手里和放在地上是两种大小。
                     size: propSizeFor(propRatioOf(scene, scene.interaction!.propId)),
@@ -5613,7 +6455,7 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
                   ? {
                       // 单人手持："小熊拿着苹果走过来"。以前这类幕只在 point 时摆道具，
                       // 于是"拿着"两个字在画面上什么都没发生——苹果根本没出现。
-                      node: <PropArt glyph={propGlyphOf(scene, sceneHandProp.id, sceneHandProp.label)} frame={stageFrame} />,
+                      node: propNode(sceneHandProp.id, sceneHandProp.label),
                       size: propSizeFor(propRatioOf(scene, sceneHandProp.id)),
                       by: "self" as const,
                     }
@@ -5666,7 +6508,7 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
                 return (
                   <div key={prop.id + i} style={{ position: "absolute", left: side < 0 ? 8 + slot * 116 : 596 - slot * 116, top: 168 + slot * 34 }}>
                     <svg width="150" height="150" viewBox="-80 -80 160 160" style={{ overflow: "visible", filter: "drop-shadow(0 12px 14px rgba(0,0,0,0.18))" }}>
-                      <PropArt glyph={propGlyphOf(scene, prop.id, prop.label)} frame={frame} />
+                      {propNode(prop.id, prop.label)}
                     </svg>
                     <div style={{ marginTop: -4, textAlign: "center", fontSize: 28, fontWeight: 900, color: scene.accentColor }}>
                       {PROP_LABELS[prop.id] || prop.label}
@@ -5678,6 +6520,34 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
           </div>
         </>
       )}
+      {/* 标题胶囊必须画在舞台链之后：道具舞台的世界层是不透明整屏，
+          画在前面会被它整块盖住，孩子就看不到这一屏该看什么。 */}
+      {!hasNativeTemplateStage ? (
+      <div
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          top: 42,
+          display: "flex",
+          justifyContent: "center",
+          transform: "translateY(" + titleY + "px)",
+        }}
+      >
+        <div
+          style={{
+            borderRadius: 999,
+            background: "rgba(255, 255, 255, 0.88)",
+            padding: "12px 36px",
+            fontSize: 42,
+            fontWeight: 900,
+            color: "#12303a",
+          }}
+        >
+          {sceneTitle}
+        </div>
+      </div>
+      ) : null}
       <SubtitleTrack scene={scene} duration={duration} />
     </AbsoluteFill>
     </FrameOverride.Provider>

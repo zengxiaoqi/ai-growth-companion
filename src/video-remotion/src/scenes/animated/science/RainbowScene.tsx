@@ -11,6 +11,7 @@ import { SPRING_CONFIGS } from "../../../theme/animations";
 import { PALETTE } from "../../../theme/colors";
 import { FONT_FAMILY } from "../../../theme/fonts";
 import type { TeachingSlide } from "../../../data/topic-video";
+import { labelsOf } from "../../../stage/scene-labels";
 
 type Props = {
   data: TeachingSlide;
@@ -18,14 +19,18 @@ type Props = {
   height: number;
 };
 
+// [0]/[1] 是圈层标注，[2..8] 才是七色；后端校验读的是同一份
+const RAINBOW_LABELS = labelsOf("science.rainbow");
+const OUTER_RING_LABEL = RAINBOW_LABELS[0];
+const INNER_RING_LABEL = RAINBOW_LABELS[1];
 const COLORS = [
-  { name: "红", hex: "#F44336" },
-  { name: "橙", hex: "#FF9800" },
-  { name: "黄", hex: "#FFEB3B" },
-  { name: "绿", hex: "#4CAF50" },
-  { name: "青", hex: "#00BCD4" },
-  { name: "蓝", hex: "#2196F3" },
-  { name: "紫", hex: "#9C27B0" },
+  { name: RAINBOW_LABELS[2], hex: "#F44336" },
+  { name: RAINBOW_LABELS[3], hex: "#FF9800" },
+  { name: RAINBOW_LABELS[4], hex: "#FFEB3B" },
+  { name: RAINBOW_LABELS[5], hex: "#4CAF50" },
+  { name: RAINBOW_LABELS[6], hex: "#00BCD4" },
+  { name: RAINBOW_LABELS[7], hex: "#2196F3" },
+  { name: RAINBOW_LABELS[8], hex: "#9C27B0" },
 ];
 
 export const RainbowScene: React.FC<Props> = ({ data, width, height }) => {
@@ -55,9 +60,9 @@ export const RainbowScene: React.FC<Props> = ({ data, width, height }) => {
 
   const ringBadge =
     highlightRing === "outer"
-      ? { text: "外圈 · 红", color: COLORS[0].hex, r: outerR }
+      ? { text: OUTER_RING_LABEL, color: COLORS[0].hex, r: outerR }
       : highlightRing === "inner"
-        ? { text: "内圈 · 紫", color: COLORS[6].hex, r: outerR - 6 * bandWidth }
+        ? { text: INNER_RING_LABEL, color: COLORS[6].hex, r: outerR - 6 * bandWidth }
         : null;
   const ringPulse = 0.45 + 0.3 * Math.sin(frame / 6);
 

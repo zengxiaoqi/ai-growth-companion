@@ -106,6 +106,14 @@ export type ActorRig = {
   ears: 'round' | 'long' | 'pointy' | 'flap' | 'none';
   tail: 'stub' | 'long' | 'bushy';
   scale: number;
+  /**
+   * 面部特征：耳形/尾形不足以区分物种时（熊/猴/熊猫/虎/狮的耳朵都是 round），
+   * 靠它画出"这是谁"。plain=口鼻即可，mask=浅色心形脸罩（猴），eyepatch=黑眼圈（熊猫），
+   * stripes=额头条纹（虎），mane=鬃毛（狮）。缺省按 plain。
+   */
+  face?: 'plain' | 'mask' | 'eyepatch' | 'stripes' | 'mane' | 'antlers' | 'horns';
+  /** 耳朵单独着色（熊猫黑耳）；缺省与 fur 相同 */
+  earColor?: string;
 };
 
 export type Pose = {

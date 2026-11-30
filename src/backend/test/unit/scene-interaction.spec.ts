@@ -8,8 +8,12 @@
  */
 
 import {
+  action3dPropViolations,
   composePerformance,
   deriveInteractionFromText,
+  droppedPerformanceVerbs,
+  SOLO_VERBS,
+  TERMINAL_VERBS,
   hasAnyMotionCue,
   hasThreeMotionCue,
   normalizeSceneInteraction,
@@ -468,5 +472,78 @@ describe('composePerformance', () => {
 
     const walkThenClimb = composePerformance(perf(['walk', 'climb']));
     expect(walkThenClimb.motions).toEqual(['walk', 'climb']);
+  });
+});
+
+/**
+ * 三维动作的布景契约：slide 只能配 slide、dribble 只能配 ball（或不写）。
+ * 实测：回修模型把"切苹果"写成 slide+苹果，注册表只拦"写成另一个 mesh"，
+ * 于是二维道具名一路放行，整幕静默渲染成滑滑梯。
+ */
+describe('三维动作布景契约', () => {
+  const cast = [{ id: 'bear', label: '小熊', role: 'helper' }];
+
+  it('三维动作配二维道具：动作作废；配对应 mesh 或不写 propId：保留', () => {
+    expect(normalizeSceneInteraction({ verb: 'slide', actors: cast, propId: 'apple' })).toBeNull();
+    expect(normalizeSceneInteraction({ verb: 'dribble', actors: cast, propId: 'slide' })).toBeNull();
+    expect(normalizeSceneInteraction({ verb: 'slide', actors: cast, propId: 'slide' })?.verb).toBe('slide');
+    expect(normalizeSceneInteraction({ verb: 'slide', actors: cast })?.verb).toBe('slide');
+    expect(normalizeSceneInteraction({ verb: 'dribble', actors: cast, propId: 'BALL' })?.propId).toBe('ball');
+  });
+
+  it('非三维动作不受影响：二维道具照常引用', () => {
+    expect(normalizeSceneInteraction({ verb: 'hold', actors: cast, propId: 'apple' })?.propId).toBe('apple');
+  });
+
+  it('演出序列里只丢违约的那个动作，其余动作保留', () => {
+    const perf = normalizeScenePerformance({
+      actors: cast,
+      actions: [{ verb: 'slide', propId: 'apple' }, { verb: 'cheer' }],
+    });
+    expect(perf?.actions.map((a) => a.verb)).toEqual(['cheer']);
+  });
+
+  it('违约可见：列出 performance 与 interaction 里所有违约动作', () => {
+    expect(
+      action3dPropViolations({
+        performance: { actions: [{ verb: 'slide', propId: 'apple' }, { verb: 'hold', propId: 'apple' }] },
+        interaction: { verb: 'dribble', propId: 'slide' },
+      }),
+    ).toEqual(['slide:apple', 'dribble:slide']);
+    expect(action3dPropViolations({ performance: [{ verb: 'slide' }] })).toEqual([]);
+    expect(action3dPropViolations(null)).toEqual([]);
+  });
+});
+
+/**
+ * 一幕多动作的可播放规则：提示词与渲染装配必须是同一份规则。
+ * 旧提示词写"slide 放最后即可"，渲染端 composePerformance 却把 slide 前的 walk 整个丢掉。
+ */
+describe('演出组合规则（提示词与渲染同源）', () => {
+  it('独占动词 = 三维动作 + 没有二维原语的双人动词；终态动词 = climb', () => {
+    expect([...SOLO_VERBS].sort()).toEqual(['dribble', 'handover', 'lift-together', 'slide']);
+    expect(TERMINAL_VERBS).toEqual(['climb']);
+  });
+
+  it('独占动词与其它动作同幕时，其它动作会被丢弃（生成期可见）', () => {
+    const cast = [{ id: 'bear', label: '小熊', role: 'helper' }];
+    expect(droppedPerformanceVerbs({ actors: cast, actions: [{ verb: 'walk' }, { verb: 'slide' }] })).toEqual([
+      'walk',
+    ]);
+    expect(droppedPerformanceVerbs({ actors: cast, actions: [{ verb: 'climb' }, { verb: 'cheer' }] })).toEqual([
+      'cheer',
+    ]);
+    expect(droppedPerformanceVerbs({ actors: cast, actions: [{ verb: 'walk' }, { verb: 'point' }] })).toEqual([]);
+    expect(droppedPerformanceVerbs(undefined)).toEqual([]);
+  });
+
+  it('每个独占动词单独成幕时不丢任何动作', () => {
+    const cast = [
+      { id: 'bear', label: '小熊', role: 'giver' },
+      { id: 'rabbit', label: '小兔', role: 'receiver' },
+    ];
+    for (const verb of SOLO_VERBS) {
+      expect(droppedPerformanceVerbs({ actors: cast, actions: [{ verb }] })).toEqual([]);
+    }
   });
 });

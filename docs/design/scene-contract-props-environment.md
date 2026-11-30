@@ -318,6 +318,10 @@ v2 打算"引用核对通过，就视为模板承载了主体"，这样做会削
 
 M0 只接入模板检查。TopicVideo 是否支持 v2 契约，放到 M4 再决定。
 
+### 8.1 M4 决定：TopicVideo 固定 v1
+
+`buildSlideFromScene` 不构建场景契约，因此 TopicVideo 链路**不支持 v2**：`arbitrateTopicTemplate` 显式传 `declaredSemantics: {}`，让 §3.3 的语义兑现检查对这条链路恒为通过。模板检查本身仍按 §7.1 执行：传入旁白全文、`templateReason` 与 `params`，所以"彩虹课配水循环"这类内容错配在 TopicVideo 上照样让位。未来若要接入 v2，需要先让 `buildSlideFromScene` 产出契约，而不是在仲裁处补语义。
+
 ## 九、QA 闭环
 
 审核意见指出，QA 闭环在现有代码里没有落地的地方。v3 补上两件事：
@@ -351,6 +355,14 @@ M0 只接入模板检查。TopicVideo 是否支持 v2 契约，放到 M4 再决�
 3. **契约检查**：`sync:three-stage`；后端和 video-remotion 都跑 `tsc --noEmit`；`check:lesson-template` 覆盖新字段。
 4. **真实复测**：85 号和 84 号课程，看逐幕分数、blocker 数，以及 `contract-unfulfilled` 的数量。
 
+### 10.1 M4 落地结论
+
+- **TopicVideo**：固定 v1，语义声明为空集（§8.1）。
+- **覆盖反馈进生成重试**：`GenerateVideoContentTool` 的既有重试环路（`MAX_ATTEMPTS`、`retryNote`、best-of）在 v2 模式下追加 `auditSceneContract` 的问题与建议：时段缺失、数量引用绑定、承载/挂点、轨道。`props`/`off` 模式不启用，避免下游不读的字段消耗重试预算。任务级重试（`retryTask`）复用已持久化分镜，不在那里做分镜再生成。
+- **开关默认值**：`PROP_GEN`、`SCENE_CONTRACT_V2`、`TEMPLATE_REASON_REQUIRED` 默认全关；`sceneContractMode()` 是唯一读入口，`SCENE_CONTRACT_V2=on` 而 `PROP_GEN` 未开时启动告警（`sceneContractConfigWarning`）。灰度节奏：先开 `PROP_GEN`（只声明不改变渲染），再开 `SCENE_CONTRACT_V2`，最后按 §7.4 评估 `TEMPLATE_REASON_REQUIRED`。
+- **QA 证据**：dynamic 路径 `qaEvidence` 含每幕契约覆盖、仲裁决定，以及 `contract.degradations`（§6.4 的几何降级逐幕带出）。
+- **守卫**：§0.4 的零中文字面量与历史词表冻结快照落在 `contract-guards.spec.ts`。
+
 ## 十一、风险与代价
 
 - **语义检查的边界**：引用核对加标签匹配，抓不到"绑对了数字、绑错了名词"这类问题；同义说法可能导致模板误让位。这两种情况都交给 QA。
@@ -361,10 +373,10 @@ M0 只接入模板检查。TopicVideo 是否支持 v2 契约，放到 M4 再决�
 ## 十二、待确认
 
 1. ~~B 类修复里的量词表怎么处理~~ 已定：不采用，数量只读显式 `count`（§一）。
-2. QA 修复轮是否保留新字段（§3.1 #9），M0 第一步用测试确认。
+2. ~~QA 修复轮是否保留新字段（§3.1 #9），M0 第一步用测试确认~~ 已确认：`video-param-repair.spec.ts` 钉住修复轮只改 beats/背景/强调色，`setting`/`props`/`track`/`animationTemplate` 原样保留。
 3. 58-4 实际走的是哪条渲染路径（§4.6）。
-4. `TEMPLATE_REASON_REQUIRED` 的灰度节奏。
-5. "fixed 模板画面上没有文字就不允许作为原生模板"（§7.1）：这条规则会影响哪些现有模板，M0 先统计一遍，再确认是否接受。
+4. ~~`TEMPLATE_REASON_REQUIRED` 的灰度节奏~~ 已定：默认 `off`（缺引用则保留并记 `unverified`）；灰度顺序见 §10.1，`on` 之前先观察 `auditNativeTemplateFit` 的让位日志。
+5. ~~"fixed 模板画面上没有文字就不允许作为原生模板"会影响哪些模板~~ 已核对：所有 `subjectSource: 'fixed'` 的模板都从 `SCENE_LABELS` 导出了非空 `renderedLabels`，没有模板因此被禁用；未登记渲染能力的 id 一律 `unknown-template` 让位。
 
 ## 十三、修订记录
 
@@ -373,3 +385,4 @@ M0 只接入模板检查。TopicVideo 是否支持 v2 契约，放到 M4 再决�
 | v1 | `15eb4d7` | 初稿。承载物名词表、按物品列的资产清单、"手"的特例、关键词和句式正则都是写死的 |
 | v2 | `e47e0a2` | 去掉写死：改为几何类别、通用图形操作、parts、显式声明、`templateReason` |
 | v3 | 本次 | 按设计评审修正：补全贯通清单和基线（含旧路径 `generateVideoData`、修复轮、`PROP_GEN` 开关）；新增渲染组件能力元数据和"未兑现就让位"原则；几何改为两层缓存，补上内置道具和 local 策略；数字检查从"数值闭合"改为"位置绑定"并区分语法类别；承载关系失败时不降级成 floor，空腔另行计算；`templateReason` 和模板能力拆成两项检查；parts 降级不计入兑现；`CountLayout` 只共享布局参数；补充组合规则、时段和 venue 的优先级、颜色语义豁免；dynamic 路径写入 `qaEvidence` 并按契约补充抽帧；收窄守卫测试范围，修正兼容说明 |
+| v3 落地 | 本次 | M0–M4 全部实施：TopicVideo 固定 v1（§8.1）；契约问题进生成重试；开关默认值与灰度（§10.1）；`qaEvidence` 带逐幕几何降级；修复轮字段保留、零中文字面量与词表冻结守卫；`isPropDeclarationEnabled` 删除，`sceneContractMode()` 成为唯一开关入口 |

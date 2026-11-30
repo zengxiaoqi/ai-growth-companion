@@ -207,6 +207,191 @@ describe('generateVideoContent · 蜗牛科学事实门禁', () => {
 });
 
 /**
+ * 场景契约的覆盖审计只在 v2 模式下接入重试环路（§9、§10 M4）。
+ *
+ * 不开 v2 时 setting/props/track 下游根本没人读，把它们算成"缺口"只会
+ * 白白烧掉重试预算；所以这里既钉住"v2 缺时段会重试并回喂问题码"，
+ * 也钉住"未开 v2 时同样的分镜不重试"。
+ */
+describe('generateVideoContent · 契约覆盖反馈', () => {
+  const originalPropGen = process.env.PROP_GEN;
+  const originalV2 = process.env.SCENE_CONTRACT_V2;
+  const originalGap = process.env.SUBJECT_GAP_REPAIR;
+  // 本组只关心契约话术回喂；主体缺口回修会多发 1 次抽取调用，另有专门用例覆盖
+  beforeEach(() => {
+    process.env.SUBJECT_GAP_REPAIR = 'off';
+  });
+  afterEach(() => {
+    if (originalGap === undefined) delete process.env.SUBJECT_GAP_REPAIR;
+    else process.env.SUBJECT_GAP_REPAIR = originalGap;
+    if (originalPropGen === undefined) delete process.env.PROP_GEN;
+    else process.env.PROP_GEN = originalPropGen;
+    if (originalV2 === undefined) delete process.env.SCENE_CONTRACT_V2;
+    else process.env.SCENE_CONTRACT_V2 = originalV2;
+  });
+
+  const contractJson = (tag: string, withSetting: boolean) =>
+    JSON.stringify({
+      title: '测试课',
+      visualTheme: {},
+      scenes: CLEAN.map((s, i) => ({
+        id: `scene-${i + 1}`,
+        title: `${tag}${i + 1}`,
+        narration: s.narration,
+        ...(withSetting ? { setting: { timeOfDay: 'day' } } : {}),
+        sceneGraph: {
+          relation: 'chain',
+          nodes: s.nodes.map((label, j) => ({
+            id: `n${j + 1}`,
+            label,
+            subject: label,
+            role: 'object',
+          })),
+        },
+      })),
+    });
+
+  it('v2 缺时段会重试，第二轮回喂里带出 setting-missing', async () => {
+    process.env.PROP_GEN = 'on';
+    process.env.SCENE_CONTRACT_V2 = 'on';
+    const { tool, llm } = makeTool([
+      contractJson('A', false),
+      contractJson('B', true),
+    ]);
+    const result = await tool.execute({ topic: '测试' } as any, {} as any);
+    expect(llm.generateStreaming).toHaveBeenCalledTimes(2);
+    expect((result.data as VideoStoryboard).scenes[0].title).toBe('B1');
+    const secondPrompt = String((llm.generateStreaming as jest.Mock).mock.calls[1][0]);
+    expect(secondPrompt).toContain('setting-missing');
+    expect(secondPrompt).toContain('Previous issues');
+  });
+
+  it('三维动作配了二维道具会作为问题回喂重试，第二轮合规的胜出', async () => {
+    const withPerf = (tag: string, propId: string) =>
+      JSON.stringify({
+        title: '测试课',
+        visualTheme: {},
+        scenes: CLEAN.map((s, i) => ({
+          id: `scene-${i + 1}`,
+          title: `${tag}${i + 1}`,
+          narration: s.narration,
+          sceneGraph: {
+            relation: 'chain',
+            nodes: s.nodes.map((label, j) => ({ id: `n${j + 1}`, label, subject: label, role: 'object' })),
+          },
+          ...(i === 0
+            ? {
+                performance: {
+                  actors: [{ id: 'rabbit', label: '兔子', role: 'helper' }],
+                  actions: [{ verb: 'slide', propId }],
+                },
+              }
+            : {}),
+        })),
+      });
+    const { tool, llm } = makeTool([withPerf('A', '青草'), withPerf('B', 'slide')]);
+    const result = await tool.execute({ topic: '测试' } as any, {} as any);
+    expect(llm.generateStreaming).toHaveBeenCalledTimes(2);
+    expect((result.data as VideoStoryboard).scenes[0].title).toBe('B1');
+    const secondPrompt = String((llm.generateStreaming as jest.Mock).mock.calls[1][0]);
+    expect(secondPrompt).toContain('stage-prop-mismatch');
+  });
+
+  it('一幕里独占动词前还有别的动作：作为 performance-dropped 回喂，第二轮合规的胜出', async () => {
+    const withPerf = (tag: string, actions: unknown[]) =>
+      JSON.stringify({
+        title: '测试课',
+        visualTheme: {},
+        scenes: CLEAN.map((s, i) => ({
+          id: `scene-${i + 1}`,
+          title: `${tag}${i + 1}`,
+          narration: s.narration,
+          sceneGraph: {
+            relation: 'chain',
+            nodes: s.nodes.map((label, j) => ({ id: `n${j + 1}`, label, subject: label, role: 'object' })),
+          },
+          ...(i === 0
+            ? { performance: { actors: [{ id: 'rabbit', label: '兔子', role: 'helper' }], actions } }
+            : {}),
+        })),
+      });
+    const { tool, llm } = makeTool([
+      withPerf('A', [{ verb: 'walk' }, { verb: 'slide', propId: 'slide' }]),
+      withPerf('B', [{ verb: 'slide', propId: 'slide' }]),
+    ]);
+    const result = await tool.execute({ topic: '测试' } as any, {} as any);
+    expect(llm.generateStreaming).toHaveBeenCalledTimes(2);
+    expect((result.data as VideoStoryboard).scenes[0].title).toBe('B1');
+    const secondPrompt = String((llm.generateStreaming as jest.Mock).mock.calls[1][0]);
+    expect(secondPrompt).toContain('performance-dropped');
+    expect(secondPrompt).toContain('walk');
+  });
+
+  it('提示词里的动作规则来自能力表：独占动词与终态动词都被点名', async () => {
+    const { tool, llm } = makeTool([storyboardJson('A', CLEAN)]);
+    await tool.execute({ topic: '测试' } as any, {} as any);
+    const prompt = String((llm.generateStreaming as jest.Mock).mock.calls[0][0]);
+    expect(prompt).toContain('handover / lift-together / slide / dribble must be the ONLY action');
+    expect(prompt).toContain('climb must be the LAST action');
+    expect(prompt).not.toContain('climb / slide / dribble must be the LAST action');
+  });
+
+  it('模板因契约语义兑现不了被丢弃：只回喂、不计分', async () => {
+    delete process.env.PROP_GEN;
+    delete process.env.SCENE_CONTRACT_V2;
+    const raw = (tag: string, specs: SceneSpec[]) =>
+      JSON.stringify({
+        title: '测试课',
+        visualTheme: {},
+        scenes: specs.map((s, i) => ({
+          id: `scene-${i + 1}`,
+          title: `${tag}${i + 1}`,
+          narration: s.narration,
+          sceneGraph: {
+            relation: 'chain',
+            nodes: s.nodes.map((label, j) => ({ id: `n${j + 1}`, label, subject: label, role: 'object' })),
+          },
+          ...(i === 1
+            ? {
+                props: [{ name: '兔子', state: { kind: 'split', pieces: 2 } }],
+                animationTemplate: { id: 'math.whiteboard-explain', params: {} },
+              }
+            : {}),
+        })),
+      });
+    // 只有模板被丢：不重试，模板不出现在结果里
+    const only = makeTool([raw('A', CLEAN)]);
+    const kept = await only.tool.execute({ topic: '测试' } as any, {} as any);
+    expect(only.llm.generateStreaming).toHaveBeenCalledTimes(1);
+    expect((kept.data as VideoStoryboard).scenes[1].animationTemplate).toBeUndefined();
+
+    // 因别的问题重试时，回喂里带上被丢的模板与原因
+    const mixed = makeTool([raw('A', ONE_MISS), raw('B', CLEAN)]);
+    await mixed.tool.execute({ topic: '测试' } as any, {} as any);
+    expect(mixed.llm.generateStreaming).toHaveBeenCalledTimes(2);
+    const secondPrompt = String((mixed.llm.generateStreaming as jest.Mock).mock.calls[1][0]);
+    expect(secondPrompt).toContain('template-dropped: math.whiteboard-explain (semantics-unconsumed)');
+  });
+
+  it('模板清单标注每个模板兑现的契约语义', async () => {
+    const { tool, llm } = makeTool([storyboardJson('A', CLEAN)]);
+    await tool.execute({ topic: '测试' } as any, {} as any);
+    const prompt = String((llm.generateStreaming as jest.Mock).mock.calls[0][0]);
+    expect(prompt).toMatch(/math\.whiteboard-explain:[^\n]*\[不兑现 count\/parts\/state\/place\]/);
+    expect(prompt).toMatch(/math\.counting-objects:[^\n]*\[兑现 count\]/);
+  });
+
+  it('未开 v2 时同样的分镜不因契约字段重试', async () => {
+    delete process.env.PROP_GEN;
+    delete process.env.SCENE_CONTRACT_V2;
+    const { tool, llm } = makeTool([contractJson('A', false)]);
+    const result = await tool.execute({ topic: '测试' } as any, {} as any);
+    expect(result.success).toBe(true);
+    expect(llm.generateStreaming).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
  * 道具声明必须穿过分镜工具的 sanitize 白名单。
  *
  * 提示词说"先声明、再引用"没有用：LLM 输出里的 props 如果在这里被抹掉，
@@ -256,5 +441,195 @@ describe('generateVideoContent · props 白名单', () => {
       { name: '第四个', place: 'floor' },
     ]);
     expect(scenes[1].props).toBeUndefined();
+  });
+});
+
+/**
+ * 旁白主体缺口回修：旁白点名了、分镜没声明的主体，分镜定稿后补一次。
+ * 调用顺序固定为：生成 → 抽取旁白主体 → 补全（只有存在缺口才发）。
+ */
+describe('generateVideoContent · 旁白主体缺口回修', () => {
+  const saved = {
+    propGen: process.env.PROP_GEN,
+    v2: process.env.SCENE_CONTRACT_V2,
+    gap: process.env.SUBJECT_GAP_REPAIR,
+  };
+  beforeEach(() => {
+    process.env.PROP_GEN = 'on';
+    delete process.env.SCENE_CONTRACT_V2;
+    delete process.env.SUBJECT_GAP_REPAIR;
+  });
+  afterEach(() => {
+    for (const [key, value] of [
+      ['PROP_GEN', saved.propGen],
+      ['SCENE_CONTRACT_V2', saved.v2],
+      ['SUBJECT_GAP_REPAIR', saved.gap],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  const GAP_SCENES: SceneSpec[] = [
+    { narration: '兔子拿着胡萝卜和篮子。', nodes: ['兔子', '胡萝卜'] },
+    { narration: '兔子被狐狸盯上。', nodes: ['兔子', '狐狸'] },
+    { narration: '兔子和狐狸排成一条链子。', nodes: ['兔子', '狐狸'] },
+  ];
+  const extraction = (subjects: string[][]) =>
+    JSON.stringify({ scenes: subjects.map((list, index) => ({ index, subjects: list })) });
+  /** 抽取投两票（SUBJECT_EXTRACTION_VOTES=2）：两次给同样的结果才形成共识 */
+  const twice = (response: string) => [response, response];
+
+  it('旁白点名却没声明的主体，补全后进入 props，且旁白不变', async () => {
+    const { tool, llm } = makeTool([
+      storyboardJson('A', GAP_SCENES),
+      ...twice(extraction([['兔子', '胡萝卜', '篮子'], ['兔子', '狐狸'], ['兔子', '狐狸']])),
+      JSON.stringify({ scenes: [{ index: 0, props: [{ name: '篮子', place: 'floor' }] }] }),
+    ]);
+    const result = await tool.execute({ topic: '测试' } as any, {} as any);
+    expect(llm.generateStreaming).toHaveBeenCalledTimes(4);
+    const scene = (result.data as VideoStoryboard).scenes[0];
+    expect(scene.props).toEqual([{ name: '篮子', place: 'floor' }]);
+    expect(scene.narration).toBe('兔子拿着胡萝卜和篮子。');
+    // 补全提示词必须带上具体缺口，且只覆盖有缺口的幕
+    const repairPrompt = String((llm.generateStreaming as jest.Mock).mock.calls[3][0]);
+    expect(repairPrompt).toContain('篮子');
+    expect(repairPrompt).not.toContain('狐狸');
+  });
+
+  it('两次抽取不一致的主体不算缺口（单次误报不改分镜）', async () => {
+    const { tool, llm } = makeTool([
+      storyboardJson('A', GAP_SCENES),
+      extraction([['兔子', '胡萝卜', '篮子'], [], []]),
+      extraction([['兔子', '胡萝卜'], [], []]),
+    ]);
+    const result = await tool.execute({ topic: '测试' } as any, {} as any);
+    expect(llm.generateStreaming).toHaveBeenCalledTimes(3);
+    expect((result.data as VideoStoryboard).scenes[0].props).toBeUndefined();
+  });
+
+  it('任一票抽取失败且重试仍失败（非 JSON）即视为没有共识，不发补全', async () => {
+    const { tool, llm } = makeTool([
+      storyboardJson('A', GAP_SCENES),
+      extraction([['兔子', '胡萝卜', '篮子'], [], []]),
+      'not json',
+    ]);
+    const result = await tool.execute({ topic: '测试' } as any, {} as any);
+    // 生成 1 + 两票 2 + 失败那票重试 1；没有补全请求
+    expect(llm.generateStreaming).toHaveBeenCalledTimes(4);
+    expect((result.data as VideoStoryboard).scenes[0].props).toBeUndefined();
+  });
+
+  it('一票返回空串（思考型模型撞上 token 上限）时重试一次，恢复后照常补全', async () => {
+    const ext = extraction([['兔子', '胡萝卜', '篮子'], [], []]);
+    const { tool, llm } = makeTool([
+      storyboardJson('A', GAP_SCENES),
+      ext,
+      '',
+      ext,
+      JSON.stringify({ scenes: [{ index: 0, props: [{ name: '篮子', place: 'floor' }] }] }),
+    ]);
+    const result = await tool.execute({ topic: '测试' } as any, {} as any);
+    expect(llm.generateStreaming).toHaveBeenCalledTimes(5);
+    expect((result.data as VideoStoryboard).scenes[0].props).toEqual([{ name: '篮子', place: 'floor' }]);
+  });
+
+  it('没有缺口时不发补全请求', async () => {
+    const { tool, llm } = makeTool([
+      storyboardJson('A', GAP_SCENES),
+      ...twice(extraction([['兔子', '胡萝卜'], ['兔子', '狐狸'], ['兔子', '狐狸']])),
+    ]);
+    await tool.execute({ topic: '测试' } as any, {} as any);
+    expect(llm.generateStreaming).toHaveBeenCalledTimes(3);
+  });
+
+  it('模型抽取的主体不在旁白里（改写/编造）一律不算缺口', async () => {
+    const { tool, llm } = makeTool([
+      storyboardJson('A', GAP_SCENES),
+      ...twice(extraction([['兔子', '大萝卜筐'], [], []])),
+    ]);
+    await tool.execute({ topic: '测试' } as any, {} as any);
+    expect(llm.generateStreaming).toHaveBeenCalledTimes(3);
+  });
+
+  it('补全没有减少缺口时保留原分镜，不抛错', async () => {
+    const { tool } = makeTool([
+      storyboardJson('A', GAP_SCENES),
+      ...twice(extraction([['兔子', '胡萝卜', '篮子'], [], []])),
+      JSON.stringify({ scenes: [{ index: 0, props: [{ name: '帽子', place: 'floor' }] }] }),
+    ]);
+    const result = await tool.execute({ topic: '测试' } as any, {} as any);
+    expect(result.success).toBe(true);
+    expect((result.data as VideoStoryboard).scenes[0].props).toBeUndefined();
+  });
+
+  it('补全请求失败（返回非 JSON）时保留原分镜', async () => {
+    const { tool } = makeTool([
+      storyboardJson('A', GAP_SCENES),
+      ...twice(extraction([['兔子', '胡萝卜', '篮子'], [], []])),
+      'not json',
+    ]);
+    const result = await tool.execute({ topic: '测试' } as any, {} as any);
+    expect(result.success).toBe(true);
+    expect((result.data as VideoStoryboard).scenes[0].props).toBeUndefined();
+  });
+
+  it('没有 performance 的幕：角色连同动作一起补；动作不在动词白名单时不补角色', async () => {
+    const scenes: SceneSpec[] = [
+      { narration: '兔子拿着胡萝卜。', nodes: ['兔子', '胡萝卜'] },
+      { narration: '兔子被狐狸盯上。', nodes: ['兔子', '狐狸'] },
+      { narration: '小熊看见兔子和狐狸排成一条链子。', nodes: ['兔子', '狐狸'] },
+    ];
+    const valid = makeTool([
+      storyboardJson('A', scenes),
+      extraction([[], [], ['小熊', '兔子', '狐狸']]),
+      extraction([[], [], ['小熊', '兔子', '狐狸']]),
+      JSON.stringify({
+        scenes: [
+          { index: 2, actors: [{ id: 'bear', label: '小熊', role: 'helper' }], actions: [{ verb: 'cheer' }] },
+        ],
+      }),
+    ]);
+    const ok = (await valid.tool.execute({ topic: '测试' } as any, {} as any)).data as VideoStoryboard;
+    expect((ok.scenes[2].performance as any)?.actors?.[0]?.label).toBe('小熊');
+
+    const invalid = makeTool([
+      storyboardJson('A', scenes),
+      extraction([[], [], ['小熊', '兔子', '狐狸']]),
+      extraction([[], [], ['小熊', '兔子', '狐狸']]),
+      JSON.stringify({
+        scenes: [
+          { index: 2, actors: [{ id: 'bear', label: '小熊', role: 'helper' }], actions: [{ verb: 'teleport' }] },
+        ],
+      }),
+    ]);
+    const kept = (await invalid.tool.execute({ topic: '测试' } as any, {} as any)).data as VideoStoryboard;
+    expect(kept.scenes[2].performance).toBeUndefined();
+
+    // 实测样本：回修把"切苹果、吃苹果"写成 slide 配苹果。三维/终态动作需要专门布景，回修一律不收
+    const stage = makeTool([
+      storyboardJson('A', scenes),
+      extraction([[], [], ['小熊', '兔子', '狐狸']]),
+      extraction([[], [], ['小熊', '兔子', '狐狸']]),
+      JSON.stringify({
+        scenes: [
+          {
+            index: 2,
+            props: [{ name: '胡萝卜', place: 'floor' }],
+            actors: [{ id: 'bear', label: '小熊', role: 'helper' }],
+            actions: [{ verb: 'slide', propId: '胡萝卜' }, { verb: 'cheer' }],
+          },
+        ],
+      }),
+    ]);
+    const staged = (await stage.tool.execute({ topic: '测试' } as any, {} as any)).data as VideoStoryboard;
+    expect(staged.scenes[2].performance).toBeUndefined();
+  });
+
+  it('道具契约关闭时不发任何回修请求（下游不读 props）', async () => {
+    delete process.env.PROP_GEN;
+    const { tool, llm } = makeTool([storyboardJson('A', GAP_SCENES)]);
+    await tool.execute({ topic: '测试' } as any, {} as any);
+    expect(llm.generateStreaming).toHaveBeenCalledTimes(1);
   });
 });

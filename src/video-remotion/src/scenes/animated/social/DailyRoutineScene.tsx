@@ -12,6 +12,8 @@ import { PALETTE } from "../../../theme/colors";
 import { FONT_FAMILY, FONT_SIZES } from "../../../theme/fonts";
 import { pulseScale, staggerDelay } from "../../../utils/animation-helpers";
 import type { TeachingSlide } from "../../../data/topic-video";
+import { SceneCaption } from "../../../stage/SceneCaption";
+import { labelsOf } from "../../../stage/scene-labels";
 
 type AnimatedSceneProps = {
   data: TeachingSlide;
@@ -24,8 +26,10 @@ type DailyRoutineParams = {
   highlightIndex?: number;
 };
 
-const DEFAULT_ACTIVITIES = ["起床", "吃饭", "学习", "玩耍", "睡觉"];
-const TIME_LABELS = ["早上", "上午", "中午", "下午", "晚上"];
+// 与 scene-labels 同源：前 5 个是活动，后 5 个是时段
+const ROUTINE_LABELS = labelsOf("social.daily-routine");
+const DEFAULT_ACTIVITIES = ROUTINE_LABELS.slice(0, 5);
+const TIME_LABELS = ROUTINE_LABELS.slice(5);
 
 /** SVG activity station illustrations */
 const SvgSunrise: React.FC = () => (
@@ -583,29 +587,7 @@ export const DailyRoutineScene: React.FC<AnimatedSceneProps> = ({
         <circle cx={10} cy={10} r={2} fill="white" opacity={0.5} />
       </svg>
 
-      {/* Subtitle */}
-      {data.subtitle && (
-        <div
-          style={{
-            position: "absolute",
-            bottom: height * 0.06,
-            width: "100%",
-            textAlign: "center",
-            fontFamily: FONT_FAMILY,
-            fontSize: FONT_SIZES.label,
-            fontWeight: 700,
-            color: PALETTE.dark,
-            opacity: interpolate(
-              spring({ frame, fps, config: SPRING_CONFIGS.smooth, delay: 30 }),
-              [0, 1],
-              [0, 0.7],
-            ),
-            zIndex: 2,
-          }}
-        >
-          {data.subtitle}
-        </div>
-      )}
+      <SceneCaption text={data.subtitle} height={height} frame={frame} fps={fps} />
     </AbsoluteFill>
   );
 };

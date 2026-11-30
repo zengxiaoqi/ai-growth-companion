@@ -25,6 +25,12 @@ import { EmotionFacesScene } from "../animated/social/EmotionFacesScene";
 import { DailyRoutineScene } from "../animated/social/DailyRoutineScene";
 import { makeActionScene } from "../animated/action/ActionScene";
 import { HeroLayout } from "../SlideScene";
+import {
+  capabilityOf,
+  hasSemantics,
+  missingCapabilities,
+  semanticsOfContractView,
+} from "../../stage/contract-capabilities";
 
 type RouterProps = {
   data: TeachingSlide;
@@ -64,6 +70,7 @@ const SCENE_MAP: Record<AnimationTemplateId, React.FC<{ data: TeachingSlide; wid
   "action.change": makeActionScene("change"),
   "action.quiz": makeActionScene("quiz"),
   "action.recap": makeActionScene("recap"),
+  "action.track": makeActionScene("track"),
 };
 
 export const isKnownAnimationTemplate = (templateId: string): templateId is AnimationTemplateId =>
@@ -80,6 +87,16 @@ export const AnimatedSceneRouter: React.FC<RouterProps> = ({ data }) => {
     return <HeroLayout data={data} />;
   }
 
+  // 契约只交给"声明了消费能力且能全部兑现"的组件。后端仲裁已经做过同一判断；
+  // 这里再挡一次，是为了让主题视频（不经过后端仲裁）也不会把契约传给画不出的模板。
+  const semantics = semanticsOfContractView(data.contract);
+  if (hasSemantics(semantics)) {
+    const capability = capabilityOf(templateId);
+    if (!capability || missingCapabilities(capability, semantics).length > 0) {
+      return <HeroLayout data={{ ...data, contract: undefined }} />;
+    }
+  }
   const SceneComponent = SCENE_MAP[templateId];
-  return <SceneComponent data={data} width={width} height={height} />;
+  const sceneData = capabilityOf(templateId) ? data : { ...data, contract: undefined };
+  return <SceneComponent data={sceneData} width={width} height={height} />;
 };

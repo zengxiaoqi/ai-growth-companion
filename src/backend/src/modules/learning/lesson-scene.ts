@@ -73,6 +73,14 @@ export interface SceneVisual {
   media?: SceneMedia;
   templateId?: string;
   templateParams?: Record<string, any>;
+  /**
+   * v2 场景契约声明（方案 §3.1 #5）：watchScene 是课程包到动态分镜的中转站，
+   * 这些字段必须原样透传；归一化和校验在 `video/scene-contract.ts` 做一次。
+   */
+  setting?: { timeOfDay?: string };
+  props?: unknown[];
+  track?: Record<string, unknown>;
+  templateReason?: string;
 }
 
 export interface SceneTimelineAction {
@@ -368,6 +376,16 @@ function sanitizeVisual(raw: any): SceneVisual | undefined {
       raw.templateParams && typeof raw.templateParams === 'object'
         ? raw.templateParams
         : authoredTemplate?.templateParams,
+    setting:
+      raw.setting && typeof raw.setting === 'object' && !Array.isArray(raw.setting)
+        ? (raw.setting as SceneVisual['setting'])
+        : undefined,
+    props: Array.isArray(raw.props) ? raw.props : undefined,
+    track:
+      raw.track && typeof raw.track === 'object' && !Array.isArray(raw.track)
+        ? (raw.track as Record<string, unknown>)
+        : undefined,
+    templateReason: toText(raw.templateReason) || undefined,
   };
   return visual.background ||
     visual.characters ||
@@ -376,7 +394,11 @@ function sanitizeVisual(raw: any): SceneVisual | undefined {
     visual.effects?.length ||
     visual.caption ||
     visual.media ||
-    visual.templateId
+    visual.templateId ||
+    visual.setting ||
+    visual.props?.length ||
+    visual.track ||
+    visual.templateReason
     ? visual
     : undefined;
 }
@@ -556,6 +578,12 @@ export function sanitizeSceneDocument(
       const sceneMedia = sanitizeSceneMedia(entry?.media ?? entry?.visual?.media);
       const authoredVisual =
         entry?.visual && typeof entry.visual === 'object' ? entry.visual : undefined;
+      const contractFields = {
+        ...(entry?.setting !== undefined ? { setting: entry.setting } : {}),
+        ...(Array.isArray(entry?.props) ? { props: entry.props } : {}),
+        ...(entry?.track !== undefined ? { track: entry.track } : {}),
+        ...(entry?.templateReason ? { templateReason: entry.templateReason } : {}),
+      };
       const rawVisual =
         authoredVisual || sceneMedia
           ? {
@@ -582,7 +610,13 @@ export function sanitizeSceneDocument(
           180,
         ),
         sceneRole: toText(entry?.sceneRole) || undefined,
-        visual: sanitizeVisual(rawVisual),
+        visual: sanitizeVisual(
+          rawVisual
+            ? { ...contractFields, ...rawVisual }
+            : Object.keys(contractFields).length
+              ? contractFields
+              : undefined,
+        ),
         timeline: sanitizeTimeline(entry?.timeline),
         interaction: sanitizeInteraction(entry?.interaction),
         fallbackActivity: sanitizeFallbackActivity(entry?.fallbackActivity),
@@ -1348,6 +1382,17 @@ export function buildWatchTemplateHint(
     effects: authored?.effects,
     templateId: templateHint.templateId,
     templateParams: templateHint.templateParams,
+    // 契约字段按"场景根 → visual"同一优先级透传（方案 §3.1 #5）
+    setting:
+      scene?.setting && typeof scene.setting === 'object'
+        ? (scene.setting as SceneVisual['setting'])
+        : authored?.setting,
+    props: Array.isArray(scene?.props) ? scene.props : authored?.props,
+    track:
+      scene?.track && typeof scene.track === 'object' && !Array.isArray(scene.track)
+        ? (scene.track as Record<string, unknown>)
+        : authored?.track,
+    templateReason: toText(scene?.templateReason || authored?.templateReason) || undefined,
   };
 
   return visual;

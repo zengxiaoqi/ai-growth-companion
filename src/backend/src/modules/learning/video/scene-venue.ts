@@ -33,6 +33,11 @@ export type SceneVenueInput = {
   text: string;
   /** 这一幕是否在"用"滑梯（滑下去 / 爬上去 / 指着它） */
   usesSlide: boolean;
+  /**
+   * v2 分镜声明的时段。声明了就是声明了：夜晚由 timeOfDay 负责渲染，
+   * venue 不再取 night（否则同一幕会出现"夜间配方 + 白天时段"两套事实）。
+   */
+  timeOfDay?: string;
 };
 
 /** 场地是怎么定下来的。落进 props 便于排查"为什么这一幕是森林" */
@@ -173,7 +178,11 @@ export function resolveSceneVenues(
 ): SceneWorld[] {
   const worlds: SceneWorld[] = [];
   for (const input of inputs) {
-    const hit = detectSceneVenue(input);
+    const detected = detectSceneVenue(input);
+    // v2 声明了时段：night 词只证明"天黑了"，不证明"这是另一个地方"。
+    // 把它当作没有场地线索，走继承/课程默认，时段由合同负责。
+    const hit =
+      input.timeOfDay && detected?.venue === 'night' ? null : detected;
     const prev = worlds[worlds.length - 1];
 
     let venue: string;

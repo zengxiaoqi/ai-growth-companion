@@ -793,6 +793,14 @@ class _LessonStepLearningScreenState extends State<_LessonStepLearningScreen> {
         return '书写';
       case 'game':
         return '练习';
+      case 'speaking':
+        return '开口说';
+      case 'drawing':
+        return '绘画';
+      case 'roleplay':
+        return '角色扮演';
+      case 'experiment':
+        return '小实验';
       default:
         return type;
     }

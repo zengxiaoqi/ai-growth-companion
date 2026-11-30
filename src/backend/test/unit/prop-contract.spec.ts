@@ -13,11 +13,14 @@
 import {
   DEFAULT_PROP_HEIGHT_RATIO,
   MAX_PROPS_PER_SCENE,
-  isPropDeclarationEnabled,
   normalizeDeclaredProps,
   normalizePropName,
   propIdOf,
 } from '../../src/modules/learning/video/prop-contract';
+import {
+  sceneContractConfigWarning,
+  sceneContractMode,
+} from '../../src/modules/learning/video/scene-contract-mode';
 
 describe('名字规范化：只挡"明显不是名词"，不判断词义', () => {
   it('去首尾空白、折叠内部空格、去零宽字符', () => {
@@ -111,15 +114,24 @@ describe('宽容读：模型写什么都收得住', () => {
   });
 });
 
-describe('开关：默认关，回滚是改配置', () => {
-  it('未设置 / 非 on 一律关闭', () => {
-    expect(isPropDeclarationEnabled({} as NodeJS.ProcessEnv)).toBe(false);
-    expect(isPropDeclarationEnabled({ PROP_GEN: 'off' } as NodeJS.ProcessEnv)).toBe(false);
-    expect(isPropDeclarationEnabled({ PROP_GEN: '1' } as NodeJS.ProcessEnv)).toBe(false);
+describe('开关：唯一读取入口，默认关，回滚是改配置', () => {
+  it('PROP_GEN 未开时一律 off（v2 单独打开也不起作用）', () => {
+    expect(sceneContractMode({})).toBe('off');
+    expect(sceneContractMode({ PROP_GEN: 'off' })).toBe('off');
+    expect(sceneContractMode({ PROP_GEN: '1' })).toBe('off');
+    expect(sceneContractMode({ SCENE_CONTRACT_V2: 'on' })).toBe('off');
   });
 
-  it('只有显式 on 才开（大小写不敏感）', () => {
-    expect(isPropDeclarationEnabled({ PROP_GEN: 'on' } as NodeJS.ProcessEnv)).toBe(true);
-    expect(isPropDeclarationEnabled({ PROP_GEN: 'ON' } as NodeJS.ProcessEnv)).toBe(true);
+  it('PROP_GEN=on 是 props 模式；再开 SCENE_CONTRACT_V2 才是 v2（大小写不敏感）', () => {
+    expect(sceneContractMode({ PROP_GEN: 'on' })).toBe('props');
+    expect(sceneContractMode({ PROP_GEN: 'ON' })).toBe('props');
+    expect(sceneContractMode({ PROP_GEN: 'on', SCENE_CONTRACT_V2: 'on' })).toBe('v2');
+  });
+
+  it('SCENE_CONTRACT_V2 单独打开时启动告警，不静默', () => {
+    expect(sceneContractConfigWarning({ SCENE_CONTRACT_V2: 'on' })).toContain(
+      'SCENE_CONTRACT_V2=on ignored',
+    );
+    expect(sceneContractConfigWarning({ PROP_GEN: 'on', SCENE_CONTRACT_V2: 'on' })).toBeNull();
   });
 });

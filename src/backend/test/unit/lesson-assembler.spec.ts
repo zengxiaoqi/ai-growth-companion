@@ -20,6 +20,53 @@ describe('lesson assembler', () => {
     }
   });
 
+  it('keeps speaking and listening payloads as a dedicated step before practice', () => {
+    const pack = {
+      modules: {
+        speaking: {
+          goal: '说出彩虹的颜色',
+          warmup: '你见过彩虹吗？',
+          prompts: ['说一种颜色'],
+        },
+        listening: {
+          goal: '听懂彩虹的故事',
+          audioScript: [{ narration: '彩虹有七种颜色' }],
+          questions: ['彩虹有哪些颜色？'],
+        },
+      },
+    };
+
+    const lesson = assembleStructuredLesson(pack, null, meta);
+
+    expect(lesson.steps.map((step) => step.id)).toEqual([
+      'watch',
+      'read',
+      'write',
+      'speak',
+      'practice',
+    ]);
+    const speak = lesson.steps.find((step) => step.id === 'speak');
+    expect(speak?.module.type).toBe('speaking');
+    expect(speak?.module.speaking.goal).toBe('说出彩虹的颜色');
+    expect(speak?.module.listening.goal).toBe('听懂彩虹的故事');
+    expect(lesson.steps.find((step) => step.id === 'practice')?.order).toBe(5);
+  });
+
+  it('omits the speaking step when speaking and listening are empty', () => {
+    const lesson = assembleStructuredLesson(
+      { modules: { speaking: {}, listening: { questions: [] } } },
+      null,
+      meta,
+    );
+
+    expect(lesson.steps.map((step) => step.id)).toEqual([
+      'watch',
+      'read',
+      'write',
+      'practice',
+    ]);
+  });
+
   it('uses the practice payload type for the game module', () => {
     const practiceData = { type: 'quiz', questions: [{ question: 'a', options: ['a', 'b'], correctIndex: 0 }] };
     const lesson = assembleStructuredLesson({}, practiceData, meta);

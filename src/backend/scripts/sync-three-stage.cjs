@@ -22,8 +22,20 @@ const remotionSrc = path.join(repoRoot, 'src', 'video-remotion', 'src');
 
 /** 按依赖顺序排列：被依赖的放前面，便于人工阅读产物 */
 /** stage/ 目录下需要同步的文件（纯 TS 的 5 个同时会拷贝给后端做校验，见文件末尾） */
-const PURE_STAGE_FILES = ['camera.ts', 'reveal.ts', 'themes.ts', 'emoji-lexicon.ts', 'action-params.ts'];
-const STAGE_FILES = [...PURE_STAGE_FILES, 'ParallaxBackground.tsx'];
+const PURE_STAGE_FILES = [
+  'camera.ts',
+  'reveal.ts',
+  'themes.ts',
+  'emoji-lexicon.ts',
+  'action-params.ts',
+  // 场景契约的渲染端能力表与模板标签：后端仲裁/校验必须与渲染端读同一份数据
+  'scene-labels.ts',
+  'contract-capabilities.ts',
+  // 时段变换与数量布局：纯函数，后端测试直接 import，渲染端也使用
+  'time-of-day.ts',
+  'count-layout.ts',
+];
+const STAGE_FILES = [...PURE_STAGE_FILES, 'SceneCaption.tsx', 'ParallaxBackground.tsx'];
 
 const SOURCES = [
   ['character/motion-clips.ts', path.join(remotionSrc, 'character', 'motion-clips.ts')],
@@ -157,4 +169,70 @@ console.log(`[sync-stage] wrote ${PURE_STAGE_FILES.length} pure stage files → 
 const total = files.reduce((sum, f) => sum + Buffer.byteLength(f.content, 'utf-8'), 0);
 console.log(
   `[sync-stage] wrote ${path.relative(repoRoot, targetPath)} — ${files.length} files, ${(total / 1024).toFixed(1)} KB`,
+);
+
+/**
+ * 内置道具标记同步给后端。
+ *
+ * 后端要在装配期给内置道具光栅化出 alpha 网格（方案 §6.2），就必须拿到
+ * 渲染层的 markup 事实源。用 TypeScript AST 取对象字面量，而不是正则/求值：
+ * 正则会被改一行注释就错位，求值等于把仓库源码当代码执行。
+ */
+function extractBuiltinPropArt(propArtPath) {
+  const ts = require('typescript');
+  const source = ts.createSourceFile(
+    propArtPath,
+    fs.readFileSync(propArtPath, 'utf-8'),
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  let canvas = 0;
+  let markup = null;
+  const visit = (node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+      if (node.name.text === 'PROP_BUILTIN_CANVAS' && node.initializer && ts.isNumericLiteral(node.initializer)) {
+        canvas = Number(node.initializer.text);
+      }
+      if (
+        node.name.text === 'PROP_BUILTIN_MARKUP' &&
+        node.initializer &&
+        ts.isObjectLiteralExpression(node.initializer)
+      ) {
+        markup = {};
+        for (const prop of node.initializer.properties) {
+          if (!ts.isPropertyAssignment(prop)) continue;
+          const key = prop.name.getText(source).replace(/^['"]|['"]$/g, '');
+          const init = prop.initializer;
+          if (!ts.isStringLiteral(init) && !ts.isNoSubstitutionTemplateLiteral(init)) {
+            throw new Error(`[sync-stage] PROP_BUILTIN_MARKUP.${key} is not a string literal`);
+          }
+          markup[key] = init.text;
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  if (!markup || !Object.keys(markup).length || !canvas) {
+    throw new Error('[sync-stage] PROP_BUILTIN_MARKUP/PROP_BUILTIN_CANVAS not found in prop-art.ts');
+  }
+  return { canvas, markup };
+}
+
+const builtinArt = extractBuiltinPropArt(path.join(remotionSrc, 'character', 'prop-art.ts'));
+const builtinPath = path.join(purePath, 'prop-builtin-markup.ts');
+fs.writeFileSync(
+  builtinPath,
+  [
+    '/* eslint-disable */',
+    '// 自动生成，请勿手改。来源：src/video-remotion/src/character/prop-art.ts',
+    '// 重生成：cd src/backend && npm run sync:three-stage',
+    `export const PROP_BUILTIN_CANVAS = ${builtinArt.canvas};`,
+    `export const PROP_BUILTIN_MARKUP: Record<string, string> = ${JSON.stringify(builtinArt.markup, null, 2)};`,
+    '',
+  ].join('\n'),
+  'utf-8',
+);
+console.log(
+  `[sync-stage] wrote ${path.relative(repoRoot, builtinPath)} — ${Object.keys(builtinArt.markup).length} builtin props`,
 );

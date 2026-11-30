@@ -1,95 +1,41 @@
 import { Injectable } from '@nestjs/common';
+import {
+  filterContent,
+  isContentSafe,
+  redactContent,
+  type SafetyFilterResult,
+} from '../../agent-framework/core/utils/content-safety';
 
 /**
  * Content safety service that filters AI responses to ensure
  * child-appropriate, positive, and educational content.
+ *
+ * Delegates to the pure utilities in agent-framework/core so the word and
+ * PII lists have a single owner; this class only adds NestJS DI.
  */
 @Injectable()
 export class ContentSafetyService {
-  // Prohibited words/topics - violence, fear, inappropriate content
-  private readonly prohibitedWords: string[] = [
-    // Violence & harm
-    '杀',
-    '打',
-    '砍',
-    '刺',
-    '血',
-    '死',
-    '暴',
-    '枪',
-    '刀',
-    '毒',
-    '伤害',
-    '攻击',
-    '战斗',
-    '武器',
-    '炸弹',
-    '谋杀',
-    '复仇',
-    // Fear & horror
-    '鬼',
-    '魔',
-    '噩梦',
-    '恐怖',
-    '惊悚',
-    '幽灵',
-    '诅咒',
-    // Inappropriate
-    '赌博',
-    '酗酒',
-    '吸毒',
-    '偷窃',
-    '犯罪',
-    '监狱',
-    // Personal info patterns
-    '密码',
-    '身份证',
-    '银行卡',
-    '地址是',
-  ];
-
-  // Personal information patterns to redact
-  private readonly piiPatterns: RegExp[] = [
-    /\d{11}/g, // Phone numbers
-    /\d{17}[\dXx]/g, // ID numbers
-    /密码[是为：:\s]+\S+/g,
-  ];
-
   /**
    * Filter content through safety checks.
    * Returns sanitized content and a flag indicating if content was modified.
+   * Appends an encouragement line when something was filtered — use
+   * `redactContent` for structured payloads instead.
    */
-  filterContent(content: string): { content: string; wasFiltered: boolean } {
+  filterContent(content: string): SafetyFilterResult {
     if (!content || typeof content !== 'string') {
       return { content: content || '', wasFiltered: false };
     }
+    return filterContent(content);
+  }
 
-    let filtered = content;
-    let wasFiltered = false;
-
-    // Check for prohibited words
-    for (const word of this.prohibitedWords) {
-      if (filtered.includes(word)) {
-        filtered = filtered.replace(new RegExp(word, 'g'), '***');
-        wasFiltered = true;
-      }
+  /**
+   * Mask prohibited words and PII without the encouragement suffix.
+   */
+  redactContent(content: string): SafetyFilterResult {
+    if (!content || typeof content !== 'string') {
+      return { content: content || '', wasFiltered: false };
     }
-
-    // Redact PII patterns
-    for (const pattern of this.piiPatterns) {
-      const newFiltered = filtered.replace(pattern, '[已隐藏]');
-      if (newFiltered !== filtered) {
-        filtered = newFiltered;
-        wasFiltered = true;
-      }
-    }
-
-    // Ensure positive tone - if content was flagged, append encouragement
-    if (wasFiltered) {
-      filtered = filtered + '\n\n🌈 让我们一起学习美好的事物吧！';
-    }
-
-    return { content: filtered, wasFiltered };
+    return redactContent(content);
   }
 
   /**
@@ -99,20 +45,7 @@ export class ContentSafetyService {
     if (!content || typeof content !== 'string') {
       return true;
     }
-
-    for (const word of this.prohibitedWords) {
-      if (content.includes(word)) {
-        return false;
-      }
-    }
-
-    for (const pattern of this.piiPatterns) {
-      if (pattern.test(content)) {
-        return false;
-      }
-    }
-
-    return true;
+    return isContentSafe(content);
   }
 
   /**

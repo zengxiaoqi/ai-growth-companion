@@ -452,4 +452,53 @@ describe('VisualAssetService', () => {
       striped: 'assets/lesson/animals/snail-striped.svg',
     });
   });
+
+  it('requires an exact alias when the request is exact', async () => {
+    // beforeEach 摘掉了矢量库；这里给它一份固定清单，验证 exact 的语义本身。
+    jest.restoreAllMocks();
+    const service = new VisualAssetService();
+    jest.spyOn(service as any, 'loadVectorManifest').mockResolvedValue({
+      assets: [
+        {
+          id: 'vector-apple',
+          kind: 'character',
+          role: 'apple',
+          staticPath: 'assets/vector/food/apple.svg',
+          aliases: ['苹果', 'apple'],
+        },
+        {
+          id: 'vector-tree',
+          kind: 'character',
+          role: 'tree',
+          staticPath: 'assets/vector/nature/tree.svg',
+          aliases: ['树', '大树', 'tree'],
+        },
+      ],
+    });
+    const exactRequest = (query: string) => ({
+      kind: 'character' as const,
+      role: 'graph-node',
+      query,
+      tags: [query],
+      searchText: query,
+      exact: true,
+      minWidth: 0,
+      minHeight: 0,
+    });
+
+    // 「苹果树」不是任何一个别名：旧实现按子串命中「苹果」，把整棵树画成一颗苹果。
+    await expect(
+      (service as any).resolveVectorAsset(exactRequest('苹果树')),
+    ).resolves.toBeNull();
+    await expect(
+      (service as any).resolveVectorAsset(exactRequest('大树')),
+    ).resolves.toMatchObject({ id: 'vector-tree' });
+    // 非 exact 的常规检索仍允许别名出现在更长文本里。
+    await expect(
+      (service as any).resolveVectorAsset({
+        ...exactRequest('画一棵苹果树'),
+        exact: false,
+      }),
+    ).resolves.toMatchObject({ id: 'vector-apple' });
+  });
 });

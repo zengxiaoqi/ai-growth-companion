@@ -8,6 +8,7 @@ import {
 } from "remotion";
 import { FONT_FAMILY } from "../../../theme/fonts";
 import type { TeachingSlide } from "../../../data/topic-video";
+import { labelsOf } from "../../../stage/scene-labels";
 
 type Props = {
   data: TeachingSlide;
@@ -27,6 +28,9 @@ type ConceptParams = {
 
 const toText = (value: unknown, fallback = ""): string =>
   typeof value === "string" && value.trim() ? value.trim() : fallback;
+
+// 画面上的状态/页脚文字与 scene-labels 同源，后端按同一份文字核对引用
+const CONCEPT_LABELS = labelsOf("science.concept-card");
 
 const Nail: React.FC<{ x: number; y: number; scale?: number; opacity?: number; rotation?: number }> = ({
   x,
@@ -90,14 +94,14 @@ const MagnetDiagram: React.FC<{
   const distanceStart = 320;
   const distanceEnd = Math.max(distanceStart + 28, nailX - 28);
   const statusText = mode === "observe"
-    ? progress > 0.8 ? "铁钉被吸住" : "慢慢靠近"
+    ? progress > 0.8 ? CONCEPT_LABELS[0] : CONCEPT_LABELS[1]
     : mode === "materials"
-      ? "铁钉吸住"
+      ? CONCEPT_LABELS[8]
       : mode === "experiment"
         ? isDistance
-          ? activeStep === 0 ? "慢慢拉开" : activeStep === 1 ? "距离变远" : "吸力变小"
-          : activeStep === 0 ? "靠近磁极" : activeStep === 1 ? "铁钉被吸住" : "隔开仍能吸引"
-        : "磁极附近最强";
+          ? activeStep === 0 ? CONCEPT_LABELS[2] : activeStep === 1 ? CONCEPT_LABELS[3] : CONCEPT_LABELS[4]
+          : activeStep === 0 ? CONCEPT_LABELS[5] : activeStep === 1 ? CONCEPT_LABELS[0] : CONCEPT_LABELS[6]
+        : CONCEPT_LABELS[7];
   const nailLabelX = isDistance ? 54 : 398;
   const nailLabelCenter = nailLabelX + 43;
   const nailLeader = isDistance
@@ -321,19 +325,19 @@ export const ScienceConceptCardScene: React.FC<Props> = ({ data, width, height }
   const compact = width < 1000;
   const footer = kind === "magnet"
     ? mode === "observe"
-      ? "先观察，再提出一个问题"
+      ? CONCEPT_LABELS[12]
       : mode === "materials"
-        ? "铁钉吸住，木块吸不住"
+        ? CONCEPT_LABELS[13]
         : mode === "experiment"
           ? focus === "distance"
-            ? activeStep === 0 ? "慢慢拉开，观察变化" : "距离越远，吸力越小"
-            : activeStep === 0 ? "靠近磁极" : activeStep === 1 ? "铁钉被吸住" : "隔开距离仍能吸引"
-          : "磁铁能吸引铁制品"
+            ? activeStep === 0 ? CONCEPT_LABELS[9] : CONCEPT_LABELS[10]
+            : activeStep === 0 ? CONCEPT_LABELS[5] : activeStep === 1 ? CONCEPT_LABELS[0] : CONCEPT_LABELS[11]
+          : CONCEPT_LABELS[14]
     : mode === "observe"
-      ? "先观察，再提问"
+      ? CONCEPT_LABELS[15]
       : mode === "summary"
-        ? "回忆过程，说出发现"
-        : "动手实验，记录变化";
+        ? CONCEPT_LABELS[16]
+        : CONCEPT_LABELS[17];
 
   return (
     <AbsoluteFill style={{ backgroundColor: paper, color: "#3B3228", fontFamily: FONT_FAMILY, overflow: "hidden" }}>

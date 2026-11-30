@@ -547,7 +547,7 @@ describe('VisualAssetService × AssetGenService 接入', () => {
     const assetGen = {
       isEnabled: true,
       generateSubjectIcon: jest.fn(),
-      loadSubjectSvg: jest.fn(),
+      loadSubjectSvg: jest.fn(async () => null),
     } as any;
     const service = new VisualAssetService(assetGen);
     jest.spyOn(service as any, 'resolveVectorAsset').mockResolvedValue(null);
@@ -570,7 +570,9 @@ describe('VisualAssetService × AssetGenService 接入', () => {
     await expect(service.loadPropSvg('不存在的图形', undefined, options)).resolves.toBeNull();
 
     expect(assetGen.generateSubjectIcon).not.toHaveBeenCalled();
-    expect(assetGen.loadSubjectSvg).not.toHaveBeenCalled();
+    // local 策略仍要读已有磁盘缓存（§6.2）——但不是生成：cacheOnly 命中才有图，
+    // 缺图返回 null 并由装配层记 geometry-unavailable。
+    expect(assetGen.loadSubjectSvg).toHaveBeenCalledWith('不存在的图形', undefined, { cacheOnly: true });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 

@@ -188,6 +188,15 @@ const mustHave = [
   // 背景分档：抽象内容不能套森林底，否则所有课程共用同一条样板街
   'const SceneBackground',
   'style === "neutral"',
+  // v2 契约：时段与显式数量必须在渲染层真的被读，否则"声明了但没画"
+  'scene.setting?.timeOfDay',
+  'pushPropCopies',
+  'countLayout(',
+  // 部位编号与编号轨道：声明了 parts/track 就必须真的有画法
+  'const PartBadges',
+  'const propNode',
+  'const TrackLayout',
+  'track.cells',
   'backgroundStyle === "environment" ? <GroundShadow',
   // 整圈弧必须走 <circle>：0→360 的 path 起点终点重合，A 命令退化成点，
   // 实测太阳系的轨道整条消失。删掉这个分支 = 太阳系又变回空白
@@ -256,6 +265,27 @@ const mustHave = [
   'puppet.partner',
   'puppet.carryBy',
   'coStar:',
+  // 道具状态/承载（§4.2 §4.3 §4.7）：装配期算出 usage 并挂回幕，渲染层必须
+  // 真的读它。缺了这些，state 与 on/in 仍然只画基础图，几何白算：
+  //  - propNode 是所有道具的唯一出口（手持/地面/指认/承载不能各画一套）；
+  //  - usage.slots 决定内容物与子道具落在哪，placedProps 让 on/in 贴着承载方；
+  //  - stateArt 是"打开/装满"时露出的那张图（不是把标题当画）；
+  //  - usage.tips 让部位编号落在真正的尖端上。
+  'const propNode',
+  'const placedProps',
+  'placedProps.set',
+  'item.usage.slots',
+  'usage.tips',
+  'usage.contentCenter',
+  'stateArt.shows',
+  'stateArt.contents',
+  'anchorId === "@sky"',
+  // 状态画法只有 PropGlyphNode 一条路径：徽章/矢量演出幕直接 PropArt 会把
+  // state（切开/翻开/装满）丢掉，画面照样出得来，所以必须钉住。
+  'const PropGlyphNode',
+  'const propStateFrameOf',
+  'const propStateProgress',
+  'attachPropUsage',
 ];
 
 // 有专属渲染分支的动效预设：少了分支，LLM 选到该动效会静默退化成 focus-ring

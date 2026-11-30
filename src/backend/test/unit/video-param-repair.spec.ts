@@ -133,6 +133,58 @@ describe('VideoParamRepairService', () => {
     expect(scene.beats!.every((b) => b.sentenceIndex >= 0 && b.sentenceIndex <= 2)).toBe(true);
   });
 
+  it('修复轮只改 beats/背景/强调色，新契约字段原样保留（§3.1 #9）', async () => {
+    // 修复轮只允许动三类参数。若这里把 setting/props/track/animationTemplate
+    // 重建成新对象时漏字段，契约会在"QA 不通过 → 修一轮"这条路径上被静默丢掉，
+    // 修复后的重渲因此画不出主角声明的承载关系与数量。
+    const generateJson = jest.fn().mockResolvedValue(
+      JSON.stringify({
+        scenes: [
+          {
+            index: 0,
+            beats: [
+              { sentenceIndex: 0, focus: 'n1', motion: 'focus-ring' },
+              { sentenceIndex: 1, focus: 'n2', motion: 'swell' },
+              { sentenceIndex: 2, focus: 'n3', motion: 'orbit' },
+            ],
+          },
+        ],
+      }),
+    );
+    const scene = {
+      ...makeScene(),
+      setting: { timeOfDay: 'night' },
+      props: [
+        { name: '绘本', affords: 'page' },
+        {
+          name: '小鸭',
+          place: 'in',
+          anchor: '绘本',
+          state: { kind: 'full', contents: '小鸭' },
+          count: 2,
+          quote: '两只小鸭',
+        },
+      ],
+      track: { cells: ['1', '2', '3'], quote: '一、二、三' },
+      animationTemplate: {
+        id: 'action.track',
+        params: { cells: ['1', '2', '3'], quote: '一、二、三' },
+        templateReason: '一、二、三',
+      },
+    } as any;
+    const result = await makeService(generateJson).repair(
+      { scenes: [scene] },
+      verdictWith([BLOCKER]),
+      '5-6',
+    );
+    expect(result).not.toBeNull();
+    const repaired = result!.scenes[0] as any;
+    expect(repaired.setting).toEqual(scene.setting);
+    expect(repaired.props).toEqual(scene.props);
+    expect(repaired.track).toEqual(scene.track);
+    expect(repaired.animationTemplate).toEqual(scene.animationTemplate);
+  });
+
   it('越界 index、非法颜色、非法背景一律丢弃', async () => {
     const generateJson = jest.fn().mockResolvedValue(
       JSON.stringify({

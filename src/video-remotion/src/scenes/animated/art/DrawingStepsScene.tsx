@@ -12,6 +12,8 @@ import { PALETTE } from "../../../theme/colors";
 import { FONT_FAMILY, FONT_SIZES } from "../../../theme/fonts";
 import { staggerDelay } from "../../../utils/animation-helpers";
 import type { TeachingSlide } from "../../../data/topic-video";
+import { SceneCaption } from "../../../stage/SceneCaption";
+import { labelsOf } from "../../../stage/scene-labels";
 
 type AnimatedSceneProps = {
   data: TeachingSlide;
@@ -24,7 +26,7 @@ type DrawingStepsParams = {
   lineColor?: string;
 };
 
-const DEFAULT_STEPS = ["画圆", "加眼睛", "加嘴巴", "画完成"];
+const DEFAULT_STEPS = labelsOf("art.drawing-steps");
 
 /** SVG icon components for each step (replacing emoji) */
 const SvgCircleIcon: React.FC<{ color: string }> = ({ color }) => (
@@ -594,29 +596,7 @@ export const DrawingStepsScene: React.FC<AnimatedSceneProps> = ({
         </div>
       )}
 
-      {/* Subtitle */}
-      {data.subtitle && (
-        <div
-          style={{
-            position: "absolute",
-            bottom: height * 0.06,
-            width: "100%",
-            textAlign: "center",
-            fontFamily: FONT_FAMILY,
-            fontSize: FONT_SIZES.label,
-            fontWeight: 700,
-            color: PALETTE.dark,
-            opacity: interpolate(
-              spring({ frame, fps, config: SPRING_CONFIGS.smooth, delay: 30 }),
-              [0, 1],
-              [0, 0.7],
-            ),
-            zIndex: 2,
-          }}
-        >
-          {data.subtitle}
-        </div>
-      )}
+      <SceneCaption text={data.subtitle} height={height} frame={frame} fps={fps} />
     </AbsoluteFill>
   );
 };

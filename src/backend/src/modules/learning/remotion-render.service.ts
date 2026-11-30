@@ -5,6 +5,7 @@ import { promises as fs, existsSync, readdirSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { GenerateVideoDataTool, TeachingVideoData } from '../ai/agent/tools/generate-video-data';
+import { normalizeVoiceRole, resolveVoiceForRole } from './video/voice-roles';
 import { VoiceService } from '../voice/voice.service';
 import { buildWatchTemplateHint, deriveWatchSceneDocument } from './lesson-scene';
 import { buildSubtitleCues, type SubtitlePageCue, type WordBoundary } from './subtitle-timing';
@@ -41,6 +42,8 @@ type TeachingSlide = OriginalTeachingSlide & {
   durationFrames?: number;
   durationSec?: number;
   narrationSrc?: string;
+  /** 本幕旁白音色角色（后端 TTS 用，渲染层不消费）。 */
+  voiceRole?: string;
   subtitlePages?: SubtitlePageCue[];
   whiteboardAsset?: string;
   whiteboard?: ResolvedWhiteboardConfig;
@@ -1078,15 +1081,28 @@ export class RemotionRenderService implements OnModuleInit {
         : [];
     // 主角只取本幕旁白里点名的动物：visual.characters 常混着"妈妈/老师"这类泛称，
     // 分镜作者已经在 params 里选定的角色不该被它们追加
+    const narration = this.toText(scene?.narration);
     const cast = collectSceneCast([
-      findAnimalMentions(`${this.toText(scene?.narration)} ${this.toText(scene?.onScreenText)}`),
+      findAnimalMentions(`${narration} ${this.toText(scene?.onScreenText)}`),
     ]);
+    // 知识模板的内容核对必须拿到旁白全文和引用片段，否则"模板画的和旁白讲的
+    // 不是一回事"只会在动态引擎被抓到，TopicVideo 照样画错。TopicVideo 这条链路
+    // 不构建场景契约（v1），声明的语义固定为空集（方案 §八）。
+    const templateReason =
+      this.toText(
+        scene?.animationTemplate?.templateReason ||
+          scene?.templateReason ||
+          scene?.visual?.templateReason,
+      ) || undefined;
     const result = arbitrateNativeTemplate({
       template: template.id,
       templateParams: template.params,
       cast,
       propLabels: [...labelsOf(scene?.visual?.items), ...labelsOf(scene?.props)],
       title: this.toText(scene?.title || scene?.scene),
+      sceneNarration: narration,
+      ...(templateReason ? { templateReason } : {}),
+      declaredSemantics: {},
     });
     if (result.decision === 'yield') {
       this.logger.log(
@@ -1254,6 +1270,9 @@ export class RemotionRenderService implements OnModuleInit {
       ),
       durationSec: Math.max(3, Math.min(120, Number(scene?.durationSec) || 12)),
       ...(animationTemplate ? { animationTemplate } : {}),
+      ...(normalizeVoiceRole(scene?.voiceRole)
+        ? { voiceRole: normalizeVoiceRole(scene?.voiceRole) }
+        : {}),
       visual,
       transitionIn,
     };
@@ -1770,7 +1789,10 @@ export class RemotionRenderService implements OnModuleInit {
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           // 所有场景都取词边界：字幕/动作节拍按真实发音对齐，而不是只有白板场景有
-          const speech = await this.voiceService.textToSpeechWithTiming(slide.narration);
+          const speech = await this.voiceService.textToSpeechWithTiming(
+            slide.narration,
+            resolveVoiceForRole(slide.voiceRole),
+          );
           buffer = speech.buffer;
           wordBoundaries = speech.wordBoundaries || [];
           // Zero-byte responses are a persistent failure (TTS engine down or
@@ -2272,7 +2294,12 @@ export class RemotionRenderService implements OnModuleInit {
       (scene: any, index) => {
         const narration = this.toText(scene?.narration);
         return narration
-          ? this.tryGenerateNarrationAudio(narration, `${scene?.title || `scene-${index + 1}`}`, signal)
+          ? this.tryGenerateNarrationAudio(
+              narration,
+              `${scene?.title || `scene-${index + 1}`}`,
+              signal,
+              resolveVoiceForRole(scene?.voiceRole),
+            )
           : Promise.resolve(null);
       },
     );
@@ -2442,6 +2469,7 @@ export class RemotionRenderService implements OnModuleInit {
     narration: string,
     label: string,
     signal?: AbortSignal,
+    voice?: string,
   ): Promise<{ buffer: Buffer; durationFrames: number; wordBoundaries: WordBoundary[] } | null> {
     const minBytes = this.toInt(process.env.REMOTION_TTS_MIN_BYTES, 1024, 1, 1024 * 1024);
 
@@ -2449,8 +2477,8 @@ export class RemotionRenderService implements OnModuleInit {
       throwIfVideoAborted(signal);
       try {
         const speech = signal
-          ? await this.voiceService.textToSpeechWithTiming(narration, undefined, undefined, signal)
-          : await this.voiceService.textToSpeechWithTiming(narration);
+          ? await this.voiceService.textToSpeechWithTiming(narration, voice, undefined, signal)
+          : await this.voiceService.textToSpeechWithTiming(narration, voice);
         throwIfVideoAborted(signal);
         const buffer = speech.buffer;
         if (!Buffer.isBuffer(buffer) || buffer.length < minBytes) {

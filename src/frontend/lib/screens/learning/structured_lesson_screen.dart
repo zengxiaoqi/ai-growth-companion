@@ -160,6 +160,8 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
 
   // TTS 朗读状态
   bool _isSpeakingStep = false;
+  // 说步骤中已展开参考答案的题目（key: stepId:index）
+  final Set<String> _revealedSpeakAnswers = <String>{};
   // 角色扮演组件自带逐轮 TTS；顶部「朗读」按钮通过它重播当前轮
   final ValueNotifier<int> _roleplayReadRequest = ValueNotifier<int>(0);
 
@@ -2070,13 +2072,23 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
     final warmup = speaking['warmup']?.toString().trim() ?? '';
     final prompts = speaking['prompts'] is List
         ? (speaking['prompts'] as List)
-            .map((e) => e is Map
-                ? (e['prompt']?.toString() ?? '')
-                : (e?.toString() ?? ''))
-            .map((e) => e.trim())
-            .where((e) => e.isNotEmpty)
+            .map((e) {
+              if (e is Map) {
+                return <String, String>{
+                  'prompt': e['prompt']?.toString().trim() ?? '',
+                  'sampleAnswer': e['sampleAnswer']?.toString().trim() ?? '',
+                  'coachTip': e['coachTip']?.toString().trim() ?? '',
+                };
+              }
+              return <String, String>{
+                'prompt': e?.toString().trim() ?? '',
+                'sampleAnswer': '',
+                'coachTip': '',
+              };
+            })
+            .where((e) => (e['prompt'] ?? '').isNotEmpty)
             .toList()
-        : <String>[];
+        : <Map<String, String>>[];
     final questions = listening['questions'] is List
         ? (listening['questions'] as List)
             .map((e) => e?.toString().trim() ?? '')
@@ -2177,24 +2189,7 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
             child: Column(
               children: [
                 for (var i = 0; i < prompts.length; i++)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            '${i + 1}. ${prompts[i]}',
-                            style: const TextStyle(fontSize: 14, height: 1.4),
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.volume_up_rounded, size: 20),
-                          tooltip: '听示范',
-                          onPressed: () => _playSpeech(prompts[i]),
-                        ),
-                      ],
-                    ),
-                  ),
+                  _buildSpeakPromptRow(step, i, prompts[i]),
               ],
             ),
           ),
@@ -2206,6 +2201,94 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
         ),
       ],
     );
+  }
+
+  Widget _buildSpeakPromptRow(
+    _LessonStep step,
+    int index,
+    Map<String, String> item,
+  ) {
+    final prompt = item['prompt'] ?? '';
+    final sampleAnswer = item['sampleAnswer'] ?? '';
+    final coachTip = item['coachTip'] ?? '';
+    final revealKey = '${step.id}:$index';
+    final revealed = _revealedSpeakAnswers.contains(revealKey);
+    final hasGuidance = sampleAnswer.isNotEmpty || coachTip.isNotEmpty;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${index + 1}. $prompt',
+                  style: const TextStyle(fontSize: 14, height: 1.4),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.volume_up_rounded, size: 20),
+                tooltip: '听示范',
+                onPressed: () => _playSpeech(prompt),
+              ),
+              if (hasGuidance)
+                TextButton.icon(
+                  onPressed: () => _toggleSpeakAnswer(revealKey),
+                  icon: Icon(
+                    revealed ? Icons.lightbulb : Icons.lightbulb_outline,
+                    size: 16,
+                  ),
+                  label: Text(revealed ? '收起' : '看答案'),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    minimumSize: const Size(0, 32),
+                    foregroundColor: const Color(0xFFB7791F),
+                  ),
+                ),
+            ],
+          ),
+          if (revealed && sampleAnswer.isNotEmpty)
+            _speakGuidanceCallout(
+              '参考答案：$sampleAnswer',
+              const Color(0xFFE7F6EC),
+              const Color(0xFF1E6B3C),
+            ),
+          if (revealed && coachTip.isNotEmpty)
+            _speakGuidanceCallout(
+              '小提示：$coachTip',
+              const Color(0xFFFFF6E0),
+              const Color(0xFF8A6A1F),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _speakGuidanceCallout(String text, Color background, Color foreground) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(fontSize: 13, height: 1.4, color: foreground),
+      ),
+    );
+  }
+
+  void _toggleSpeakAnswer(String key) {
+    setState(() {
+      if (!_revealedSpeakAnswers.add(key)) {
+        _revealedSpeakAnswers.remove(key);
+      }
+    });
   }
 
   Future<void> _playSpeech(String text) async {

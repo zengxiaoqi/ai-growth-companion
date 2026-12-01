@@ -1525,6 +1525,8 @@ function ReadStep({
  * browser's own speech recognition produces a transcript, which is shown
  * for encouragement and never scored or uploaded.
  */
+type SpeakPrompt = { prompt: string; sampleAnswer: string; coachTip: string };
+
 function SpeakStep({
   module: m,
   onComplete,
@@ -1538,14 +1540,24 @@ function SpeakStep({
   const listening = m.listening || {};
   const goal = typeof speaking.goal === 'string' ? speaking.goal.trim() : '';
   const warmup = typeof speaking.warmup === 'string' ? speaking.warmup.trim() : '';
-  const prompts = useMemo(
+  const prompts = useMemo<SpeakPrompt[]>(
     () =>
       (Array.isArray(speaking.prompts) ? speaking.prompts : [])
-        .map((p: any) =>
-          p && typeof p === 'object' ? String(p.prompt ?? '') : String(p ?? ''),
-        )
-        .map((p: string) => p.trim())
-        .filter(Boolean)
+        .map((p: any) => {
+          if (p && typeof p === 'object') {
+            return {
+              prompt: String(p.prompt ?? '').trim(),
+              sampleAnswer: String(p.sampleAnswer ?? '').trim(),
+              coachTip: String(p.coachTip ?? '').trim(),
+            };
+          }
+          return {
+            prompt: String(p ?? '').trim(),
+            sampleAnswer: '',
+            coachTip: '',
+          };
+        })
+        .filter((p: SpeakPrompt) => p.prompt)
         .slice(0, 4),
     [speaking.prompts],
   );
@@ -1563,7 +1575,17 @@ function SpeakStep({
   const [spokenCount, setSpokenCount] = useState(0);
   const [hint, setHint] = useState<string | null>(null);
   const [unsupported, setUnsupported] = useState(false);
+  const [revealedPrompts, setRevealedPrompts] = useState<Set<number>>(new Set());
   const recRef = useRef<any>(null);
+
+  const togglePromptAnswer = (index: number) => {
+    setRevealedPrompts((prev) => {
+      const next = new Set(prev);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return next;
+    });
+  };
 
   useEffect(() => {
     return () => {
@@ -1671,31 +1693,60 @@ function SpeakStep({
 
       {prompts.length > 0 && (
         <Card className="space-y-2">
-          {prompts.map((prompt: string, i: number) => (
-            <div
-              key={i}
-              className="flex items-center justify-between gap-2 rounded-lg border border-outline-variant/40 px-3 py-2"
-            >
-              <span className="text-sm">
-                {i + 1}. {prompt}
-              </span>
-              <div className="flex shrink-0 gap-1">
-                <Button variant="secondary" size="sm" onClick={() => speakZh(prompt)}>
-                  <Volume2 className="h-3.5 w-3.5" />
-                </Button>
-                {!unsupported && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={activePrompt === prompt}
-                    onClick={() => recordAnswer(prompt)}
-                  >
-                    {activePrompt === prompt ? '聆听中…' : '我来说'}
-                  </Button>
+          {prompts.map((prompt, i) => {
+            const hasGuidance = Boolean(prompt.sampleAnswer || prompt.coachTip);
+            const revealed = revealedPrompts.has(i);
+            return (
+              <div
+                key={i}
+                className="space-y-1 rounded-lg border border-outline-variant/40 px-3 py-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm">
+                    {i + 1}. {prompt.prompt}
+                  </span>
+                  <div className="flex shrink-0 gap-1">
+                    <Button variant="secondary" size="sm" onClick={() => speakZh(prompt.prompt)}>
+                      <Volume2 className="h-3.5 w-3.5" />
+                    </Button>
+                    {hasGuidance && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => togglePromptAnswer(i)}
+                      >
+                        {revealed ? '收起' : '看答案'}
+                      </Button>
+                    )}
+                    {!unsupported && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={activePrompt === prompt.prompt}
+                        onClick={() => recordAnswer(prompt.prompt)}
+                      >
+                        {activePrompt === prompt.prompt ? '聆听中…' : '我来说'}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                {revealed && (
+                  <div className="space-y-1">
+                    {prompt.sampleAnswer && (
+                      <div className="rounded-md bg-emerald-50 px-2.5 py-1.5 text-sm text-emerald-800">
+                        参考答案：{prompt.sampleAnswer}
+                      </div>
+                    )}
+                    {prompt.coachTip && (
+                      <div className="rounded-md bg-amber-50 px-2.5 py-1.5 text-sm text-amber-800">
+                        小提示：{prompt.coachTip}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </Card>
       )}
 

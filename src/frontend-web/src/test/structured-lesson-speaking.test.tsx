@@ -62,5 +62,39 @@ describe('StructuredLessonView speaking step', () => {
     fireEvent.click(await screen.findByRole('button', { name: /说/ }));
 
     expect(await screen.findByText(/叔叔给你一颗糖，你要说什么？/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '看答案' })).toBeNull();
+  });
+
+  it('reveals sample answer and coach tip only after tapping 看答案', async () => {
+    getContentMock.mockResolvedValue(
+      lessonWithSpeakStep([
+        {
+          prompt: '同学借给你橡皮，你要说什么？',
+          sampleAnswer: '谢谢你借我橡皮！',
+          coachTip: '记得微笑看着对方',
+        },
+        { prompt: '妈妈帮你穿外套，你要说什么？', sampleAnswer: '谢谢妈妈！' },
+      ]),
+    );
+
+    render(<StructuredLessonView contentId={1} onBack={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: /说/ }));
+
+    expect(await screen.findByText(/同学借给你橡皮，你要说什么？/)).toBeInTheDocument();
+    expect(screen.queryByText(/谢谢你借我橡皮！/)).toBeNull();
+    expect(screen.queryByText(/记得微笑看着对方/)).toBeNull();
+
+    const revealButtons = screen.getAllByRole('button', { name: '看答案' });
+    expect(revealButtons).toHaveLength(2);
+    fireEvent.click(revealButtons[0]);
+
+    expect(screen.getByText('参考答案：谢谢你借我橡皮！')).toBeInTheDocument();
+    expect(screen.getByText('小提示：记得微笑看着对方')).toBeInTheDocument();
+    // The second prompt stays hidden until its own button is tapped.
+    expect(screen.queryByText('参考答案：谢谢妈妈！')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '收起' }));
+    expect(screen.queryByText('参考答案：谢谢你借我橡皮！')).toBeNull();
+    expect(screen.queryByText('小提示：记得微笑看着对方')).toBeNull();
   });
 });

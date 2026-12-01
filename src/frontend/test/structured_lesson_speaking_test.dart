@@ -28,6 +28,7 @@ final _lessonJson = <String, dynamic>{
             <String, dynamic>{
               'prompt': '同学借给你一块橡皮，你要说什么？',
               'sampleAnswer': '谢谢你借我橡皮！',
+              'coachTip': '记得微笑看着对方',
             },
             '妈妈帮你穿好外套，你要说什么？',
           ],
@@ -81,6 +82,54 @@ ThemeData _theme() => AppTheme.lightTheme.copyWith(
       extensions: <ThemeExtension<dynamic>>[ChildThemePalette.honey],
     );
 
+Future<void> _pumpLesson(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 1600);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+
+  SharedPreferences.setMockInitialValues(<String, Object>{});
+  final prefs = await SharedPreferences.getInstance();
+  final storage = StorageService(prefs);
+  final api = _SpeakApi();
+
+  await tester.pumpWidget(
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider<UserProvider>.value(
+          value: _ParentUserProvider(storage),
+        ),
+        Provider<ApiService>.value(value: api),
+        Provider<StorageService>.value(value: storage),
+        ChangeNotifierProvider<ChildThemeController>.value(
+          value: ChildThemeController(storage),
+        ),
+        ChangeNotifierProvider<ContentProvider>.value(
+          value: ContentProvider(api),
+        ),
+      ],
+      child: MaterialApp(
+        theme: _theme(),
+        home: const StructuredLessonScreen(
+          contentId: 1,
+          childId: 2,
+          previewMode: true,
+        ),
+      ),
+    ),
+  );
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 200));
+}
+
+/// Drain the auto-read timer and its 15s playback timeout so no pending
+/// timers remain after the widget tree is disposed.
+Future<void> _drainTimers(WidgetTester tester) async {
+  await tester.pump(const Duration(milliseconds: 500));
+  await tester.pump(const Duration(seconds: 16));
+  await tester.pump(const Duration(seconds: 1));
+}
+
 void main() {
   setUpAll(() {
     const methodChannel = MethodChannel('xyz.luan/audioplayers');
@@ -99,43 +148,7 @@ void main() {
 
   testWidgets('speaking module renders as a speak step with prompt text',
       (tester) async {
-    tester.view.physicalSize = const Size(1200, 1600);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-
-    SharedPreferences.setMockInitialValues(<String, Object>{});
-    final prefs = await SharedPreferences.getInstance();
-    final storage = StorageService(prefs);
-    final api = _SpeakApi();
-
-    await tester.pumpWidget(
-      MultiProvider(
-        providers: [
-          ChangeNotifierProvider<UserProvider>.value(
-            value: _ParentUserProvider(storage),
-          ),
-          Provider<ApiService>.value(value: api),
-          Provider<StorageService>.value(value: storage),
-          ChangeNotifierProvider<ChildThemeController>.value(
-            value: ChildThemeController(storage),
-          ),
-          ChangeNotifierProvider<ContentProvider>.value(
-            value: ContentProvider(api),
-          ),
-        ],
-        child: MaterialApp(
-          theme: _theme(),
-          home: const StructuredLessonScreen(
-            contentId: 1,
-            childId: 2,
-            previewMode: true,
-          ),
-        ),
-      ),
-    );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
+    await _pumpLesson(tester);
 
     expect(find.text('说 - 开口说一说'), findsOneWidget);
     expect(find.text('开口说一说'), findsOneWidget);
@@ -151,11 +164,34 @@ void main() {
     expect(find.text('别人帮了你，你应该说什么？'), findsNothing);
     expect(find.textContaining('别人帮了你，你应该说什么？'), findsOneWidget);
 
-    // Drain the auto-read timer and its 15s playback timeout so no pending
-    // timers remain after the widget tree is disposed.
-    await tester.pump(const Duration(milliseconds: 500));
-    await tester.pump(const Duration(seconds: 16));
-    await tester.pump(const Duration(seconds: 1));
+    await _drainTimers(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('prompt guidance stays hidden until 看答案 is tapped',
+      (tester) async {
+    await _pumpLesson(tester);
+
+    // Only the object prompt carries guidance; the plain-string prompt does not.
+    expect(find.text('看答案'), findsOneWidget);
+    expect(find.textContaining('谢谢你借我橡皮！'), findsNothing);
+    expect(find.textContaining('记得微笑看着对方'), findsNothing);
+
+    await tester.tap(find.text('看答案'));
+    await tester.pump();
+
+    expect(find.text('收起'), findsOneWidget);
+    expect(find.text('参考答案：谢谢你借我橡皮！'), findsOneWidget);
+    expect(find.text('小提示：记得微笑看着对方'), findsOneWidget);
+
+    await tester.tap(find.text('收起'));
+    await tester.pump();
+
+    expect(find.text('看答案'), findsOneWidget);
+    expect(find.text('参考答案：谢谢你借我橡皮！'), findsNothing);
+    expect(find.text('小提示：记得微笑看着对方'), findsNothing);
+
+    await _drainTimers(tester);
     expect(tester.takeException(), isNull);
   });
 }

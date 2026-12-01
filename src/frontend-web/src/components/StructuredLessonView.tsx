@@ -1541,7 +1541,10 @@ function SpeakStep({
   const prompts = useMemo(
     () =>
       (Array.isArray(speaking.prompts) ? speaking.prompts : [])
-        .map((p: any) => String(p || '').trim())
+        .map((p: any) =>
+          p && typeof p === 'object' ? String(p.prompt ?? '') : String(p ?? ''),
+        )
+        .map((p: string) => p.trim())
         .filter(Boolean)
         .slice(0, 4),
     [speaking.prompts],

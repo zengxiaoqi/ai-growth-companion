@@ -66,6 +66,12 @@ Map<String, Map<String, dynamic>> _stepMeta = {
     'icon': Icons.science_rounded,
     'color': Color(0xFF4DABF7),
   },
+  'speak': {
+    'emoji': '🎤',
+    'label': '说',
+    'icon': Icons.mic_rounded,
+    'color': Color(0xFF2BAE9E),
+  },
   'practice': {
     'emoji': '🎮',
     'label': '练',
@@ -679,6 +685,35 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
           }
         }
         break;
+      case 'speak':
+        final speaking = module['speaking'] is Map
+            ? (module['speaking'] as Map)
+                .map((k, v) => MapEntry(k.toString(), v))
+            : <String, dynamic>{};
+        final goal = speaking['goal']?.toString() ?? '';
+        final warmup = speaking['warmup']?.toString() ?? '';
+        final prompts = speaking['prompts'] is List
+            ? speaking['prompts'] as List
+            : const [];
+        if (goal.isNotEmpty) buf.writeln('学习目标：$goal');
+        if (warmup.isNotEmpty) buf.writeln('先跟老师读一读：$warmup');
+        for (var i = 0; i < prompts.length; i++) {
+          final p = prompts[i] is Map
+              ? (prompts[i]['prompt']?.toString() ?? '')
+              : (prompts[i]?.toString() ?? '');
+          if (p.isNotEmpty) buf.writeln('第${i + 1}题：$p');
+        }
+        final listening = module['listening'] is Map
+            ? (module['listening'] as Map)
+                .map((k, v) => MapEntry(k.toString(), v))
+            : <String, dynamic>{};
+        final questions =
+            listening['questions'] is List ? listening['questions'] as List : const [];
+        for (final q in questions) {
+          final text = q?.toString() ?? '';
+          if (text.isNotEmpty) buf.writeln('想一想：$text');
+        }
+        break;
       case 'roleplay':
         // 对话播放器自带逐轮 TTS，这里不重复朗读
         break;
@@ -860,6 +895,8 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
           type = 'roleplay';
         } else if (moduleType == 'experiment') {
           type = 'experiment';
+        } else if (moduleType == 'speaking') {
+          type = 'speak';
         } else if (moduleType == 'game') {
           type = 'practice';
         } else {
@@ -1364,6 +1401,7 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
             'drawing' => _buildDrawingStep(step, isCompleted),
             'roleplay' => _buildRoleplayStep(step, isCompleted),
             'experiment' => _buildExperimentStep(step, isCompleted),
+            'speak' => _buildSpeakStep(step, isCompleted),
             _ => _buildGenericStep(step, isCompleted),
           },
           // 提交中提示
@@ -1532,6 +1570,8 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
         return '角色扮演';
       case 'experiment':
         return '模拟小实验';
+      case 'speak':
+        return '开口说一说';
       case 'practice':
         return '互动练习';
       default:
@@ -2021,6 +2061,163 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
     );
   }
 
+  // ─── Speak 步骤 ────────────────────────────────────────────────────────
+
+  Widget _buildSpeakStep(_LessonStep step, bool isCompleted) {
+    final speaking = _moduleData(step, 'speaking');
+    final listening = _moduleData(step, 'listening');
+    final goal = speaking['goal']?.toString().trim() ?? '';
+    final warmup = speaking['warmup']?.toString().trim() ?? '';
+    final prompts = speaking['prompts'] is List
+        ? (speaking['prompts'] as List)
+            .map((e) => e is Map
+                ? (e['prompt']?.toString() ?? '')
+                : (e?.toString() ?? ''))
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList()
+        : <String>[];
+    final questions = listening['questions'] is List
+        ? (listening['questions'] as List)
+            .map((e) => e?.toString().trim() ?? '')
+            .where((e) => e.isNotEmpty)
+            .toList()
+        : <String>[];
+
+    const accent = Color(0xFF2BAE9E);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: AppTheme.active.card,
+            borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+            boxShadow: AppTheme.softShadow(),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '开口说一说',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              if (goal.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  goal,
+                  style: TextStyle(fontSize: 14, color: AppTheme.textSecondary),
+                ),
+              ],
+              if (warmup.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '💬 $warmup',
+                          style: const TextStyle(
+                            fontSize: 14,
+                            height: 1.5,
+                            color: Color(0xFF1F6F63),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.volume_up_rounded,
+                            size: 20, color: accent),
+                        tooltip: '听示范',
+                        onPressed: () => _playSpeech(warmup),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (questions.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                const Text(
+                  '听完想一想',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 4),
+                for (final q in questions)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      '· $q',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        ),
+        if (prompts.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: AppTheme.active.card,
+              borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+              boxShadow: AppTheme.softShadow(),
+            ),
+            child: Column(
+              children: [
+                for (var i = 0; i < prompts.length; i++)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${i + 1}. ${prompts[i]}',
+                            style: const TextStyle(fontSize: 14, height: 1.4),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.volume_up_rounded, size: 20),
+                          tooltip: '听示范',
+                          onPressed: () => _playSpeech(prompts[i]),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 16),
+        _buildCompleteButton(
+          isCompleted,
+          interactionData: {'stepType': 'speaking', 'prompts': prompts.length},
+        ),
+      ],
+    );
+  }
+
+  Future<void> _playSpeech(String text) async {
+    final tts = TtsService();
+    await tts.stop();
+    if (text.trim().isEmpty) return;
+    setState(() => _isSpeakingStep = true);
+    await tts.speak(text);
+    await tts.onComplete;
+    if (mounted) setState(() => _isSpeakingStep = false);
+  }
+
   // ─── Practice 步骤 ─────────────────────────────────────────────────────
 
   Widget _buildPracticeStep(_LessonStep step, bool isCompleted) {
@@ -2118,7 +2315,11 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
 
   // ─── 完成按钮 ─────────────────────────────────────────────────────────
 
-  Widget _buildCompleteButton(bool isCompleted, {int defaultScore = 100}) {
+  Widget _buildCompleteButton(
+    bool isCompleted, {
+    int defaultScore = 100,
+    Map<String, dynamic>? interactionData,
+  }) {
     if (isCompleted) {
       return Row(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -2142,8 +2343,12 @@ class _StructuredLessonScreenState extends State<StructuredLessonScreen> {
       width: double.infinity,
       height: 52,
       child: FilledButton.icon(
-        onPressed:
-            _isCompleting ? null : () => _completeStep(score: defaultScore),
+        onPressed: _isCompleting
+            ? null
+            : () => _completeStep(
+                  score: defaultScore,
+                  interactionData: interactionData,
+                ),
         icon: _isCompleting
             ? SizedBox(
                 width: 20,

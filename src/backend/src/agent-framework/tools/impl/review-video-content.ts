@@ -115,12 +115,17 @@ export class ReviewVideoQualityTool extends BaseTool<ReviewVideoQualityArgs, Qua
     const scenes = Array.isArray(args?.scenes) ? args.scenes : [];
     if (scenes.length === 0) return this.fail('scenes must be a non-empty array');
 
-    // Collect all narrations
+    // Collect all narrations. 代理常把 scenes 的旁白再抄一遍进 narrations，
+    // 直接拼接会让审查器看到"旁白重复了两遍"并据此扣分（任务 912 第二次审查）
     const narrations: string[] = [
-      ...(args?.narrations || []),
-      ...scenes
-        .map((s) => s.narration)
-        .filter((n): n is string => typeof n === 'string' && n.length > 0),
+      ...new Set(
+        [
+          ...(args?.narrations || []),
+          ...scenes.map((s) => s.narration),
+        ]
+          .filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
+          .map((n) => n.trim()),
+      ),
     ];
 
     try {
@@ -186,7 +191,10 @@ export class ReviewVideoQualityTool extends BaseTool<ReviewVideoQualityArgs, Qua
       '## Review Criteria (score each 0-20):',
       '1. **topicAlignment**: Do narrations and concepts actually teach about the topic? Penalize generic content.',
       '2. **ageAppropriateness**: Is vocabulary and complexity suitable for the age group?',
-      '3. **templateRelevance**: Do animation template choices match scene content?',
+      '3. **templateRelevance**: For scenes that name a template, does it match the scene content?',
+      '   template "none" is VALID and must NOT be penalized: the renderer draws such scenes from the',
+      '   props / figures / actions declared in the storyboard. Only deduct when a named template',
+      '   clearly contradicts the narration. Do not suggest adding templates to "none" scenes.',
       '4. **narrationQuality**: Are narrations specific (not generic), 40-80 chars, warm teacher-child tone?',
       '5. **narrativeCoherence**: Do scenes flow logically with a clear intro → exploration → summary arc?',
       '',

@@ -939,6 +939,35 @@ function buildSupportingScene(
   };
 }
 
+/**
+ * 绑定在旁白上的画面声明：描述的是"这段旁白里出现的东西"。旁白被白板/回顾卡改写后
+ * 它们就描述了一段孩子听不到的话——任务 902 第 2 幕旁白换成"先画一条数轴"，却留着
+ * 旧旁白的"手掌 parts:5"，白板模板兑现不了 parts 而让位，画面画成了手掌。
+ * setting（时段）、voiceRole（音色）与旁白内容无关，不在此列。
+ */
+export const NARRATION_BOUND_FIELDS = [
+  'props',
+  'performance',
+  'interaction',
+  'figure',
+  'sceneGraph',
+  'beats',
+  'track',
+  'generationNotes',
+] as const;
+
+export function stripNarrationBoundDeclarations(scene: Record<string, any>): Record<string, any> {
+  const next = { ...(scene || {}) };
+  for (const field of NARRATION_BOUND_FIELDS) delete next[field];
+  return next;
+}
+
+/** 旁白是否被改写（原本有旁白、现在换成了别的） */
+export function narrationRewritten(original: string, scene: Record<string, any>): boolean {
+  const next = toText(scene?.narration);
+  return !!original && !!next && original !== next;
+}
+
 function isMathTopic(text: string): boolean {
   return /(数学|算术|算式|加法|减法|加减|数轴|数一数|数数|比较.{0,4}大小|圆形|三角形|正方形|图形|等于)/.test(text)
     || parseExpression(text) !== null;
@@ -961,6 +990,9 @@ export function ensureTeachingWhiteboards(pack: Record<string, any>): Record<str
   if (scenes.length === 0 && shots.length === 0) return pack;
 
   const aligned = alignScenesAndShots(scenes, shots);
+  // 白板/回顾卡会改写旁白；改写前的旁白用来判定哪些幕的画面声明已经失效
+  const originalSceneNarration = aligned.scenes.map((scene) => toText(scene?.narration));
+  const originalShotNarration = aligned.shots.map((shot) => toText(shot?.narration));
   const topicExpression = parseExpression(topic);
   const whiteboardCount = aligned.scenes.filter(isTeachingWhiteboard).length;
   const hasCanonicalMathWhiteboard = domain === 'math' && topicExpression && whiteboardCount === 1 &&
@@ -1056,6 +1088,16 @@ export function ensureTeachingWhiteboards(pack: Record<string, any>): Record<str
     );
   }
 
+  // 旁白被白板/回顾卡改写的幕：旧旁白的画面声明（道具、演出、画板…）一并失效
+  aligned.scenes = aligned.scenes.map((scene, index) =>
+    narrationRewritten(originalSceneNarration[index], scene)
+      ? stripNarrationBoundDeclarations(scene)
+      : scene,
+  );
+  aligned.shots = aligned.shots.map((shot, index) =>
+    narrationRewritten(originalShotNarration[index], shot) ? stripNarrationBoundDeclarations(shot) : shot,
+  );
+
   const storyboardScenes = domain === 'math' && Array.isArray(pack.__storyboard?.scenes)
     ? pack.__storyboard.scenes.map((storyboardScene: Record<string, any>, index: number) => {
         const visualScene = aligned.scenes[index] || {};
@@ -1067,7 +1109,12 @@ export function ensureTeachingWhiteboards(pack: Record<string, any>): Record<str
           ...base,
           visual: visualScene.visual || shot.visual || storyboardScene.visual || base.visual,
         };
-        return normalizeMathScene(base, context, topic);
+        const normalized = normalizeMathScene(base, context, topic);
+        // 上面把分镜的 props/performance 补回来，是为了旁白没变的幕不丢声明；
+        // 旁白被改写的幕补回来就成了"数轴旁白 + 手掌道具"（任务 902 第 2 幕）
+        return narrationRewritten(toText(storyboardScene?.narration), normalized)
+          ? stripNarrationBoundDeclarations(normalized)
+          : normalized;
       })
     : null;
 

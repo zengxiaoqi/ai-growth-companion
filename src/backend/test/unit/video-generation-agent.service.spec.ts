@@ -2226,12 +2226,126 @@ describe('VideoGenerationAgentService · 无作者模板时落在推导舞台', 
         { topic: '小熊' },
       );
       expect(scenes[0].template).toBe('dynamic.story-scene');
-      expect(scenes[0].contract?.arbitration).toEqual({ template: 'dynamic.story-scene', decision: 'keep' });
+      expect(scenes[0].contract?.arbitration).toEqual({
+        template: 'dynamic.story-scene',
+        decision: 'keep',
+        origin: 'none',
+      });
     } finally {
       for (const [key, value] of [['PROP_GEN', saved.p], ['SCENE_CONTRACT_V2', saved.v]] as const) {
         if (value === undefined) delete process.env[key];
         else process.env[key] = value;
       }
     }
+  });
+
+  /**
+   * 任务 901：分镜代理重写成 6 幕，课程包 watchScene 只有 4 幕；第 4 幕分镜没写模板，
+   * 按序号从课程包拿到了第 4 个课程包幕（总结）的 action.recap，画面成了总结清单。
+   * 证据必须能看出模板是"按序号借来的"。
+   */
+  it('课程包幕数与分镜对齐才按序号兜底模板；不对齐时不借（任务 901 第 4 幕借到了总结清单）', async () => {
+    const saved = { p: process.env.PROP_GEN, v: process.env.SCENE_CONTRACT_V2 };
+    process.env.PROP_GEN = 'on';
+    process.env.SCENE_CONTRACT_V2 = 'on';
+    try {
+      const service = new VideoGenerationAgentService(
+        { getToolDefinitions: jest.fn().mockReturnValue([]) } as any,
+        {} as any,
+        { runLoop: jest.fn() } as any,
+        { getSkillsForAgent: jest.fn().mockReturnValue([]) } as any,
+        undefined,
+      );
+      const storyboard = {
+        topic: '分享',
+        scenes: [
+          { title: '一起看书', narration: '大家一起看书。', setting: { timeOfDay: 'day' }, durationSec: 6 },
+          {
+            title: '总结',
+            narration: '今天学会了分享。',
+            setting: { timeOfDay: 'day' },
+            animationTemplate: { id: 'action.recap', params: { points: ['学会了分享'] } },
+            durationSec: 6,
+          },
+        ],
+      } as any;
+      const packScene = { animationTemplate: 'action.recap', animationParams: { points: ['分享玩具'] } };
+
+      const misaligned = await service.buildDynamicSceneProps(storyboard, {
+        topic: '分享',
+        watchScene: { scenes: [packScene] },
+      });
+      expect(misaligned[0].contract?.arbitration).toMatchObject({ template: 'dynamic.story-scene', origin: 'none' });
+      expect(misaligned[1].contract?.arbitration?.origin).toBe('storyboard');
+
+      const aligned = await service.buildDynamicSceneProps(storyboard, {
+        topic: '分享',
+        watchScene: { scenes: [packScene, {}] },
+      });
+      expect(aligned[0].contract?.arbitration).toMatchObject({ template: 'action.recap', origin: 'payload-index' });
+    } finally {
+      for (const [key, value] of [['PROP_GEN', saved.p], ['SCENE_CONTRACT_V2', saved.v]] as const) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+});
+
+/**
+ * 任务 901 第 1 幕：分镜声明"小熊走过来 → 拿着彩色积木 → 说话"，模板 action.show。
+ * 卡片被保留后两帧都只有熊头，积木没出现。角色手里拿着声明的道具时卡片必须让位；
+ * 只是走路/指认时仍保留卡片（盘点卡不能被旁边走过的小熊顶掉）。
+ */
+describe('VideoGenerationAgentService · 手持声明道具时动作卡让位', () => {
+  const saved = { p: process.env.PROP_GEN, v: process.env.SCENE_CONTRACT_V2 };
+  beforeEach(() => {
+    process.env.PROP_GEN = 'on';
+    process.env.SCENE_CONTRACT_V2 = 'on';
+  });
+  afterEach(() => {
+    for (const [key, value] of [['PROP_GEN', saved.p], ['SCENE_CONTRACT_V2', saved.v]] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const service = () =>
+    new VideoGenerationAgentService(
+      { getToolDefinitions: jest.fn().mockReturnValue([]) } as any,
+      {} as any,
+      { runLoop: jest.fn() } as any,
+      { getSkillsForAgent: jest.fn().mockReturnValue([]) } as any,
+      undefined,
+    );
+  const scene = (actions: unknown[]) => ({
+    title: '小熊来幼儿园',
+    narration: '小熊背着小书包走进幼儿园，手里捧着彩色积木，笑眯眯地找好朋友。',
+    setting: { timeOfDay: 'day' },
+    durationSec: 8,
+    props: [{ name: '彩色积木', place: 'hand' }],
+    performance: { actors: [{ id: 'bear', label: '小熊', role: 'helper' }], actions },
+    animationTemplate: {
+      id: 'action.show',
+      params: { subjects: [{ name: '小熊', emoji: '🐻' }, { name: '彩色积木', emoji: '🧱' }] },
+      templateReason: '小熊背着小书包走进幼儿园，手里捧着彩色积木',
+    },
+  });
+
+  it('拿着声明的道具：action.show 让位给演出', async () => {
+    const [built] = await service().buildDynamicSceneProps(
+      { topic: '分享', scenes: [scene([{ verb: 'walk' }, { verb: 'hold', propId: '彩色积木' }, { verb: 'speak' }])] } as any,
+      { topic: '分享' },
+    );
+    expect(built.contract?.arbitration).toMatchObject({ template: 'action.show', decision: 'yield' });
+    expect(built.template).toBe('dynamic.story-scene');
+  });
+
+  it('只走路、指认：卡片保留', async () => {
+    const [built] = await service().buildDynamicSceneProps(
+      { topic: '分享', scenes: [scene([{ verb: 'walk' }, { verb: 'point', propId: '彩色积木' }])] } as any,
+      { topic: '分享' },
+    );
+    expect(built.contract?.arbitration?.decision).not.toBe('yield');
+    expect(built.template).toBe('action.show');
   });
 });

@@ -45,6 +45,7 @@ import {
   throwIfVideoAborted,
 } from './video-reliability';
 import { hasThreeMotionCue } from './video/scene-interaction';
+import { dropUnrenderableFigures } from './video/figure-gate';
 import { assertTopicSpecificScienceFacts, ScienceFactGateError } from './science-fact-guards';
 import { isWorkerActive, markWorkerInactive, onWorkerActivated } from '../../common/instance-guard';
 import { resolveRemotionProjectDir } from './remotion-paths';
@@ -63,6 +64,8 @@ import {
   SCIENCE_WHITEBOARD_TEMPLATE_ID,
   TEACHING_WHITEBOARD_RENDERER_VERSION,
   ensureTeachingWhiteboards,
+  narrationRewritten,
+  stripNarrationBoundDeclarations,
 } from './teaching-whiteboard';
 
 // TopicVideo 的 90 帧片头与首个 12 帧转场重叠。
@@ -871,7 +874,12 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       this.logger.log(
         `[generateVideoBuffer] taskId=${task.id} course-pack scenes aligned (${packStoryboard.scenes.length} scenes), skipping storyboard agent`,
       );
-      const enrichedPayload = this.enrichPayloadWithStoryboard(payload, packStoryboard);
+      const enrichedPayload = this.enrichPayloadWithStoryboard(
+        payload,
+        packStoryboard,
+        undefined,
+        'course-pack',
+      );
       return this.generateVideoBufferWithEngines(task, enrichedPayload);
     }
 
@@ -896,6 +904,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
             childId: task.childId,
             payload,
             signal: this.attemptSignals.get(task)?.signal,
+            deadlineAt: this.storyboardDeadlineAt(task, payload),
           });
 
           this.logger.log(
@@ -911,6 +920,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
                 passed: agentResult.qualityPassed,
                 score: agentResult.qualityScore,
               },
+              'agent',
             );
             // Attach agent-written files for dynamic-remotion to use
             if (agentResult.agentFiles.size > 0) {
@@ -955,6 +965,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
                 payload,
                 fallbackStoryboard,
                 { passed: true, score: 70 },
+                'fallback',
               );
               try {
                 await this.updateTaskAttempt(task, { requestPayload: enrichedPayload } as any);
@@ -983,11 +994,29 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     return this.generateVideoBufferWithEngines(task, payload);
   }
 
+  /**
+   * 分镜阶段的截止时间：任务截止 − 首选渲染引擎的预估 − 出片余量。
+   * 与渲染前的 budget.assertRemaining 用同一套数字：分镜超过这个点结束，
+   * 渲染一定会被预算检查拒掉（任务 912：分镜 28 分钟，只剩 115 秒）。
+   */
+  private storyboardDeadlineAt(task: VideoGenerationTask, payload: Record<string, any>): number {
+    const budget = VideoBudget.fromTask(task, this.taskDeadlineMs);
+    const firstEngine =
+      this.resolveEngineOrder(this.normalizeRenderEngine(task.renderEngine), payload)[0] ?? 'dynamic-remotion';
+    return budget.deadlineAt - engineBudgetEstimate(firstEngine) - FINAL_OUTPUT_RESERVE_MS;
+  }
+
   /** Enrich the render payload with agent-generated storyboard data */
   private enrichPayloadWithStoryboard(
     payload: Record<string, any>,
     storyboard: any,
     quality?: { passed: boolean; score: number },
+    /**
+     * 分镜从哪来。QA 证据要它：课程包快路径、分镜代理、兜底分镜三条路的
+     * 生成期校验完全不同，不知道来源就无法判断"分镜层的改动有没有生效"。
+     * 不传时沿用 payload 里已有的值（QA 参数修复轮）。
+     */
+    source?: 'agent' | 'course-pack' | 'fallback',
   ): Record<string, any> {
     assertTopicSpecificScienceFacts(
       { scenes: Array.isArray(storyboard.scenes) ? storyboard.scenes : [] },
@@ -995,11 +1024,30 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     );
     const scenes = Array.isArray(storyboard.scenes) ? storyboard.scenes : [];
 
+    // 画板闸门：非法/贴出安全区的 figure 在进入预检前摘掉。
+    // 分镜工具已经摘过一次；课程包与兜底分镜不走工具，这里兜住所有来源，
+    // 否则预检会为一张画板把整片判死，而同幕的关系图/演出本可继续渲染。
+    const droppedFigures = dropUnrenderableFigures(
+      scenes,
+      storyboard.visualTheme?.accentColor || payload.visualTheme?.accentColor,
+    );
+    if (droppedFigures.length) {
+      this.logger.warn(
+        `[enrichPayloadWithStoryboard] dropped ${droppedFigures.length} unrenderable figure(s): ` +
+          droppedFigures
+            .map((item) => `scene-${item.sceneIndex + 1}(${item.reason})`)
+            .join(', '),
+      );
+    }
+
     const enriched = {
       ...payload,
       topic: payload.topic || storyboard.topic,
       __storyboard: storyboard,
       __storyboardQuality: quality || null,
+      ...(source || payload.__storyboardSource
+        ? { __storyboardSource: source || payload.__storyboardSource }
+        : {}),
       visualStory: {
         scenes: scenes.map((scene: any) => ({
           scene: scene.title || `场景${scene.sequence}`,
@@ -1607,15 +1655,28 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
    * 写进 scene.contract；这里汇总进 qaEvidence，QA 不通过时能分清是哪一层：
    * 没写契约、写了被丢、模板让位，还是道具画不出来落成了占位件/几何降级。
    */
-  private collectContractEvidence(manifest: any): {
+  private collectContractEvidence(
+    manifest: any,
+    verdict?: any,
+    payload?: Record<string, any>,
+  ): {
+    storyboardSource: string;
     contractCoverage: Array<{
       scene: string;
       declared: boolean;
       problems: Array<{ code?: string; detail?: string }>;
       hints: string[];
     }>;
-    arbitration: Array<{ scene: string; template: string; decision: string; reason?: string }>;
+    arbitration: Array<{ scene: string; template: string; decision: string; reason?: string; origin?: string }>;
     degradations: string[];
+    generation: Array<{
+      scene: string;
+      subjectGaps?: string[];
+      templateDropped?: string[];
+      figureDropped?: string[];
+      droppedActions?: string[];
+    }>;
+    blockerLayers: Array<{ scene: string; issue: string; candidateLayers: string[] }>;
   } {
     const scenes: any[] = Array.isArray(manifest?.props?.scenes) ? manifest.props.scenes : [];
     const contractCoverage: Array<{
@@ -1626,8 +1687,24 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     }> = [];
     const arbitration: Array<{ scene: string; template: string; decision: string; reason?: string }> = [];
     const degradations: string[] = [];
+    const generation: Array<{
+      scene: string;
+      subjectGaps?: string[];
+      templateDropped?: string[];
+      figureDropped?: string[];
+      droppedActions?: string[];
+    }> = [];
+    /** 每幕命中了哪些层的信号：blocker 的候选归因，由证据决定，不解析 QA 文本 */
+    const layersByScene = new Map<string, Set<string>>();
+    const mark = (sceneId: string, layer: string) => {
+      const set = layersByScene.get(sceneId) ?? new Set<string>();
+      set.add(layer);
+      layersByScene.set(sceneId, set);
+    };
+    const declaredOnly = new Set<string>();
     scenes.forEach((scene, index) => {
-      const label = `scene-${index + 1}:${this.safeString(scene?.title).slice(0, 12)}`;
+      const sceneId = `scene-${index + 1}`;
+      const label = `${sceneId}:${this.safeString(scene?.title).slice(0, 12)}`;
       const contract = scene?.contract;
       contractCoverage.push({
         scene: label,
@@ -1635,21 +1712,83 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         problems: Array.isArray(contract?.problems) ? contract.problems : [],
         hints: Array.isArray(contract?.hints) ? contract.hints : [],
       });
+      if (Array.isArray(contract?.problems) && contract.problems.length) mark(sceneId, 'contract');
       if (contract?.arbitration) {
         arbitration.push({ scene: label, ...contract.arbitration });
+        const reason = this.safeString(contract.arbitration.reason);
+        if (contract.arbitration.origin === 'payload-index') {
+          // 模板不是本幕分镜写的，是按序号从课程包借来的：分镜与课程包幕数不同时会错位
+          mark(sceneId, 'template-misaligned');
+        } else if (contract.arbitration.decision === 'yield' && !/already has an action performance/.test(reason)) {
+          // 演出接管不算模板层问题：画面由演出负责，blocker 归渲染层
+          mark(sceneId, 'template');
+        }
       }
       // §6.4 的几何降级（找不到空腔、尖端不够、几何缺失）必须逐幕带出去，
       // 否则 QA 低分时只剩"分数低"，分不清是模型没写还是画不出来。
       for (const entry of Array.isArray(contract?.degradations) ? contract.degradations : []) {
-        if (typeof entry === 'string' && entry) degradations.push(`${label}:${entry}`);
+        if (typeof entry === 'string' && entry) {
+          degradations.push(`${label}:${entry}`);
+          mark(sceneId, 'contract');
+        }
       }
       for (const prop of Array.isArray(scene?.props) ? scene.props : []) {
         if (prop?.art?.source === 'placeholder') {
           degradations.push(`prop:placeholder:${this.safeString(prop.label || prop.id)}`);
+          mark(sceneId, 'asset');
         }
       }
+      const notes = scene?.generationNotes;
+      if (notes && typeof notes === 'object') {
+        const entry = {
+          scene: label,
+          ...(Array.isArray(notes.subjectGaps) && notes.subjectGaps.length
+            ? { subjectGaps: notes.subjectGaps }
+            : {}),
+          ...(Array.isArray(notes.templateDropped) && notes.templateDropped.length
+            ? { templateDropped: notes.templateDropped }
+            : {}),
+          ...(Array.isArray(notes.figureDropped) && notes.figureDropped.length
+            ? { figureDropped: notes.figureDropped }
+            : {}),
+          ...(Array.isArray(notes.droppedActions) && notes.droppedActions.length
+            ? { droppedActions: notes.droppedActions }
+            : {}),
+        };
+        if (Object.keys(entry).length > 1) {
+          generation.push(entry);
+          mark(sceneId, 'storyboard');
+        }
+      }
+      // 分镜声明了要画的东西（道具/演出），上游却没有任何信号：画面缺了就是渲染/素材层没兑现
+      const declaredSomething =
+        (Array.isArray(scene?.props) && scene.props.length > 0) || !!scene?.interaction;
+      if (declaredSomething && !layersByScene.has(sceneId)) declaredOnly.add(sceneId);
     });
-    return { contractCoverage, arbitration, degradations };
+    const blockerLayers: Array<{ scene: string; issue: string; candidateLayers: string[] }> = [];
+    for (const perScene of Array.isArray(verdict?.perScene) ? verdict.perScene : []) {
+      const sceneId = this.safeString(perScene?.sceneId);
+      for (const issue of Array.isArray(perScene?.issues) ? perScene.issues : []) {
+        if (issue?.severity !== 'blocker') continue;
+        blockerLayers.push({
+          scene: sceneId,
+          issue: this.safeString(issue.issue).slice(0, 120),
+          // 没有任何证据信号：声明齐全 → render（声明了但没画出来）；否则 unexplained，留给人看
+          candidateLayers: [
+            ...(layersByScene.get(sceneId) ??
+              new Set([declaredOnly.has(sceneId) ? 'render' : 'unexplained'])),
+          ],
+        });
+      }
+    }
+    return {
+      storyboardSource: this.safeString(payload?.__storyboardSource) || 'unknown',
+      contractCoverage,
+      arbitration,
+      degradations,
+      generation,
+      blockerLayers,
+    };
   }
 
   private safeString(value: unknown): string {
@@ -1852,7 +1991,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
             qaRounds,
             qaEvidence: {
               verdict,
-              ...this.collectContractEvidence(activeManifest),
+              ...this.collectContractEvidence(activeManifest, verdict, payload),
             },
           });
         }
@@ -2209,8 +2348,10 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       if (!visualIsTeachingWhiteboard && !storyboardIsTeachingWhiteboard && !isStructuredTemplate)
         return storyboardScene;
       changed = true;
+      // visualStory 一侧已由 ensureTeachingWhiteboards 清过；这里处理分镜一侧（科学课走这条）
+      const narrationReplaced = narrationRewritten(this.toText(storyboardScene?.narration), visualScene);
       const next: Record<string, any> = {
-        ...storyboardScene,
+        ...(narrationReplaced ? stripNarrationBoundDeclarations(storyboardScene) : storyboardScene),
         title: this.toText(visualScene?.title, storyboardScene?.title),
         concept: this.toText(visualScene?.onScreenText, storyboardScene?.concept),
         narration: this.toText(visualScene?.narration, storyboardScene?.narration),

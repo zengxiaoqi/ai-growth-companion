@@ -53,6 +53,7 @@ import {
   normalizeFigureSpec,
 } from '../../../modules/learning/video/figure-spec';
 import { repairFigures, type FigureReject } from '../../../modules/learning/video/figure-repair';
+import { dropUnrenderableFigures } from '../../../modules/learning/video/figure-gate';
 import { assertTopicSpecificScienceFacts } from '../../../modules/learning/science-fact-guards';
 import {
   describeChoreographyGrammar,
@@ -117,6 +118,18 @@ export type StoryboardScene = {
    * 这里只负责不把老数据丢掉。
    */
   interaction?: Record<string, unknown>;
+  /**
+   * 生成期诊断（不参与渲染）：分镜定稿时仍未解决的问题。
+   * 装配层把它带进 qaEvidence，QA 低分时能分清"分镜没声明"与"渲染没画出来"。
+   */
+  generationNotes?: {
+    /** 旁白点名、回修后仍未声明的主体 */
+    subjectGaps?: string[];
+    /** sanitize 丢掉的模板及原因 */
+    templateDropped?: string[];
+    /** 修图轮后仍不合格、被摘掉的画板及原因 */
+    figureDropped?: string[];
+  };
 };
 
 export type VideoStoryboard = {
@@ -135,6 +148,9 @@ export type VideoStoryboard = {
 };
 
 const MAX_ATTEMPTS = 3;
+
+/** 旁白主体回修预留的时间：两票抽取并行 + 一次补全，实测 10~60 秒 */
+const SUBJECT_GAP_REPAIR_RESERVE_MS = 90 * 1000;
 
 /**
  * 分镜 prompt 的输出上限。
@@ -212,7 +228,7 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
 
   async execute(
     args: GenerateVideoContentArgs,
-    _context: ToolExecutionContext,
+    context: ToolExecutionContext,
   ): Promise<ToolResult<VideoStoryboard>> {
     const topic = this.toText(args?.topic);
     if (!topic) return this.fail('topic is required');
@@ -231,7 +247,25 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
       score: number;
     } | null = null;
 
+    const deadlineAt = Number((context?.extra as Record<string, any> | undefined)?.storyboardDeadlineAt) || 0;
+    let lastAttemptMs = 0;
+
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+      /**
+       * 截止时间：再开一轮（按上一轮的实际耗时估）会越过分镜截止点、且手上已有可用分镜时，
+       * 不再重试，交出最好的一份。宁可带着几条契约问题出片，也不要把渲染预算耗光——
+       * 预算耗光的结果是整片失败（任务 912）。没有可用分镜时仍继续：兜底卡片更糟。
+       */
+      // 用 attempt > 1 判断"已有上一轮耗时"，别用 lastAttemptMs > 0：
+      // 极快的一轮会被量化成 0ms，那会把截止时间保护整个关掉
+      if (attempt > 1 && deadlineAt && best && Date.now() + lastAttemptMs > deadlineAt) {
+        this.logger.warn(
+          `storyboard retry stopped before attempt ${attempt} for "${topic}": ` +
+            `next attempt (~${Math.round(lastAttemptMs / 1000)}s) would pass the storyboard deadline`,
+        );
+        break;
+      }
+      const attemptStartedAt = Date.now();
       try {
         const prompt = this.buildPrompt(
           topic,
@@ -272,6 +306,9 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
         );
         assertTopicSpecificScienceFacts({ scenes: storyboard.scenes }, topic);
         await this.repairRejectedFigures(storyboard);
+        // 修图轮仍不合格就摘掉：让关系图/演出/道具继续承载这一幕，
+        // 而不是留一张脏画板给预检把整片判死。
+        this.dropUnrenderableFigures(storyboard);
         const audit = this.auditNarrationCoverage(storyboard);
         const coverage = this.auditContractCoverage(storyboard);
         const staging = this.auditStageProps(storyboard);
@@ -284,7 +321,7 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
           this.logger.log(
             `Generated storyboard for "${topic}": ${storyboard.scenes.length} scenes`,
           );
-          await this.closeSubjectGapsOnce(storyboard, ageGroup);
+          await this.closeSubjectGapsOnce(storyboard, ageGroup, deadlineAt);
           return this.ok(storyboard);
         }
         // 画面节点没被旁白念到 = 孩子看见一个没讲过的概念；一屏塞太多概念 = 旁白只能连报；
@@ -310,15 +347,17 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
         failures.push(`attempt ${attempt}: ${issues.join(' | ')}`);
       } catch (error: unknown) {
         failures.push(`attempt ${attempt}: ${error instanceof Error ? error.message : 'unknown'}`);
+      } finally {
+        lastAttemptMs = Date.now() - attemptStartedAt;
       }
     }
 
     if (best) {
       this.logger.warn(
-        `narration/graph/contract mismatch accepted after ${MAX_ATTEMPTS} attempts for "${topic}" ` +
-          `(best of ${MAX_ATTEMPTS}, ${best.missing} node(s) unspoken, score ${best.score}): ${best.mismatches.join(' | ')}`,
+        `narration/graph/contract mismatch accepted after ${failures.length} attempt(s) for "${topic}" ` +
+          `(best of ${failures.length}, ${best.missing} node(s) unspoken, score ${best.score}): ${best.mismatches.join(' | ')}`,
       );
-      await this.closeSubjectGapsOnce(best.storyboard, ageGroup);
+      await this.closeSubjectGapsOnce(best.storyboard, ageGroup, deadlineAt);
       return this.ok(best.storyboard);
     }
 
@@ -598,6 +637,25 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
   }
 
   /**
+   * 画板闸门：修图轮之后仍不合格的 figure 在生成期摘掉。
+   *
+   * 预检只该拦"整幕没有任何可画结构"；一张修不好的画板不该连累同幕的
+   * sceneGraph / 演出 / 道具。摘掉的幕写进 generationNotes，QA 低分时能归因。
+   */
+  private dropUnrenderableFigures(storyboard: VideoStoryboard): void {
+    const dropped = dropUnrenderableFigures(
+      storyboard.scenes,
+      storyboard.visualTheme?.accentColor,
+    );
+    for (const item of dropped) {
+      this.logger.warn(
+        `[dropUnrenderableFigures] scene-${item.sceneIndex + 1}` +
+          `${item.title ? `「${item.title}」` : ''}: figure dropped (${item.reason})`,
+      );
+    }
+  }
+
+  /**
    * 旁白主体缺口回修（≤1 轮抽取 + ≤1 轮补全），在分镜定稿后只跑一次。
    *
    * 不放进 attempt 循环：补主体是定点修补，整份重掷反而会让别处变差；
@@ -605,8 +663,17 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
    * 只在道具契约开启时跑（关闭时下游不读 props，补了也是白补）；
    * 任何失败都保留原分镜。就地改写 storyboard.scenes。
    */
-  private async closeSubjectGapsOnce(storyboard: VideoStoryboard, ageGroup: AgeGroup): Promise<void> {
+  private async closeSubjectGapsOnce(
+    storyboard: VideoStoryboard,
+    ageGroup: AgeGroup,
+    deadlineAt = 0,
+  ): Promise<void> {
     if (sceneContractMode() === 'off' || process.env.SUBJECT_GAP_REPAIR === 'off') return;
+    // 回修是锦上添花：实测 10~60 秒。离分镜截止不到这么久就不做，别为补一个道具丢掉整片
+    if (deadlineAt && Date.now() + SUBJECT_GAP_REPAIR_RESERVE_MS > deadlineAt) {
+      this.logger.warn('Subject gap repair skipped: too close to the storyboard deadline');
+      return;
+    }
     try {
       const { scenes, reports } = await closeSubjectGaps(
         this.llmClient,
@@ -632,6 +699,10 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
       storyboard.scenes = scenes;
       for (const report of reports) {
         const label = `scene-${report.sceneIndex + 1}`;
+        if (report.after.length) {
+          const scene = storyboard.scenes[report.sceneIndex];
+          scene.generationNotes = { ...(scene.generationNotes ?? {}), subjectGaps: report.after };
+        }
         if (report.repaired) {
           this.logger.log(
             `Subject gap repaired ${label}: [${report.before.join(',')}] -> still missing [${report.after.join(',')}]`,
@@ -839,6 +910,7 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
         ? { interaction: raw.interaction as Record<string, unknown> }
         : {}),
       beats,
+      ...(sceneDrops.length ? { generationNotes: { templateDropped: sceneDrops } } : {}),
     };
   }
 

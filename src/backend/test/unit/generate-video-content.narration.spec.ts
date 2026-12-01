@@ -633,3 +633,170 @@ describe('generateVideoContent · 旁白主体缺口回修', () => {
     expect(llm.generateStreaming).toHaveBeenCalledTimes(1);
   });
 });
+
+/** 生成期诊断随分镜带出：被丢的模板、回修后仍缺的主体 */
+describe('generateVideoContent · generationNotes', () => {
+  const saved = { propGen: process.env.PROP_GEN, v2: process.env.SCENE_CONTRACT_V2, gap: process.env.SUBJECT_GAP_REPAIR };
+  afterEach(() => {
+    for (const [key, value] of [
+      ['PROP_GEN', saved.propGen],
+      ['SCENE_CONTRACT_V2', saved.v2],
+      ['SUBJECT_GAP_REPAIR', saved.gap],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  it('模板被丢与未解决的主体缺口写进 generationNotes；干净的幕不带这个字段', async () => {
+    process.env.PROP_GEN = 'on';
+    delete process.env.SCENE_CONTRACT_V2;
+    delete process.env.SUBJECT_GAP_REPAIR;
+    const specs: SceneSpec[] = [
+      { narration: '兔子拿着胡萝卜和篮子。', nodes: ['兔子', '胡萝卜'] },
+      CLEAN[1],
+      CLEAN[2],
+    ];
+    const raw = JSON.stringify({
+      title: '测试课',
+      visualTheme: {},
+      scenes: specs.map((s, i) => ({
+        id: `scene-${i + 1}`,
+        title: `A${i + 1}`,
+        narration: s.narration,
+        sceneGraph: {
+          relation: 'chain',
+          nodes: s.nodes.map((label, j) => ({ id: `n${j + 1}`, label, subject: label, role: 'object' })),
+        },
+        ...(i === 1
+          ? {
+              props: [{ name: '兔子', state: { kind: 'split', pieces: 2 } }],
+              animationTemplate: { id: 'math.whiteboard-explain', params: {} },
+            }
+          : {}),
+      })),
+    });
+    const extraction = JSON.stringify({ scenes: [{ index: 0, subjects: ['兔子', '胡萝卜', '篮子'] }] });
+    // 两票都认定"篮子"，补全返回坏 JSON → 缺口留到定稿
+    const { tool } = makeTool([raw, extraction, extraction, 'not json']);
+    const result = await tool.execute({ topic: '测试' } as any, {} as any);
+    const scenes = (result.data as VideoStoryboard).scenes;
+    expect(scenes[0].generationNotes).toEqual({ subjectGaps: ['篮子'] });
+    expect(scenes[1].generationNotes?.templateDropped?.[0]).toMatch(/^math\.whiteboard-explain \(semantics-unconsumed\)/);
+    expect(scenes[2].generationNotes).toBeUndefined();
+  });
+});
+
+/**
+ * 修不好的画板必须在生成期摘掉，而不是留给预检把整片判死。
+ *
+ * 预检只该拦"整幕没有任何可画结构"；一张修不好的 figure 不该连累同幕的
+ * sceneGraph / 演出 / 道具。这里走完整的工具链路：生成 → 修图轮失败 → 摘除，
+ * 并确认摘除被记进 generationNotes（成片缺图时可归因）。
+ */
+describe('generateVideoContent · 修不好的画板在生成期摘掉', () => {
+  const saved = { propGen: process.env.PROP_GEN, v2: process.env.SCENE_CONTRACT_V2 };
+  beforeEach(() => {
+    delete process.env.PROP_GEN;
+    delete process.env.SCENE_CONTRACT_V2;
+  });
+  afterEach(() => {
+    for (const [key, value] of [
+      ['PROP_GEN', saved.propGen],
+      ['SCENE_CONTRACT_V2', saved.v2],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  /** 首屏带一张几何不合格的画板（主体只占画布 0.x%），其余沿用干净分镜 */
+  const withInvalidFigure = (tag: string) => {
+    const base = JSON.parse(storyboardJson(tag, CLEAN));
+    base.scenes[0].figure = {
+      shapes: [{ kind: 'circle', cx: 800, cy: 320, r: 40, fill: '#FFB020', reveal: 0 }],
+      labels: [],
+    };
+    return JSON.stringify(base);
+  };
+
+  it('修图轮没修好：删除 figure，保留 sceneGraph，并写入 generationNotes', async () => {
+    // 修复轮收到的也是这份坏分镜 → 解析不出 figures → 视为没修好
+    const { tool, llm } = makeTool([withInvalidFigure('A')]);
+    const result = await tool.execute({ topic: '测试' } as any, {} as any);
+    expect(result.success).toBe(true);
+
+    const scene = (result.data as VideoStoryboard).scenes[0];
+    expect(scene.figure).toBeUndefined();
+    expect(scene.sceneGraph).toBeTruthy();
+    expect(scene.generationNotes?.figureDropped).toEqual(['figure dropped (coverage)']);
+
+    // 生成 1 次 + 修图 1 次
+    expect(llm.generateStreaming).toHaveBeenCalledTimes(2);
+    const repairPrompt = String((llm.generateStreaming as jest.Mock).mock.calls[1][0]);
+    expect(repairPrompt).toContain('coverage');
+  });
+
+  it('修图轮修好后保留画板，不进 generationNotes', async () => {
+    const good = JSON.parse(withInvalidFigure('A'));
+    good.scenes[0].figure = {
+      shapes: [
+        { kind: 'arc', cx: 800, cy: 640, r: 490, from: 4, to: 176, stroke: '#E5484D', width: 34 },
+        { kind: 'arc', cx: 800, cy: 640, r: 410, from: 4, to: 176, stroke: '#FFC53D', width: 34 },
+        { kind: 'circle', cx: 800, cy: 300, r: 120, fill: '#3E63DD' },
+      ],
+      labels: [{ text: '彩虹', x: 800, y: 560 }],
+    };
+    const { tool, llm } = makeTool([
+      withInvalidFigure('A'),
+      JSON.stringify({ figures: [{ index: 0, figure: good.scenes[0].figure }] }),
+    ]);
+    const result = await tool.execute({ topic: '测试' } as any, {} as any);
+    const scene = (result.data as VideoStoryboard).scenes[0];
+    expect(scene.figure).toBeTruthy();
+    expect(scene.generationNotes?.figureDropped).toBeUndefined();
+    expect(llm.generateStreaming).toHaveBeenCalledTimes(2);
+  });
+});
+
+/**
+ * 分镜截止时间（来自任务预算）：已有可用分镜、再开一轮会越过截止点时停止重试，
+ * 并跳过旁白主体回修。没有截止时间时行为不变（上面的重试用例覆盖）。
+ */
+describe('generateVideoContent · 分镜截止时间', () => {
+  const saved = { propGen: process.env.PROP_GEN, gap: process.env.SUBJECT_GAP_REPAIR };
+  afterEach(() => {
+    for (const [key, value] of [
+      ['PROP_GEN', saved.propGen],
+      ['SUBJECT_GAP_REPAIR', saved.gap],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  it('截止点已过：首轮有问题也不再重试，交出首轮，且不做回修', async () => {
+    process.env.PROP_GEN = 'on';
+    delete process.env.SUBJECT_GAP_REPAIR;
+    const { tool, llm } = makeTool([storyboardJson('A', ONE_MISS), storyboardJson('B', CLEAN)]);
+    // mock LLM 瞬时返回，用 1 秒后的截止点估不出"下一轮会超时"；用已过的截止点固定走同一分支
+    const result = await tool.execute(
+      { topic: '测试' } as any,
+      { extra: { storyboardDeadlineAt: Date.now() - 1000 } } as any,
+    );
+    expect(result.success).toBe(true);
+    expect(llm.generateStreaming).toHaveBeenCalledTimes(1);
+    expect((result.data as VideoStoryboard).scenes[0].title).toBe('A1');
+  });
+
+  it('截止点充裕：照常重试', async () => {
+    delete process.env.PROP_GEN;
+    const { tool, llm } = makeTool([storyboardJson('A', ONE_MISS), storyboardJson('B', CLEAN)]);
+    const result = await tool.execute(
+      { topic: '测试' } as any,
+      { extra: { storyboardDeadlineAt: Date.now() + 60 * 60_000 } } as any,
+    );
+    expect(llm.generateStreaming).toHaveBeenCalledTimes(2);
+    expect((result.data as VideoStoryboard).scenes[0].title).toBe('B1');
+  });
+});

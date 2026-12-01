@@ -1,6 +1,8 @@
 # Dependencies
 node_modules/
 **/dist/
+# 一次性 tsc 输出（--outDir dist-xxx），不是源码
+src/backend/dist-*/
 *.db
 *.lock
 pub/

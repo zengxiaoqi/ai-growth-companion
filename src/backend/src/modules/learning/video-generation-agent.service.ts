@@ -33,9 +33,10 @@ import {
 } from './visual-asset.service';
 import { normalizeSceneGraph } from './video/scene-graph';
 import { resolveSceneVenues, type SceneWorld, type SlideGeometry } from './video/scene-venue';
-import { FIGURE_HEIGHT, FIGURE_WIDTH, normalizeFigureSpec, shapeBounds } from './video/figure-spec';
+import { normalizeFigureSpec, normalizeRenderableFigure } from './video/figure-spec';
 import { repairSceneSubjectCoverage } from './video/scene-subject-coverage';
 import {
+  CARRY_VERBS,
   VERB_AS_MOTION,
   composePerformance,
   deriveInteractionFromText,
@@ -53,6 +54,7 @@ import {
   YIELDED_TEMPLATE_ID,
   type ArbitrationResult,
 } from './video/native-template-arbiter';
+import { createStoryboardWorkflowGuard } from './video/storyboard-workflow-guard';
 import {
   ACTOR_RIGS,
   MOTION_DEFAULTS,
@@ -121,6 +123,11 @@ export interface AgentVideoRequest {
   childId?: number;
   payload: Record<string, any>;
   signal?: AbortSignal;
+  /**
+   * 分镜阶段必须结束的时间点（epoch ms）。由队列按"任务截止 − 渲染引擎预估 − 出片余量"
+   * 算出；超过它再生成/重试，渲染一定会被预算检查拒掉。
+   */
+  deadlineAt?: number;
 }
 
 export interface AgentVideoResult {
@@ -190,6 +197,8 @@ export class VideoGenerationAgentService {
     context.metadata = {
       ...(context.metadata || {}),
       allowedSkillIds: definition.allowedSkills || [],
+      // 分镜工具据此决定还能不能开新一轮重试（toolExecContext.extra 即 metadata）
+      ...(request.deadlineAt ? { storyboardDeadlineAt: request.deadlineAt } : {}),
     };
     const toolDefs = this.getFilteredToolDefinitions(definition);
 
@@ -198,6 +207,7 @@ export class VideoGenerationAgentService {
     const messages: LlmMessage[] = [{ role: 'user', content: userMessage }];
 
     const toolCalls: AgentVideoResult['toolCalls'] = [];
+    const workflow = createStoryboardWorkflowGuard({ deadlineAt: request.deadlineAt });
 
     const result = await this.executorService.runLoop(
       this.buildSystemPrompt(definition, context, userMessage),
@@ -206,6 +216,7 @@ export class VideoGenerationAgentService {
       definition.maxIterations,
       context,
       (event) => {
+        workflow.record(event.toolName, event.result);
         toolCalls.push({
           tool: event.toolName,
           args: event.args,
@@ -214,6 +225,8 @@ export class VideoGenerationAgentService {
         this.logger.log(`[generateViaAgent] Tool call: ${event.toolName} → ${event.result}`);
       },
       16384,
+      undefined,
+      (toolName) => workflow.guard(toolName),
     );
 
     this.logger.log(
@@ -370,8 +383,8 @@ export class VideoGenerationAgentService {
       const sourceText = `${sceneText} ${topic}`;
       const hasFigure = !!scene?.figure;
       const hasGraph = !!scene?.sceneGraph;
-      const figureResult = normalizeFigureSpec(scene?.figure, storyboard?.visualTheme?.accentColor);
       const graph = normalizeSceneGraph(scene?.sceneGraph);
+      const figureResult = normalizeRenderableFigure(scene?.figure, storyboard?.visualTheme?.accentColor);
       const hasPerformance =
         (Array.isArray(scene?.performance?.actions) && scene.performance.actions.length > 0) ||
         (Array.isArray(scene?.interaction?.actors) && scene.interaction.actors.length > 0);
@@ -385,34 +398,13 @@ export class VideoGenerationAgentService {
         template === 'art.whiteboard-demo';
 
       if (hasFigure && !figureResult.ok) {
-        errors.push(`${label}: invalid figure (${(figureResult as { reason: string }).reason})`);
-      }
-      if (figureResult.ok) {
-        const margin = 16;
-        const outsideSafeArea = (bounds: { x1: number; y1: number; x2: number; y2: number }) =>
-          bounds.x1 < margin ||
-          bounds.y1 < margin ||
-          bounds.x2 > FIGURE_WIDTH - margin ||
-          bounds.y2 > FIGURE_HEIGHT - margin;
-        const unsafeShape = figureResult.spec.shapes.some((shape) => {
-          if (shape.kind === 'rect') {
-            const bounds = shapeBounds(shape);
-            if (bounds.x2 - bounds.x1 >= FIGURE_WIDTH * 0.6) return false;
-          }
-          return outsideSafeArea(shapeBounds(shape));
-        });
-        const unsafeLabel = (figureResult.spec.labels || []).some((entry) => {
-          const halfWidth = (Math.max(1, entry.text.length) * 34) / 2;
-          return outsideSafeArea({
-            x1: entry.x - halfWidth,
-            y1: entry.y - 34,
-            x2: entry.x + halfWidth,
-            y2: entry.y + 8,
-          });
-        });
-        if (unsafeShape || unsafeLabel) {
-          errors.push(`${label}: figure content outside shared safe area`);
-        }
+        // strictNullChecks=false 下判别联合不收窄，拒绝分支显式断言
+        const { reason } = figureResult as { reason: string };
+        errors.push(
+          reason === 'safe-area'
+            ? `${label}: figure content outside shared safe area`
+            : `${label}: invalid figure (${reason})`,
+        );
       }
       if (this.toText(scene?.title).length > 24) {
         errors.push(`${label}: scene title exceeds safe-area text budget`);
@@ -826,11 +818,24 @@ export class VideoGenerationAgentService {
       );
     }
     const lessonHint = this.resolveLessonWorld(renderScenes, topic);
+    /**
+     * 课程包 watchScene 按场景序号兜底（模板、参数、契约字段）的前提：两边逐幕对齐。
+     *
+     * 分镜代理会重写幕数。任务 901 分镜 6 幕、课程包 4 幕，第 4 幕分镜没写模板，
+     * 按序号拿到了课程包第 4 幕（总结）的 action.recap，"一起看书"被画成总结清单。
+     * 幕数不同时序号没有意义，整份不兜底；幕数相同时保留原行为（混色对等参数
+     * 常被代理重写丢掉，需要从课程包补回）。
+     */
+    const packScenes: any[] = Array.isArray(payload?.watchScene?.scenes) ? payload.watchScene.scenes : [];
+    const alignedPackScenes: any[] = packScenes.length === sourceScenes.length ? packScenes : [];
+    if (packScenes.length && !alignedPackScenes.length) {
+      this.logger.log(
+        `[buildDynamicSceneProps] 课程包 watchScene ${packScenes.length} 幕与分镜 ${sourceScenes.length} 幕不对齐，不按序号兜底`,
+      );
+    }
     const sceneWorlds: SceneWorld[] = resolveSceneVenues(
       renderScenes.map((scene: any, index: number) => {
-        const payloadScene = Array.isArray(payload?.watchScene?.scenes)
-          ? payload.watchScene.scenes[index]
-          : undefined;
+        const payloadScene = alignedPackScenes[index];
         const rawSetting =
           scene?.setting ?? payloadScene?.setting ?? payloadScene?.visual?.setting;
         const tod = typeof rawSetting === 'string' ? rawSetting : rawSetting?.timeOfDay;
@@ -910,9 +915,7 @@ export class VideoGenerationAgentService {
        * 新契约字段也走同一条规则，否则课程包里的 setting/props/track 会在
        * 中途被静默丢掉（方案 §3.1 #5）。
        */
-      const payloadScene = Array.isArray(payload?.watchScene?.scenes)
-        ? payload.watchScene.scenes[index]
-        : undefined;
+      const payloadScene = alignedPackScenes[index];
       const contractSource = {
         setting: scene?.setting ?? payloadScene?.setting ?? payloadScene?.visual?.setting,
         props: scene?.props ?? payloadScene?.props ?? payloadScene?.visual?.props,
@@ -1026,6 +1029,18 @@ export class VideoGenerationAgentService {
           payloadScene?.visual?.templateId,
       );
       const template = authoredTemplate || YIELDED_TEMPLATE_ID;
+      /**
+       * 模板从哪来（证据用）。payload-index = 分镜本身没写模板，按场景序号从课程包
+       * watchScene 兜底拿的——只有分镜与课程包逐幕对齐时才可靠；分镜代理重写后幕数
+       * 不同（任务 901：6 幕对 4 幕），序号兜底会把别的幕的模板套过来。
+       */
+      const templateOrigin: 'storyboard' | 'payload-index' | 'none' = this.toText(
+        scene?.animationTemplate?.id || scene?.animationTemplate || scene?.visual?.templateId,
+      )
+        ? 'storyboard'
+        : authoredTemplate
+          ? 'payload-index'
+          : 'none';
 
       // 混色动画参数：storyboard 走 animationTemplate.params，course-pack 转来的
       // 分镜走 animationParams / visual.templateParams。三处都收，交给渲染模板
@@ -1423,8 +1438,23 @@ export class VideoGenerationAgentService {
         ...(sequence ?? []).map((segment) => segment.motion),
         ...vectorSteps.map((step) => step.motion),
       ];
+      /**
+       * 角色手里拿着本幕声明的道具（拿着 / 递给 / 一起抬）：卡片只能把主体并排摆成图标，
+       * 画不出"在谁手里"——任务 901 第 1 幕声明了"小熊拿着彩色积木"，保留 action.show
+       * 后两帧都只有一个熊头，积木从未出现。走路、指认仍不算，盘点卡不会因此被顶掉。
+       */
+      const declaredPropKeys = new Set(
+        props.flatMap((prop) => [prop.id, prop.label].filter(Boolean).map((key) => String(key).toLowerCase())),
+      );
+      const carriesDeclaredProp = (performance?.actions ?? (interaction ? [interaction] : [])).some(
+        (action) =>
+          (CARRY_VERBS as readonly string[]).includes(action.verb) &&
+          !!action.propId &&
+          declaredPropKeys.has(action.propId.toLowerCase()),
+      );
       const hasActionPerformance =
-        actorStageRendered && (!!action3d || !!duoPartner || stageMotions.indexOf('climb') >= 0);
+        actorStageRendered &&
+        (!!action3d || !!duoPartner || stageMotions.indexOf('climb') >= 0 || carriesDeclaredProp);
 
       /**
        * 原生模板仲裁（见 video/native-template-arbiter.ts）：模板画不出这一幕的主角时
@@ -1495,6 +1525,7 @@ export class VideoGenerationAgentService {
                 template,
                 decision: arbitration.decision,
                 ...(arbitration.reason ? { reason: arbitration.reason } : {}),
+                origin: templateOrigin,
               },
               degradations: [] as string[],
             }
@@ -1554,6 +1585,25 @@ export class VideoGenerationAgentService {
           : {}),
         ...(contractMode === 'v2' && contract?.setting ? { setting: contract.setting } : {}),
         ...(contractEvidence ? { contract: contractEvidence } : {}),
+        // 生成期 + 装配期的诊断：分镜定稿时仍缺的主体、被丢的模板、渲染串不起来的动作。
+        // 只给证据用（collectContractEvidence），渲染层不读。
+        ...(() => {
+          const notes = scene?.generationNotes || {};
+          const subjectGaps = Array.isArray(notes.subjectGaps) ? notes.subjectGaps : [];
+          const templateDropped = Array.isArray(notes.templateDropped) ? notes.templateDropped : [];
+          const figureDropped = Array.isArray(notes.figureDropped) ? notes.figureDropped : [];
+          const droppedActions = composed?.dropped ?? [];
+          return subjectGaps.length || templateDropped.length || figureDropped.length || droppedActions.length
+            ? {
+                generationNotes: {
+                  ...(subjectGaps.length ? { subjectGaps } : {}),
+                  ...(templateDropped.length ? { templateDropped } : {}),
+                  ...(figureDropped.length ? { figureDropped } : {}),
+                  ...(droppedActions.length ? { droppedActions } : {}),
+                },
+              }
+            : {};
+        })(),
         caption: onScreenText,
         whiteboard:
           scene?.whiteboard || scene?.visual?.whiteboard || payloadScene?.whiteboard || undefined,

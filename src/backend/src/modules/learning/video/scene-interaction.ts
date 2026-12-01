@@ -480,6 +480,12 @@ export const TERMINAL_VERBS: readonly InteractionVerb[] = INTERACTION_VERBS.filt
 });
 
 /**
+ * 道具在角色手里的动词：拿着、递给、一起抬。渲染端把 propId 指向的道具挂到手上，
+ * 这种"在谁手里"的关系只有演出舞台画得出，图标卡画不出。
+ */
+export const CARRY_VERBS: readonly InteractionVerb[] = ['hold', 'handover', 'lift-together'];
+
+/**
  * 原始演出声明里会被渲染丢弃的动作（与渲染装配用同一个 composePerformance）。
  * 给分镜生成回喂：丢动作不报错、成片只演一部分，必须在生成期可见。
  */

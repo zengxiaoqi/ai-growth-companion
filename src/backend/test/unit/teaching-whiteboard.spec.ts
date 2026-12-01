@@ -270,8 +270,12 @@ describe('teaching whiteboards', () => {
             params: expect.objectContaining({ mode: 'materials', kind: 'magnet' }),
           },
     );
-    expect(result.visualStory.scenes[2]).toMatchObject(structure);
-    expect(result.videoLesson.shots[2]).toMatchObject(structure);
+    // 方案 A：回顾卡改写了旁白（上面断言了"还剩2个"/"铁钉"），旧旁白上的小助手、苹果、
+    // 画板、关系图、句级编排描述的是孩子听不到的内容，一并清掉（7ef167f 曾选择保留）
+    for (const field of Object.keys(structure)) {
+      expect(result.visualStory.scenes[2][field]).toBeUndefined();
+      expect(result.videoLesson.shots[2][field]).toBeUndefined();
+    }
     expect(source).toEqual(snapshot);
     expect(ensureTeachingWhiteboards(result)).toEqual(result);
   });

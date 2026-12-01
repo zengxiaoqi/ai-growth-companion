@@ -8,12 +8,14 @@ import {
   MIN_VISIBLE_DELTA_E,
   colorDistance,
   describeFigureGrammar,
+  figureSafeAreaViolation,
   normalizeFigureSpec,
+  normalizeRenderableFigure,
   shapeBounds,
 } from '../../src/modules/learning/video/figure-spec';
 
 /** 取拒绝原因。判别联合在 ts-jest 里窄化不生效，统一走这个口子 */
-const rejectReason = (result: ReturnType<typeof normalizeFigureSpec>): string =>
+const rejectReason = (result: { ok: boolean; reason?: string }): string =>
   (result as { reason?: string }).reason || 'ok';
 
 /** 合法基准：一道彩虹。后面每个用例都在它上面破坏一件事 */
@@ -766,5 +768,48 @@ describe('subjectIcon 图元', () => {
     const icon = result.spec.shapes[2];
     expect('stroke' in icon).toBe(false);
     expect('fill' in icon).toBe(false);
+  });
+});
+
+/**
+ * 渲染级校验 = 几何合理 + 落在安全区。
+ *
+ * 生成期闸门和预检必须用同一把尺子：否则生成期认为"能画"、预检把整片判死，
+ * 或者反过来两张脏画板混进成片。这里只钉住两点：几何拒因原样透传，
+ * 安全区拒因单独标记为 safe-area（上层据此摘画板而不是判整个视频失败）。
+ */
+describe('渲染级画板校验（几何 + 安全区）', () => {
+  it('几何合理且落在安全区的画板通过', () => {
+    expect(normalizeRenderableFigure(rainbow()).ok).toBe(true);
+  });
+
+  it('几何被拒时原样返回拒绝原因', () => {
+    const result = normalizeRenderableFigure({ shapes: [] });
+    expect(rejectReason(result)).toBe('empty');
+  });
+
+  it('几何合理但内容贴出安全区时以 safe-area 拒绝', () => {
+    const result = normalizeRenderableFigure({
+      ...rainbow(),
+      labels: [{ text: '彩虹', x: 0, y: 560 }],
+    });
+    expect(rejectReason(result)).toBe('safe-area');
+  });
+
+  it('横贯画面的色带贴边不算越界（草地/水层的边界就是画布）', () => {
+    const result = normalizeRenderableFigure({
+      shapes: [
+        ...rainbow().shapes,
+        { kind: 'rect', x: 0, y: 540, w: 1600, h: 100, fill: '#22C55E', reveal: 0.9 },
+      ],
+    });
+    expect(result.ok).toBe(true);
+  });
+
+  it('图元与标签都落在安全区时 figureSafeAreaViolation 为 false', () => {
+    const normalized = normalizeFigureSpec(rainbow());
+    expect(normalized.ok).toBe(true);
+    if (!normalized.ok) return;
+    expect(figureSafeAreaViolation(normalized.spec)).toBe(false);
   });
 });

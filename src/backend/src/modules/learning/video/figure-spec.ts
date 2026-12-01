@@ -572,6 +572,31 @@ const labelBounds = (label: FigureLabel): Bounds => {
   return { x1: label.x - halfW, y1: label.y - 34, x2: label.x + halfW, y2: label.y + 8 };
 };
 
+/**
+ * 成片安全区：画板按 viewBox 铺满后，贴边内容会被电视过扫描裁掉。
+ * 这是"画得出来但看不全"的边界，和几何合理性分开——几何不合理是整份 reject，
+ * 这里只是让上层决定是修、是换结构，还是摘掉这张画板。
+ */
+export const FIGURE_SAFE_MARGIN = 16;
+
+export function figureSafeAreaViolation(spec: FigureSpec): boolean {
+  const outside = (bounds: Bounds): boolean =>
+    bounds.x1 < FIGURE_SAFE_MARGIN ||
+    bounds.y1 < FIGURE_SAFE_MARGIN ||
+    bounds.x2 > FIGURE_WIDTH - FIGURE_SAFE_MARGIN ||
+    bounds.y2 > FIGURE_HEIGHT - FIGURE_SAFE_MARGIN;
+  const unsafeShape = spec.shapes.some((shape) => {
+    // 横贯画面的色带（草地、水层）边界就是画布边界，不算"贴边内容"
+    if (shape.kind === 'rect') {
+      const bounds = shapeBounds(shape);
+      if (bounds.x2 - bounds.x1 >= FIGURE_WIDTH * 0.6) return false;
+    }
+    return outside(shapeBounds(shape));
+  });
+  const unsafeLabel = (spec.labels || []).some((label) => outside(labelBounds(label)));
+  return unsafeShape || unsafeLabel;
+}
+
 export type FigureRejectReason =
   | 'empty'
   | 'coverage'
@@ -584,6 +609,23 @@ export type FigureRejectReason =
 export type FigureResult =
   | { ok: true; spec: FigureSpec }
   | { ok: false; reason: FigureRejectReason };
+
+export type FigureRenderResult =
+  | { ok: true; spec: FigureSpec }
+  | { ok: false; reason: FigureRejectReason | 'safe-area' };
+
+/**
+ * 渲染级校验：几何合理 + 落在安全区。生成期闸门与渲染前预检共用这一份，
+ * 避免"生成期说能画、预检说不能画"的两套口径。
+ */
+export function normalizeRenderableFigure(
+  raw: unknown,
+  accent = '#3E63DD',
+): FigureRenderResult {
+  const result = normalizeFigureSpec(raw, accent);
+  if (!result.ok) return result;
+  return figureSafeAreaViolation(result.spec) ? { ok: false, reason: 'safe-area' } : result;
+}
 
 const labelCoversSolid = (label: FigureLabel, solidBoxes: Bounds[]): boolean =>
   solidBoxes.some(

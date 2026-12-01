@@ -528,6 +528,47 @@ describe('LessonVideoQueueService', () => {
     expect((service as any).resolveEngineOrder('remotion', payload)[0]).toBe('remotion');
   });
 
+  /**
+   * 方案 A：白板注入换掉一幕的旁白时，绑定在旧旁白上的画面声明一起清掉。
+   * 任务 902 第 2 幕：旁白换成数轴讲解，却留着"手掌 parts:5"和旧 figure，
+   * 白板模板兑现不了 parts 而让位，画面画成了手掌。
+   */
+  it('白板替换旁白时清掉旧旁白的道具/演出/画板；其它幕的声明不动', () => {
+    const topic = '5减3等于几';
+    const agentScene = (index: number) => ({
+      sequence: index + 1,
+      title: `第${index + 1}幕`,
+      narration: index === 1 ? '小手有五根手指，我们来数一数。' : `我们一起学习第${index + 1}步。`,
+      onScreenText: topic,
+      visualDescription: '卡通课堂',
+      durationSec: 10,
+      setting: { timeOfDay: 'day' },
+      props: [{ name: '手掌', parts: 5, quote: '五根手指' }],
+      figure: { shapes: [{ kind: 'circle', cx: 800, cy: 300, r: 100 }] },
+      performance: { actors: [{ id: 'bear', label: '小熊', role: 'helper' }], actions: [{ verb: 'point' }] },
+      beats: [{ sentenceIndex: 0 }],
+      generationNotes: { subjectGaps: ['小手'] },
+    });
+    const enriched = (service as any).enrichPayloadWithStoryboard(
+      { topic, domain: 'math', visualStory: { scenes: [] }, videoLesson: { shots: [] } },
+      { title: topic, topic, totalDurationSec: 30, scenes: [0, 1, 2].map(agentScene) },
+      undefined,
+      'agent',
+    );
+    const replaced = enriched.__storyboard.scenes[1];
+    expect(replaced.animationTemplate?.id).toBe('math.whiteboard-explain');
+    expect(replaced.narration).not.toBe('小手有五根手指，我们来数一数。');
+    for (const field of ['props', 'figure', 'performance', 'beats', 'generationNotes']) {
+      expect(replaced[field]).toBeUndefined();
+      expect(enriched.visualStory.scenes[1][field]).toBeUndefined();
+    }
+    // 与旁白内容无关的字段保留
+    expect(replaced.setting).toEqual({ timeOfDay: 'day' });
+    // 没被替换的幕原样保留声明
+    expect(enriched.__storyboard.scenes[0].props).toEqual([{ name: '手掌', parts: 5, quote: '五根手指' }]);
+    expect(enriched.__storyboard.scenes[2].performance).toBeDefined();
+  });
+
   it.each([
     {
       domain: 'math',
@@ -641,8 +682,13 @@ describe('LessonVideoQueueService', () => {
     );
     expect(enriched.__storyboard.scenes[2].visual?.templateId).toBe(fixture.supportingTemplate);
     expect(enriched.__storyboard.scenes[2].sceneRole).toBeUndefined();
-    expect(enriched.visualStory.scenes[2]).toMatchObject(structure);
-    expect(enriched.__storyboard.scenes[2]).toMatchObject(structure);
+    // 被降级的重复白板换成了回顾卡旁白（"再检查一次…"/科学概念旁白），旧旁白上的
+    // 小兔、苹果、画板、句级编排都描述孩子听不到的内容，按方案 A 一并清掉
+    expect(enriched.__storyboard.scenes[2].narration).not.toBe(`我们一起学习${fixture.topic}。`);
+    for (const field of Object.keys(structure)) {
+      expect(enriched.visualStory.scenes[2][field]).toBeUndefined();
+      expect(enriched.__storyboard.scenes[2][field]).toBeUndefined();
+    }
   });
 
   it('normalizes duplicate whiteboards before persistence and rendering', async () => {
@@ -750,6 +796,95 @@ describe('LessonVideoQueueService', () => {
     expect(retried.requestPayload.watchScene.scenes[1].visual.templateId).toBe(fixture.templateId);
     expect(cacheKey).toHaveBeenCalledWith(content, retried.requestPayload);
     expect(taskRepo.save).toHaveBeenCalledWith(task);
+  });
+
+  /**
+   * QA 证据的分层归因：blocker 落在哪一层由证据信号决定（分镜诊断、仲裁让位、
+   * 契约问题、素材占位），不解析 QA 文本；没有信号的 blocker 标 unexplained。
+   */
+  it('qaEvidence 带出分镜来源、生成期诊断与 blocker 候选层', () => {
+    const manifest = {
+      props: {
+        scenes: [
+          {
+            title: '分享玩具',
+            generationNotes: { subjectGaps: ['积木'], droppedActions: ['walk'] },
+            contract: { problems: [], hints: [], arbitration: { template: 'x', decision: 'keep' } },
+          },
+          {
+            title: '数一数',
+            contract: {
+              problems: [{ code: 'unbound-number' }],
+              hints: [],
+              arbitration: { template: 'math.whiteboard-explain', decision: 'yield', reason: 'semantics-unconsumed: x' },
+            },
+            props: [{ label: '荷叶', art: { source: 'placeholder' } }],
+          },
+          { title: '总结' },
+          {
+            title: '滑滑梯',
+            props: [{ label: '滑梯', art: { source: 'builtin' } }],
+            interaction: { verb: 'slide' },
+            contract: {
+              problems: [],
+              hints: [],
+              arbitration: {
+                template: 'action.steps',
+                decision: 'yield',
+                reason: 'scene already has an action performance; an action card would replace it',
+                origin: 'storyboard',
+              },
+            },
+          },
+          {
+            title: '一起看书',
+            contract: {
+              problems: [],
+              hints: [],
+              arbitration: { template: 'action.recap', decision: 'filled', origin: 'payload-index' },
+            },
+          },
+        ],
+      },
+    };
+    const verdict = {
+      perScene: [
+        { sceneId: 'scene-1', issues: [{ severity: 'blocker', issue: '积木缺失' }] },
+        { sceneId: 'scene-2', issues: [{ severity: 'major', issue: 'm' }, { severity: 'blocker', issue: '数轴被替换' }] },
+        { sceneId: 'scene-3', issues: [{ severity: 'blocker', issue: '小猴画成小熊' }] },
+        { sceneId: 'scene-4', issues: [{ severity: 'blocker', issue: '小熊没有滑下来' }] },
+        { sceneId: 'scene-5', issues: [{ severity: 'blocker', issue: '画面是总结清单' }] },
+      ],
+    };
+    const evidence = (service as any).collectContractEvidence(manifest, verdict, {
+      __storyboardSource: 'agent',
+    });
+    expect(evidence.storyboardSource).toBe('agent');
+    expect(evidence.generation).toEqual([
+      { scene: 'scene-1:分享玩具', subjectGaps: ['积木'], droppedActions: ['walk'] },
+    ]);
+    expect(evidence.blockerLayers).toEqual([
+      { scene: 'scene-1', issue: '积木缺失', candidateLayers: ['storyboard'] },
+      { scene: 'scene-2', issue: '数轴被替换', candidateLayers: ['contract', 'template', 'asset'] },
+      { scene: 'scene-3', issue: '小猴画成小熊', candidateLayers: ['unexplained'] },
+      // 演出接管不算模板问题；声明齐全却没画出来 → render
+      { scene: 'scene-4', issue: '小熊没有滑下来', candidateLayers: ['render'] },
+      // 模板是按序号从课程包借来的
+      { scene: 'scene-5', issue: '画面是总结清单', candidateLayers: ['template-misaligned'] },
+    ]);
+  });
+
+  it('分镜来源随 payload 走：显式来源优先，QA 修复轮沿用已有来源，旧任务标 unknown', () => {
+    const storyboard = { title: 't', topic: 't', scenes: [{ sequence: 1, title: 'a', narration: 'n' }] };
+    const fromAgent = (service as any).enrichPayloadWithStoryboard({ topic: 't' }, storyboard, undefined, 'agent');
+    expect(fromAgent.__storyboardSource).toBe('agent');
+    const repaired = (service as any).enrichPayloadWithStoryboard(fromAgent, storyboard, { passed: false, score: 50 });
+    expect(repaired.__storyboardSource).toBe('agent');
+    const legacy = (service as any).enrichPayloadWithStoryboard({ topic: 't' }, storyboard);
+    expect(legacy.__storyboardSource).toBeUndefined();
+    expect((service as any).collectContractEvidence({ props: { scenes: [] } }, undefined, legacy).storyboardSource).toBe(
+      'unknown',
+    );
   });
 
   it('restores the art explanation and whiteboard pair after an agent storyboard rewrite', () => {

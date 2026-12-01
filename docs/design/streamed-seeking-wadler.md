@@ -1,5 +1,7 @@
 # Multi-Agent System Upgrade Plan
 
+> 后续通用方案见[可配置 Agent 与任务驱动的动态子 Agent 方案](agent-configurable-runtime-and-dynamic-subagents.md)。本文保留为早期升级计划；当前实现状态以源码和后续方案的现状章节为准。
+
 ## Context
 
 The current AI module (`src/backend/src/modules/ai/`) is a monolithic god-module with 26 providers, a 40+ method service, an 877-line tool, and rigid registration patterns. The goal is to transform it into a **multi-agent system with skill support**, following SOLID principles, and making it **independently deployable** as a standalone service.

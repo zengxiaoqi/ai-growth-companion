@@ -2,11 +2,17 @@ import {
   auditSceneContract,
   declaredSemanticsOf,
   normalizeSceneContract,
+  quoteBindsNumber,
   quoteRange,
   stripPunctuation,
 } from '../../src/modules/learning/video/scene-contract';
 import { normalizeDeclaredPropsWithProblems } from '../../src/modules/learning/video/prop-contract';
 import { countLayout } from '../../src/modules/learning/video/stage-pure/count-layout';
+import {
+  capabilityOf,
+  hasSemantics,
+  missingCapabilities,
+} from '../../src/modules/learning/video/stage-pure/contract-capabilities';
 import { applyTimeOfDay } from '../../src/modules/learning/video/stage-pure/time-of-day';
 import { resolveTheme } from '../../src/modules/learning/video/stage-pure/themes';
 
@@ -344,5 +350,62 @@ describe('M1 布局与时段', () => {
     expect(night.sky.kind).toBe('moon-stars');
     expect(night.ink).not.toBe(theme.ink);
     expect(applyTimeOfDay(theme, 'dusk').sky.kind).toBe('sunset');
+  });
+});
+describe('演员群像契约', () => {
+  const narration = '森林里来了三只小兔，它们一起跳。';
+  const ensembleScene = {
+    setting: { timeOfDay: 'day' },
+    performance: {
+      actors: [{ id: 'rabbit', label: '小兔', role: 'helper', count: 3, quote: '三只小兔' }],
+      actions: [{ verb: 'walk' }],
+    },
+  };
+
+  it('合法群像进入契约语义，供能力仲裁使用', () => {
+    const contract = normalizeSceneContract(ensembleScene);
+    expect(contract.ensemble).toBe(true);
+    expect(declaredSemanticsOf(contract)).toMatchObject({ ensemble: true });
+  });
+
+  it('非群像动词不声明 ensemble', () => {
+    const contract = normalizeSceneContract({
+      ...ensembleScene,
+      performance: { ...ensembleScene.performance, actions: [{ verb: 'handover' }] },
+    });
+    expect(contract.ensemble).toBeUndefined();
+  });
+
+  it('quoteBindsNumber：quote 必须是旁白片段且恰好绑定该数量', () => {
+    expect(quoteBindsNumber(narration, '三只小兔', 3)).toBe(true);
+    expect(quoteBindsNumber(narration, '三只小兔', 2)).toBe(false);
+    expect(quoteBindsNumber(narration, '森林里', 3)).toBe(false);
+  });
+
+  it('合法群像的旁白数字不会被判成 unbound-number', () => {
+    const audit = auditSceneContract(ensembleScene, narration);
+    expect(codes(audit.problems)).not.toContain('unbound-number');
+  });
+
+  it('quote 与数量对不上时记 count-mismatch', () => {
+    const mismatched = {
+      ...ensembleScene,
+      performance: {
+        actors: [{ id: 'rabbit', label: '小兔', role: 'helper', count: 2, quote: '三只小兔' }],
+        actions: [{ verb: 'walk' }],
+      },
+    };
+    const audit = auditSceneContract(mismatched, narration);
+    expect(codes(audit.problems)).toContain('count-mismatch');
+  });
+
+  it('群像只由能画多个身体的舞台兑现，其它原生模板必须让位', () => {
+    const semantics = declaredSemanticsOf(normalizeSceneContract(ensembleScene));
+    expect(hasSemantics(semantics)).toBe(true);
+    expect(capabilityOf('dynamic.story-scene')?.consumes.ensemble).toBe(true);
+    expect(missingCapabilities(capabilityOf('dynamic.story-scene'), semantics)).toEqual([]);
+    expect(missingCapabilities(capabilityOf('science.day-night-cycle'), semantics)).toContain(
+      'ensemble',
+    );
   });
 });

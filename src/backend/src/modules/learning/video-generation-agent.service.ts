@@ -38,6 +38,7 @@ import { repairSceneSubjectCoverage } from './video/scene-subject-coverage';
 import {
   CARRY_VERBS,
   VERB_AS_MOTION,
+  actorInstanceCount,
   composePerformance,
   deriveInteractionFromText,
   hasAnyMotionCue,
@@ -1250,6 +1251,21 @@ export class VideoGenerationAgentService {
           vectorSpeechAt = before / total;
         }
       }
+      /**
+       * 群像：只复制"当前舞台主角"，双人关系幕让位（接触关系优先）。
+       * count 在归一化时已校验（2..4 + 群像动词 + 台词），这里只读不判。
+       */
+      const ensembleCountOf = (actorId: string | undefined): number => {
+        if (!actorId || duoPartner) return 1;
+        const actor = interaction?.actors.find((item) => item.id === actorId);
+        return actorInstanceCount(actor);
+      };
+      const vectorEnsembleCount =
+        vectorSteps.length > 0 && interaction?.actors[0] ? ensembleCountOf(motionActorId) : 1;
+      const puppetEnsembleCount = puppet
+        ? ensembleCountOf(puppet.actorId || interaction?.actors[0]?.id)
+        : 1;
+      const ensembleDeclared = vectorEnsembleCount > 1 || puppetEnsembleCount > 1;
       const vectorPerformance =
         vectorSteps.length > 0 && interaction?.actors[0]
           ? {
@@ -1261,6 +1277,7 @@ export class VideoGenerationAgentService {
               propId: vectorPropId,
               speech: vectorSpeech,
               ...(vectorSpeechAt !== undefined ? { speechAt: vectorSpeechAt } : {}),
+              ...(vectorEnsembleCount > 1 ? { ensembleCount: vectorEnsembleCount } : {}),
             }
           : null;
       /**
@@ -1323,6 +1340,7 @@ export class VideoGenerationAgentService {
                     ...puppet,
                     ...(sequence ? { sequence } : {}),
                     rig: resolveActorRig(puppet.actorId),
+                    ...(puppetEnsembleCount > 1 ? { ensemble: { count: puppetEnsembleCount } } : {}),
                     ...(duoPartner
                       ? {
                           partner: {
@@ -1394,7 +1412,7 @@ export class VideoGenerationAgentService {
       const actorStageRendered =
         !!interaction &&
         interaction.actors.length > 0 &&
-        (!(rawFigure || rawGraph) || actionCarriesScene);
+        (!(rawFigure || rawGraph) || actionCarriesScene || ensembleDeclared);
       /**
        * 推导舞台实际演出的角色。story-scene 只有舞台覆盖全部主角时才让位：
        * 舞台只演了小熊就放弃 story-scene，旁白点名的小兔会从画面里消失。
@@ -1922,7 +1940,7 @@ type ChoreographyView = {
  * verb 决定布局与动作：handover=递给、lift-together=一起抬、speak=说话气泡、
  * point=指向、hold=手持。演员与道具是开放数据，坐标由下面的布局函数确定。
  */
-type InteractionActorView = { id: string; label: string; role: string; assetSrc?: string };
+type InteractionActorView = { id: string; label: string; role: string; assetSrc?: string; count?: number };
 /**
  * 三维动作视图（后端 action3d-registry.ts 的解析产物）。
  * 这里的每个数字都已经在后端定死：渲染层不做任何"再猜一次"的计算，
@@ -2000,6 +2018,11 @@ type PuppetView = {
     rig?: Action3DView["rig"];
   };
   carryBy?: "self" | "coStar" | "shared" | "handover";
+  /**
+   * 群像：同一形象的 count 个身体一起演。槽位由渲染器按场地算，
+   * 与 partner/coStar 互斥（接触关系优先，装配层保证不会同时出现）。
+   */
+  ensemble?: { count: number };
 };
 type SceneInteractionView = {
   verb: string;
@@ -2021,6 +2044,8 @@ type SceneInteractionView = {
     speech?: string;
     /** 多动作幕中台词动作的起点，0..1；没有就不提前剧透 */
     speechAt?: number;
+    /** 群像：同一形象画几个（契约 actors[].count）。缺省 1，与单人幕逐像素一致 */
+    ensembleCount?: number;
   };
 };
 
@@ -3132,7 +3157,9 @@ const ActorFigure: React.FC<{
   facing: 1 | -1;
   gesture: "offer" | "receive" | "wave" | "idle";
   accent: string;
-}> = ({ actor, frame, facing, gesture, accent }) => {
+  /** 群像时整体缩小；单人幕缺省 1，与改动前逐像素一致 */
+  sizeScale?: number;
+}> = ({ actor, frame, facing, gesture, accent, sizeScale = 1 }) => {
   const hasVector = !!actor.assetSrc || VECTOR_ANIMAL_IDS.indexOf(actor.id) >= 0;
   /**
    * 字形按"是谁"解析，不再兜底狼：演员表里的妈妈/老师/小朋友没有动物 id，
@@ -3147,7 +3174,7 @@ const ActorFigure: React.FC<{
     (!animalEmoji && !!emoji);
   // 入场弹性：每幕开头角色从小到大弹入
   const enter = spring({ frame, fps: 30, config: { damping: 13, stiffness: 140 } });
-  const scale = 0.55 + enter * 0.45;
+  const scale = (0.55 + enter * 0.45) * sizeScale;
   // 呼吸起伏
   const bob = Math.sin(frame / 14) * 7;
   // 身体前倾：递出时向前探身，挥手时轻微摇摆
@@ -3278,7 +3305,19 @@ const VectorPerformanceStage: React.FC<{ scene: GeneratedScene; duration: number
   const local = Math.max(0, scaled - cursor);
   const progress = interpolate(local, [0, Math.max(1, step.durationFrames)], [0, 1], { extrapolateRight: "clamp" });
   const moving = step.motion === "walk" || step.motion === "enter";
-  const x = moving ? 300 + progress * 900 : 770;
+  /**
+   * 群像：同一形象的 N 个演员（契约 actors[].count>1）。槽位复用
+   * stage/count-layout 的参数，主角色（索引 0）仍是气泡/道具/轨迹的锚点。
+   * 人数越多整体越小，出发与到达都按"整队宽度"收进画面。
+   */
+  const ensembleCount = Math.max(1, Math.min(4, Math.round(Number(vp.ensembleCount) || 1)));
+  const ensembleLayout = countLayout(ensembleCount);
+  const memberScale = ensembleCount >= 4 ? 0.6 : ensembleCount >= 2 ? 0.76 : 1;
+  const memberStep = 340 * memberScale;
+  const groupSpan = (ensembleCount - 1) * memberStep;
+  const offsets = ensembleLayout.slots.map((slot) => (slot.x - ensembleLayout.slots[0].x) * groupSpan);
+  const x = moving ? 300 + progress * Math.max(0, 900 - groupSpan) : 770;
+  const groupCenter = x + (offsets[0] + offsets[offsets.length - 1]) / 2;
   const bob = Math.sin(frame / (moving ? 6 : 14)) * (moving ? 5 : 7);
   const tilt = step.motion === "sit" ? -5 : step.motion === "cheer" ? Math.sin(frame / 7) * 3 : 0;
   const speaking =
@@ -3301,9 +3340,21 @@ const VectorPerformanceStage: React.FC<{ scene: GeneratedScene; duration: number
           ))}
         </svg>
       ) : null}
-      <div style={{ position: "absolute", left: x, top: 390 + bob, transform: "rotate(" + tilt + "deg)" }}>
-        <ActorFigure actor={actor} frame={frame} facing={1} gesture={gesture} accent={accent} />
-      </div>
+      {offsets.map((offset, i) => (
+        <div
+          key={"ensemble-" + i}
+          style={{ position: "absolute", left: x + offset, top: 390 + bob, transform: "rotate(" + tilt + "deg)" }}
+        >
+          <ActorFigure
+            actor={actor}
+            frame={Math.max(0, frame - i * 5)}
+            facing={1}
+            gesture={gesture}
+            accent={accent}
+            sizeScale={memberScale}
+          />
+        </div>
+      ))}
       {propId ? (
         <>
           <svg width="1920" height="1080" viewBox="0 0 1920 1080" style={{ position: "absolute", inset: 0 }}>
@@ -3322,7 +3373,7 @@ const VectorPerformanceStage: React.FC<{ scene: GeneratedScene; duration: number
       {step.motion === "cheer" || step.motion === "wave" ? (
         <svg width="1920" height="1080" viewBox="0 0 1920 1080" style={{ position: "absolute", inset: 0 }}>
           {[0, 1, 2].map((i) => {
-            const cx = x + 170 + i * 58;
+            const cx = groupCenter + 170 + i * 58;
             const cy = 330 - Math.sin(frame / 8 + i) * 22;
             return <path key={i} d={"M " + cx + " " + (cy - 18) + " v 36 M " + (cx - 18) + " " + cy + " h 36"} stroke="#FFD666" strokeWidth="8" strokeLinecap="round" />;
           })}
@@ -6088,7 +6139,14 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
    * "翻开绘本""树上的苹果"就只剩证据没有画面——违反 §0.2。所以声明了语义的幕，
    * 角色舞台优先。
    */
-  const contractSemantics = semanticsOfContractView(contractOfScene(scene));
+  const contractSemantics = semanticsOfContractView({
+    ...(contractOfScene(scene) || {}),
+    // 群像声明在 interaction.actors[].count 上，必须一并送进语义推导，
+    // 否则声明了 count 的幕会被当成"无语义"，让位给关系图后只剩一个角色。
+    ...(scene.interaction && scene.interaction.actors.length
+      ? { interaction: { actors: scene.interaction.actors } }
+      : {}),
+  });
   const contractNeedsPropStage = hasSemantics(contractSemantics);
   const actionCarriesScene = contractNeedsPropStage || (!figureHasEnvironment && performanceMotions.some((motion) =>
     !["speak", "point", "hold", "wave", "cheer", "idle", "sit"].includes(motion)
@@ -6490,6 +6548,8 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
                     durationFrames: duration,
                   }
                 : undefined,
+            // 群像：同一形象的多个身体，槽位与错峰由 Puppet2D 计算
+            ensemble: puppet.ensemble,
             // 手里的东西：位置由两人的手算出来（Puppet2D 的 carry），
             // 所以"递到手里"不是一条写死的屏幕弧线，而是两只手的距离在变
             carry:

@@ -12,6 +12,9 @@ import {
   composePerformance,
   deriveInteractionFromText,
   droppedPerformanceVerbs,
+  actorInstanceCount,
+  ENSEMBLE_VERBS,
+  isEnsembleVerb,
   SOLO_VERBS,
   TERMINAL_VERBS,
   hasAnyMotionCue,
@@ -545,5 +548,58 @@ describe('演出组合规则（提示词与渲染同源）', () => {
     for (const verb of SOLO_VERBS) {
       expect(droppedPerformanceVerbs({ actors: cast, actions: [{ verb }] })).toEqual([]);
     }
+  });
+});
+
+/**
+ * 演员群像：count 是"同一形象画几个"的契约声明，只在群像动词下成立，
+ * 并且必须配旁白原句 quote。写坏时静默降回单演员，不能把幕丢掉。
+ */
+describe('演员群像 count/quote 归一化', () => {
+  const performanceWith = (actor: Record<string, unknown>, verb = 'walk') => ({
+    actors: [{ id: 'rabbit', label: '小兔', role: 'helper', ...actor }],
+    actions: [{ verb }],
+  });
+
+  it('群像动词 + 合法 count/quote 保留在演员上', () => {
+    const p = normalizeScenePerformance(performanceWith({ count: 3, quote: '三只小兔' }));
+    expect(p?.actions[0].actors[0]).toMatchObject({ id: 'rabbit', count: 3, quote: '三只小兔' });
+  });
+
+  it('非群像动词（handover）丢弃 count，不把递东西变成人群', () => {
+    const p = normalizeScenePerformance(
+      performanceWith({ count: 3, quote: '三只小兔' }, 'handover'),
+    );
+    expect(p?.actions[0].actors[0].count).toBeUndefined();
+    expect(p?.actions[0].actors[0].quote).toBeUndefined();
+  });
+
+  it('缺 quote、越界、非整数都降回单演员', () => {
+    for (const bad of [{ count: 3 }, { count: 5, quote: '五只小兔' }, { count: 2.5, quote: '两只小兔' }]) {
+      const p = normalizeScenePerformance(performanceWith(bad));
+      expect(p?.actions[0].actors[0].count).toBeUndefined();
+    }
+  });
+
+  it('一幕最多一个群像主体：第二个声明降为单演员', () => {
+    const p = normalizeScenePerformance({
+      actors: [
+        { id: 'rabbit', label: '小兔', role: 'helper', count: 3, quote: '三只小兔' },
+        { id: 'bear', label: '小熊', role: 'helper', count: 2, quote: '两只小熊' },
+      ],
+      actions: [{ verb: 'walk' }],
+    });
+    expect(p?.actions[0].actors[0].count).toBe(3);
+    expect(p?.actions[0].actors[1].count).toBeUndefined();
+  });
+
+  it('actorInstanceCount 只认 2..4 的整数，其余按 1', () => {
+    expect(actorInstanceCount({ count: 4 })).toBe(4);
+    expect(actorInstanceCount({ count: 1 })).toBe(1);
+    expect(actorInstanceCount({ count: 5 })).toBe(1);
+    expect(actorInstanceCount({ count: 2.5 })).toBe(1);
+    expect(actorInstanceCount(undefined)).toBe(1);
+    expect(ENSEMBLE_VERBS.every((verb) => isEnsembleVerb(verb))).toBe(true);
+    expect(isEnsembleVerb('handover')).toBe(false);
   });
 });

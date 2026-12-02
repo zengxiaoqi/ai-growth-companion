@@ -49,6 +49,11 @@ export const SCENE_CONTRACT_PROMPT = [
   '  If you say two quantities, declare two counts (or a numbered track) with quotes.',
   '- action.track: when numbering cells/steps on a track, set cells (1-12 strings),',
   '  optional runner/path/highlight, and quote = the exact narration fragment listing them.',
+  '- performance.actors[].count: when the narration counts copies of ONE character',
+  '  ("三只小兔"), put count 2-4 on that actor plus quote = the exact fragment containing',
+  '  that number. The scene verbs must all be ensemble-capable (walk/cheer/sit/wave/',
+  '  clap/hips/speak). One actor with count — never extra actor entries — at most one',
+  '  such actor per scene. If the number cannot be quoted, omit count and draw one.',
   '',
   'A declaration the renderer cannot honor is a failure, not a hint: do not declare',
   'state/place/count/parts you cannot support with narration text and props.',
@@ -58,5 +63,6 @@ export const SCENE_CONTRACT_PROMPT = [
 export const SCENE_CONTRACT_SCHEMA = [
   '"setting": { "timeOfDay": "day | dusk | night" },',
   '"props": "[{ name, heightRatio, place, holder, anchor, affords, count, quote, state: { kind, pieces | shows | contents, from }, parts }]",',
+  '"performance.actors": "[{ id, label, role, count?, quote? }] — count/quote only for one counted character",',
   '"animationTemplate.templateReason": "string (exact narration fragment, >=4 chars)"',
 ].join('\n');

@@ -27,6 +27,8 @@ export type DeclaredSemantics = {
   count?: boolean;
   parts?: boolean;
   track?: boolean;
+  /** 群像：同一形象的多个演员（actors[].count > 1） */
+  ensemble?: boolean;
 };
 
 export type RendererCapability = {
@@ -36,6 +38,8 @@ export type RendererCapability = {
     place?: readonly ContractPlace[];
     parts?: boolean;
     track?: boolean;
+    /** 能不能画同一形象的多个身体（群像）；图标条不算 */
+    ensemble?: boolean;
     /** apply = 做时段变换；agnostic = 背景抽象，时段没有意义（也不是"没实现"） */
     setting?: 'apply' | 'agnostic';
   };
@@ -72,7 +76,7 @@ const actionCapability = (mode: (typeof ACTION_MODES)[number]): RendererCapabili
 const REGISTRY: Record<string, RendererCapability> = {
   // 推导舞台（让位后的落点）：道具、角色、画板都在这里画
   'dynamic.story-scene': {
-    consumes: { count: true, state: ['split', 'open', 'empty', 'full'], place: ['on', 'in'], parts: true, track: true, setting: 'apply' },
+    consumes: { count: true, state: ['split', 'open', 'empty', 'full'], place: ['on', 'in'], parts: true, track: true, ensemble: true, setting: 'apply' },
     subjectSource: 'params',
   },
   'language.story-scene': {
@@ -135,6 +139,7 @@ export function missingCapabilities(
   if (semantics.count && !capability?.consumes.count) missing.push('count');
   if (semantics.parts && !capability?.consumes.parts) missing.push('parts');
   if (semantics.track && !capability?.consumes.track) missing.push('track');
+  if (semantics.ensemble && !capability?.consumes.ensemble) missing.push('ensemble');
   for (const state of semantics.state || []) {
     if (!(capability?.consumes.state || []).includes(state)) missing.push(`state:${state}`);
   }
@@ -154,7 +159,20 @@ export type ContractView = {
     state?: { kind?: string };
   }>;
   track?: unknown;
+  /** 演员表：群像声明（actors[].count > 1）从这里推导 ensemble */
+  performance?: {
+    actors?: Array<{ id?: string; count?: number }>;
+    actions?: Array<{ actors?: Array<{ id?: string; count?: number }> }>;
+  };
+  interaction?: { actors?: Array<{ id?: string; count?: number }> };
 };
+
+function actorHasEnsemble(actors: Array<{ count?: number }> | undefined): boolean {
+  return (actors || []).some((actor) => {
+    const count = Number(actor?.count);
+    return Number.isInteger(count) && count > 1;
+  });
+}
 
 /** 从渲染输入推导"本幕声明了哪些语义"（与后端 declaredSemanticsOf 同口径） */
 export function semanticsOfContractView(contract: ContractView | undefined): DeclaredSemantics {
@@ -170,6 +188,10 @@ export function semanticsOfContractView(contract: ContractView | undefined): Dec
     if (kind === 'split' || kind === 'open' || kind === 'empty' || kind === 'full') state.add(kind);
     if (prop.place === 'on' || prop.place === 'in') place.add(prop.place);
   }
+  const ensemble =
+    actorHasEnsemble(contract.performance?.actors) ||
+    (contract.performance?.actions || []).some((action) => actorHasEnsemble(action?.actors)) ||
+    actorHasEnsemble(contract.interaction?.actors);
   const tod = contract.setting?.timeOfDay;
   return {
     ...(tod && tod !== 'day' ? { setting: tod } : {}),
@@ -178,6 +200,7 @@ export function semanticsOfContractView(contract: ContractView | undefined): Dec
     ...(count ? { count } : {}),
     ...(parts ? { parts } : {}),
     ...(contract.track ? { track: true } : {}),
+    ...(ensemble ? { ensemble } : {}),
   };
 }
 
@@ -189,6 +212,7 @@ export function hasSemantics(semantics: DeclaredSemantics | undefined): boolean 
       semantics.count ||
       semantics.parts ||
       semantics.track ||
+      semantics.ensemble ||
       (semantics.state || []).length ||
       (semantics.place || []).length,
   );

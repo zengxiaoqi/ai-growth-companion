@@ -1016,6 +1016,99 @@ describe('VideoGenerationAgentService', () => {
   });
 
   /**
+   * 群像装配：count 必须从 performance.actors 一路带到渲染输入。
+   * 两条渲染路径各自读自己的字段（puppet.ensemble / vectorPerformance.ensembleCount），
+   * 漏接任何一条，声明了"三只小兔"的画面仍只有一只——契约写了但渲染器没读。
+   */
+  it('群像 count 下发到骨架与矢量两条渲染路径', async () => {
+    const service = createService(new VisualAssetService());
+    const manifest = await service.generateRemotionComposition({
+      title: '三只小兔',
+      topic: '数一数',
+      domain: 'math',
+      totalDurationSec: 6,
+      sceneCount: 2,
+      scenes: [
+        {
+          id: 'scene-1',
+          sequence: 1,
+          title: '三只小兔',
+          concept: '数到三',
+          narration: '三只小兔一起走过来。',
+          onScreenText: '三只小兔',
+          visualDescription: '三只小兔一起走过来',
+          durationSec: 6,
+          emphasis: 'core-concept',
+          performance: {
+            actors: [{ id: 'rabbit', label: '小兔', role: 'helper', count: 3, quote: '三只小兔' }],
+            actions: [{ verb: 'walk' }],
+          },
+        },
+        {
+          id: 'scene-2',
+          sequence: 2,
+          title: '三只蜗牛',
+          concept: '数到三',
+          narration: '三只蜗牛慢慢爬过来。',
+          onScreenText: '三只蜗牛',
+          visualDescription: '三只蜗牛慢慢爬过来',
+          durationSec: 6,
+          emphasis: 'example',
+          performance: {
+            actors: [{ id: 'snail', label: '蜗牛', role: 'helper', count: 3, quote: '三只蜗牛' }],
+            actions: [{ verb: 'walk' }],
+          },
+        },
+      ],
+    } as any);
+
+    const rabbit = manifest.props.scenes[0] as any;
+    expect(rabbit.interaction?.actors[0]).toMatchObject({ count: 3, quote: '三只小兔' });
+    expect(rabbit.interaction?.puppet?.ensemble).toEqual({ count: 3 });
+
+    const snail = manifest.props.scenes[1] as any;
+    expect(snail.interaction?.vectorPerformance?.ensembleCount).toBe(3);
+  });
+
+  it('接触动词上的 count 被降为单演员，不产生群像负载', async () => {
+    const service = createService(new VisualAssetService());
+    const manifest = await service.generateRemotionComposition({
+      title: '小兔递皮球',
+      topic: '分享',
+      domain: 'social',
+      totalDurationSec: 6,
+      sceneCount: 1,
+      scenes: [
+        {
+          id: 'scene-1',
+          sequence: 1,
+          title: '一起玩',
+          concept: '分享',
+          narration: '三只小兔把皮球递给小熊。',
+          onScreenText: '分享皮球',
+          visualDescription: '小兔把皮球递给小熊',
+          durationSec: 6,
+          emphasis: 'core-concept',
+          props: [{ name: '皮球', place: 'hand' }],
+          performance: {
+            actors: [
+              { id: 'rabbit', label: '小兔', role: 'giver', count: 3, quote: '三只小兔' },
+              { id: 'bear', label: '小熊', role: 'receiver' },
+            ],
+            actions: [{ verb: 'handover', propId: '皮球' }],
+          },
+        },
+      ],
+    } as any);
+
+    const built = manifest.props.scenes[0] as any;
+    expect(built.interaction?.verb).toBe('handover');
+    expect(built.interaction?.actors[0]?.count).toBeUndefined();
+    expect(built.interaction?.puppet?.ensemble).toBeUndefined();
+    expect(built.interaction?.vectorPerformance).toBeUndefined();
+  });
+
+  /**
    * 整节课共用一处场地。
    *
    * 上一版每一幕各自成景：说话幕是一只熊站在一片空草地上，爬梯幕是一把孤立

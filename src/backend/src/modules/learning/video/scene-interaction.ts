@@ -46,6 +46,47 @@ export const INTERACTION_VERBS = [
 export type InteractionVerb = (typeof INTERACTION_VERBS)[number];
 
 /**
+ * 群像（同一形象的多个演员）。
+ *
+ * 数量是**契约声明**：模型写 count + 旁白原句 quote，渲染层按声明画 N 个同形象
+ * 演员。它与道具的 count 是两套语义——道具是物体个数，演员是同一角色的实例数。
+ *
+ * 只有这些动词允许群像：它们都是"整个身体在做什么"，多个人做同一动作语义清晰。
+ * 接触类（递给 / 一起抬）、对着道具的（指 / 拿）、终态与三维动作（爬 / 滑 / 拍球）
+ * 不是"多个人做同一件事"，声明了也只按一个演员演。
+ */
+export const ENSEMBLE_VERBS = [
+  'walk',
+  'cheer',
+  'sit',
+  'wave',
+  'clap',
+  'hips',
+  'speak',
+] as const;
+
+/** 单个形象最多几个实例。再多就不是"三只小鸭"，而是一片看不清的图案 */
+export const ACTOR_INSTANCE_MAX = 4;
+
+/**
+ * 一幕演员总人数上限（含群像实例）。按年龄组给不同预算：
+ * 3-4 岁先认"有几个"，人数一多就数不过来；5-6 岁可以到 6 个。
+ * 这是结构上限，不是提示词里的固定数字——提示词只说"按年龄组的上限"。
+ */
+export const ACTOR_TOTAL_MAX: Record<'3-4' | '5-6', number> = { '3-4': 4, '5-6': 6 };
+
+export function isEnsembleVerb(verb: string | undefined | null): boolean {
+  return !!verb && (ENSEMBLE_VERBS as readonly string[]).includes(verb);
+}
+
+/** 演员声明的实例数：非法值一律按 1 处理（调用方决定是否丢弃并回喂） */
+export function actorInstanceCount(actor: { count?: unknown } | undefined | null): number {
+  const value = Number(actor?.count);
+  if (!Number.isInteger(value) || value < 2 || value > ACTOR_INSTANCE_MAX) return 1;
+  return value;
+}
+
+/**
  * 需要三维演出的动作。为什么单列一层：
  * "沿斜面滑下"和"手掌在某帧拍到球、球再弹起"是连续的三维接触关系，
  * 二维贴图只能表达"角色在移动"，无法表达"身体贴着滑面""掌球同帧接触"。
@@ -229,6 +270,13 @@ export interface InteractionActor {
   /** 屏幕标签：用文案里的叫法，如「小熊」「兔兔」 */
   label: string;
   role: ActorRole;
+  /**
+   * 同形象演员实例数，缺省 1。只有群像动词（ENSEMBLE_VERBS）允许 >1，
+   * 且必须配 quote（旁白里恰好含这个数字的原句）。
+   */
+  count?: number;
+  /** count>1 时的旁白引用：去标点后必须恰好包含一个等于 count 的基数 */
+  quote?: string;
 }
 
 export interface SceneInteraction {
@@ -407,13 +455,32 @@ export function normalizeSceneInteraction(raw: unknown): SceneInteraction | null
   if (!Array.isArray(source.actors) || source.actors.length === 0) return null;
 
   const actors: InteractionActor[] = [];
+  // 一幕最多一个群像主体：多个"三只…"会变成看不清的人群，也让总人数失控。
+  // 第二条群像声明降为 1，由回喂告诉模型该改哪一幕。
+  let ensembleSeen = false;
+  const ensembleAllowed = isEnsembleVerb(verb);
   for (const item of source.actors) {
     if (!item || typeof item !== 'object') continue;
     const entry = item as Record<string, unknown>;
     const id = clean(entry.id).toLowerCase();
     const label = clean(entry.label).slice(0, 12);
     if (!id || !label) continue;
-    actors.push({ id, label, role: normalizeRole(entry.role) });
+    const actor: InteractionActor = { id, label, role: normalizeRole(entry.role) };
+    const count = Number(entry.count);
+    const quote = clean(entry.quote).slice(0, 40);
+    const countValid =
+      count >= 2 &&
+      Number.isInteger(count) &&
+      count <= ACTOR_INSTANCE_MAX &&
+      ensembleAllowed &&
+      !!quote &&
+      !ensembleSeen;
+    if (countValid) {
+      actor.count = count;
+      actor.quote = quote;
+      ensembleSeen = true;
+    }
+    actors.push(actor);
   }
   if (actors.length === 0 || actors.length > 3) return null;
 

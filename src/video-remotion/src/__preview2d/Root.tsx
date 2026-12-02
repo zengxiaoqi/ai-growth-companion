@@ -1,6 +1,6 @@
 import { Composition } from "remotion";
 import { PuppetPreview } from "./PuppetPreview";
-import { WALK_PREVIEW, CLIMB_PREVIEW, SPEAK_PREVIEW, DRIBBLE_PREVIEW, POINT_PREVIEW } from "./fixtures";
+import { WALK_PREVIEW, CLIMB_PREVIEW, SPEAK_PREVIEW, DRIBBLE_PREVIEW, POINT_PREVIEW, ENSEMBLE_PREVIEW } from "./fixtures";
 
 /**
  * 2D 角色预览入口（仅本地抽帧验收用）。
@@ -53,6 +53,15 @@ export const RemotionRoot: React.FC = () => {
         width={1920}
         height={1080}
         defaultProps={{ scene: POINT_PREVIEW, withPointProp: true }}
+      />
+      <Composition
+        id="PuppetEnsemblePreview"
+        component={PuppetPreview}
+        durationInFrames={90}
+        fps={30}
+        width={1920}
+        height={1080}
+        defaultProps={{ scene: ENSEMBLE_PREVIEW }}
       />
     </>
   );

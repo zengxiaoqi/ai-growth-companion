@@ -46,6 +46,7 @@ import {
 } from './video-reliability';
 import { hasThreeMotionCue } from './video/scene-interaction';
 import { dropUnrenderableFigures } from './video/figure-gate';
+import { dropInvalidEnsembles } from './video/ensemble-contract';
 import { assertTopicSpecificScienceFacts, ScienceFactGateError } from './science-fact-guards';
 import { isWorkerActive, markWorkerInactive, onWorkerActivated } from '../../common/instance-guard';
 import { resolveRemotionProjectDir } from './remotion-paths';
@@ -1040,6 +1041,18 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
+    // 群像闸门：count 与旁白数字绑定不成立就摘掉（画面退回单演员），不丢幕。
+    // 与画板同一口径：工具、课程包、缓存分镜、兜底分镜进入渲染前都过这里。
+    const droppedEnsembles = dropInvalidEnsembles(scenes, payload?.ageGroup);
+    if (droppedEnsembles.length) {
+      this.logger.warn(
+        `[enrichPayloadWithStoryboard] dropped ${droppedEnsembles.length} invalid actor count(s): ` +
+          droppedEnsembles
+            .map((item) => `scene-${item.sceneIndex + 1}(${item.reasons.join(',')})`)
+            .join(', '),
+      );
+    }
+
     const enriched = {
       ...payload,
       topic: payload.topic || storyboard.topic,
@@ -1674,6 +1687,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       subjectGaps?: string[];
       templateDropped?: string[];
       figureDropped?: string[];
+      actorCountDropped?: string[];
       droppedActions?: string[];
     }>;
     blockerLayers: Array<{ scene: string; issue: string; candidateLayers: string[] }>;
@@ -1692,6 +1706,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       subjectGaps?: string[];
       templateDropped?: string[];
       figureDropped?: string[];
+      actorCountDropped?: string[];
       droppedActions?: string[];
     }> = [];
     /** 每幕命中了哪些层的信号：blocker 的候选归因，由证据决定，不解析 QA 文本 */
@@ -1750,6 +1765,9 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
             : {}),
           ...(Array.isArray(notes.figureDropped) && notes.figureDropped.length
             ? { figureDropped: notes.figureDropped }
+            : {}),
+          ...(Array.isArray(notes.actorCountDropped) && notes.actorCountDropped.length
+            ? { actorCountDropped: notes.actorCountDropped }
             : {}),
           ...(Array.isArray(notes.droppedActions) && notes.droppedActions.length
             ? { droppedActions: notes.droppedActions }

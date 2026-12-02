@@ -395,3 +395,26 @@ export function duoStations(world: WorldView): [number, number] {
   const center = Math.max(OPEN_VENUE_BOUNDS.minX + half, ladder - 1.15);
   return [center - half, center + half];
 }
+
+/**
+ * 群像（同一形象 N 个演员）的确定性站位：返回相对主角（索引 0）的 x 偏移数组。
+ *
+ * 与双人站位同源：间距由"多个身体要读成一组"决定，有滑梯时整队平移到爬梯
+ * 左侧的空地（队尾也不穿进立柱）。契约里不写坐标，布局只在渲染层算，
+ * 同一份输入每次渲染都一样。
+ */
+const ENSEMBLE_STEP = 0.95;
+
+export function ensembleStations(count: number, world: WorldView): number[] {
+  const n = Math.max(1, Math.min(6, Math.round(Number(count) || 1)));
+  if (n === 1) return [0];
+  // 人越多间距略收：4 个仍是一眼可数的队伍，又不至于贴满整块草地
+  const step = n >= 4 ? 0.85 : ENSEMBLE_STEP;
+  const half = ((n - 1) * step) / 2;
+  const minCenter = OPEN_VENUE_BOUNDS.minX + half + 0.25;
+  const maxCenter = OPEN_VENUE_BOUNDS.maxX - half - 0.25;
+  const ladder = worldLadderX(world);
+  const desired = ladder === null ? 0 : ladder - 1.15 - half;
+  const center = Math.min(maxCenter, Math.max(minCenter, desired));
+  return Array.from({ length: n }, (_, i) => center - half + i * step);
+}

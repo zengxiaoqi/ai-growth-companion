@@ -30,6 +30,7 @@ import type {
   DeclaredSemantics,
   TimeOfDay,
 } from './stage-pure/contract-capabilities';
+import { ACTOR_INSTANCE_MAX, isEnsembleVerb } from './scene-interaction';
 
 export type SceneSetting = { timeOfDay: TimeOfDay };
 
@@ -45,6 +46,8 @@ export type SceneContract = {
   setting?: SceneSetting;
   props: DeclaredProp[];
   track?: ActionTrackContract;
+  /** 本幕是否声明了群像（同形象多个演员）。空/老分镜为 undefined */
+  ensemble?: boolean;
   /** 归一化时发现的问题（字段被丢弃/改写的原因） */
   problems: ContractProblem[];
 };
@@ -112,6 +115,52 @@ function rawTrackOf(rawScene: Record<string, any>): unknown {
   return undefined;
 }
 
+/**
+ * 一幕后所有写演员的地方，连同"这些演员在演什么动词"：
+ *  - performance.actors 是共享表，动作各自继承，所以按整组动作的动词判定；
+ *  - performance.actions[].actors 与 interaction.actors 只看自己那一项。
+ *
+ * 群像校验、数字绑定、契约归一化都要按同一口径读演员，否则同一份声明
+ * 在三处被理解成三种东西。
+ */
+export function rawActorLists(
+  rawScene: Record<string, any>,
+): Array<{ actors: unknown[]; verbs: string[] }> {
+  const lists: Array<{ actors: unknown[]; verbs: string[] }> = [];
+  const performance = asRecord(rawScene.performance);
+  if (performance) {
+    const actions = Array.isArray(performance.actions)
+      ? performance.actions.map((item) => asRecord(item)).filter((item): item is Record<string, any> => !!item)
+      : [];
+    const shared = Array.isArray(performance.actors) ? (performance.actors as unknown[]) : [];
+    const actionVerbs = actions.map((action) => textOf(action.verb).toLowerCase()).filter(Boolean);
+    if (shared.length && actionVerbs.length) lists.push({ actors: shared, verbs: actionVerbs });
+    for (const action of actions) {
+      const actors = Array.isArray(action.actors) ? (action.actors as unknown[]) : [];
+      if (actors.length) lists.push({ actors, verbs: [textOf(action.verb).toLowerCase()] });
+    }
+  }
+  const interaction = asRecord(rawScene.interaction);
+  if (interaction && Array.isArray(interaction.actors)) {
+    lists.push({
+      actors: interaction.actors as unknown[],
+      verbs: [textOf(interaction.verb).toLowerCase()],
+    });
+  }
+  return lists;
+}
+
+/** 本幕是否有**可兑现**的群像声明（整数实例数、群像动词、单个形象） */
+export function hasRawEnsemble(rawScene: Record<string, any>): boolean {
+  return rawActorLists(rawScene).some((list) => {
+    if (!list.verbs.length || !list.verbs.every(isEnsembleVerb)) return false;
+    return list.actors.some((item) => {
+      const count = Number(asRecord(item)?.count);
+      return Number.isInteger(count) && count >= 2 && count <= ACTOR_INSTANCE_MAX;
+    });
+  });
+}
+
 export function normalizeSceneContract(rawScene: unknown): SceneContract {
   const scene = asRecord(rawScene) || {};
   const problems: ContractProblem[] = [];
@@ -122,7 +171,13 @@ export function normalizeSceneContract(rawScene: unknown): SceneContract {
   const { props, problems: propProblems } = normalizeDeclaredPropsWithProblems(scene.props);
   problems.push(...propProblems);
   const track = normalizeTrack(rawTrackOf(scene), problems);
-  return { ...(setting ? { setting } : {}), props, ...(track ? { track } : {}), problems };
+  return {
+    ...(setting ? { setting } : {}),
+    props,
+    ...(track ? { track } : {}),
+    ...(hasRawEnsemble(scene) ? { ensemble: true } : {}),
+    problems,
+  };
 }
 
 /** 声明了哪些需要渲染器兑现的语义（空 = 老分镜，不参与能力仲裁） */
@@ -145,6 +200,7 @@ export function declaredSemanticsOf(contract: SceneContract): DeclaredSemantics 
     ...(count ? { count } : {}),
     ...(parts ? { parts } : {}),
     ...(contract.track ? { track: true } : {}),
+    ...(contract.ensemble ? { ensemble: true } : {}),
   };
 }
 
@@ -251,6 +307,7 @@ type QuoteInterval = { start: number; end: number; binding: Binding };
 
 function collectBindings(
   contract: SceneContract,
+  rawScene: Record<string, any>,
   templateId: string | undefined,
   params: Record<string, any> | undefined,
 ): Binding[] {
@@ -264,6 +321,28 @@ function collectBindings(
     }
     if (prop.state?.kind === 'split') {
       bindings.push({ dimension: 'pieces', value: prop.state.pieces, quote: prop.quote || '', propId: prop.id, label: prop.label });
+    }
+  }
+  // 演员群像同样是数量声明：反向核对（旁白数字必须被某条 quote 覆盖）要认得它，
+  // 否则"三只小兔"会被 v2 当成没绑定的数字，把合法群像判成问题。
+  const seen = new Set<string>();
+  for (const list of rawActorLists(rawScene)) {
+    if (!list.verbs.length || !list.verbs.every(isEnsembleVerb)) continue;
+    for (const item of list.actors) {
+      const entry = asRecord(item);
+      const count = Number(entry?.count);
+      const quote = textOf(entry?.quote);
+      // 缺 quote 由群像审计回喂（它知道演员名），这里不重复报
+      if (!quote || !Number.isInteger(count) || count < 2 || count > ACTOR_INSTANCE_MAX) continue;
+      const key = `${count}|${quote}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      bindings.push({
+        dimension: 'actor-count',
+        value: count,
+        quote,
+        label: textOf(entry?.label) || textOf(entry?.id),
+      });
     }
   }
   // 只有渲染能力真的把 count 当数量的模板才走绑定检查：action.recap 之类也有
@@ -320,6 +399,21 @@ function sequenceValues(tokens: NumberToken[]): number[] | null {
   return values.every((value): value is number => value !== null) ? values : null;
 }
 
+/**
+ * quote 是否把旁白里的这个数绑住：quote 是旁白片段，且区间内只有一个基数
+ * 等于 value（或是一串在该 value 上的数列）。演员群像与道具 count 共用这条判据。
+ */
+export function quoteBindsNumber(narration: string, quote: string, value: number): boolean {
+  const range = quoteRange(narration, quote);
+  if (!range) return false;
+  const tokens = scanNumbers(narration).filter(
+    (token) => token.start >= range.start && token.end <= range.end,
+  );
+  const sequence = sequenceValues(tokens);
+  if (sequence) return sequence.includes(value);
+  return tokens.length === 1 && tokens[0].value === value;
+}
+
 export type ContractAudit = {
   contract: SceneContract;
   semantics: DeclaredSemantics;
@@ -343,7 +437,7 @@ export function auditSceneContract(
   const problems: ContractProblem[] = [...contract.problems];
   const hints: string[] = [];
   const intervals: QuoteInterval[] = [];
-  const bindings = collectBindings(contract, templateId, params);
+  const bindings = collectBindings(contract, asRecord(rawScene) || {}, templateId, params);
 
   for (const binding of bindings) {
     if (!binding.quote) {

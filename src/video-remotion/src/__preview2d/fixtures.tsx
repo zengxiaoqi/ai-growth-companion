@@ -29,8 +29,23 @@ export const WALK_PREVIEW: Puppet2DScene = {
   label: "小熊",
 };
 
-export const CLIMB_PREVIEW: Puppet2DScene = {
-  motion: "climb",
+/**
+ * 群像：三只小熊一起走进场地。
+ * 验收要看的不是"画了三个"（那用复制粘贴也能做到），而是：
+ * 队形不越出场地、不压标题带、主角色仍可辨识、错峰到同一帧不重影。
+ */
+export const ENSEMBLE_PREVIEW: Puppet2DScene = {
+  motion: "walk",
+  rig: BEAR,
+  start: [-1.9, 0.66, 0],
+  end: [0.5, 0.66, 0],
+  durationFrames: 90,
+  accent: "#4d96ff",
+  label: "小熊",
+  ensemble: { count: 3 },
+};
+
+export const CLIMB_PREVIEW: Puppet2DScene = {  motion: "climb",
   rig: BEAR,
   start: [-0.55, 0.66, 0],
   end: [-0.55, 1.5, 0],

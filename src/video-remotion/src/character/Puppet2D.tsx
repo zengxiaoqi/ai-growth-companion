@@ -43,7 +43,7 @@ import {
 } from './stage-layout';
 import { LADDER, actorHeadTop, ladderBounds, ladderTopY, slideBounds } from './setpiece';
 import { WorldLayer } from './WorldLayer';
-import { cameraForWorld, duoStations, normalizeWorld, worldLadderX } from './world';
+import { cameraForWorld, duoStations, ensembleStations, normalizeWorld, worldLadderX } from './world';
 
 /* ------------------------------------------------------------------ *
  * 取景
@@ -159,6 +159,12 @@ export type Puppet2DScene = {
   setpiece?: string;
   /** 同场的第二个角色（双人幕）。缺省时这个文件的行为与只有一个人时完全一致 */
   coStar?: PuppetCoStar;
+  /**
+   * 群像：同一形象的多个演员（契约 actors[].count>1）。
+   * 站位由渲染层算（world.ensembleStations），契约里不写坐标；
+   * 与双人幕互斥——有 coStar 时群像不生效，接触关系优先。
+   */
+  ensemble?: { count: number };
   /** 手里的道具（递给 / 一起抬）。位置由两个角色的手算出来 */
   carry?: PuppetCarry;
 };
@@ -923,6 +929,22 @@ export const Puppet2D: React.FC<{ scene: Puppet2DScene; frame: number }> = ({ sc
   }
 
   /**
+   * 群像站位：同一形象的 N 个演员各占一席。主角（索引 0）仍是相机与道具的
+   * 锚点；同伴只平移 x，动作与原主角同一条播放表（错帧由渲染时错开）。
+   * 有双人副角色时群像不生效——"两个不同角色之间的接触"优先于"多画几个"。
+   */
+  const ensembleCount =
+    !coSpec && scene.ensemble
+      ? Math.max(1, Math.min(4, Math.round(Number(scene.ensemble.count) || 1)))
+      : 1;
+  const ensembleOffsets = ensembleCount > 1
+    ? ensembleStations(ensembleCount, world ?? { venue: 'meadow' })
+    : null;
+  if (ensembleOffsets) {
+    for (const slice of mainPlan) slice.carry[0] += ensembleOffsets[0];
+  }
+
+  /**
    * 场地与"梯子落点"。
    *
    * 有了世界之后，爬梯的横向落点不再由动作注册表单独决定：梯子长在滑梯上，
@@ -942,6 +964,20 @@ export const Puppet2D: React.FC<{ scene: Puppet2DScene; frame: number }> = ({ sc
 
   const main = playAt(mainPlan, frame);
   const co = coPlan ? playAt(coPlan, frame) : null;
+  /**
+   * 同伴演员：同一份播放表，帧错开几帧（只依赖索引，确定性），站位差来自
+   * ensembleOffsets。这样"三只小兔一起走过来"是一队人，而不是三张复制的图。
+   */
+  const ensemblePoses: Pose[] = ensembleOffsets
+    ? ensembleOffsets.slice(1).map((offset, i) => {
+        const delta = offset - ensembleOffsets[0];
+        const shifted = playAt(mainPlan, Math.max(0, frame - (i + 1) * 5));
+        return {
+          ...shifted.pose,
+          root: [shifted.pose.root[0] + delta, shifted.pose.root[1], shifted.pose.root[2]],
+        };
+      })
+    : [];
   const pose = main.pose;
   const activeMotion: MotionOp = main.active.motion;
   const root = pose.root;
@@ -1005,14 +1041,27 @@ export const Puppet2D: React.FC<{ scene: Puppet2DScene; frame: number }> = ({ sc
   );
 
   /** 两个人 + 道具 + 正在使用的装置，全都进焦点盒：谁都不能被裁 */
+  const mainPlanBox = planBounds(mainPlan, Math.max(1, mainScale));
   const actorBox = unionAll(
     [
-      planBounds(mainPlan, Math.max(1, mainScale)),
+      mainPlanBox,
+      ...(ensembleOffsets
+        ? ensembleOffsets.slice(1).map((offset) => {
+            const delta = offset - ensembleOffsets[0];
+            return {
+              ...mainPlanBox,
+              minX: mainPlanBox.minX + delta,
+              maxX: mainPlanBox.maxX + delta,
+            };
+          })
+        : []),
       ...(coPlan ? [planBounds(coPlan, Math.max(1, coScale))] : []),
     ],
   );
 
-  const shot = scene.shot ?? (coSpec ? 'medium' : shotForMotion(climb ? 'climb' : activeMotion));
+  const shot =
+    scene.shot ??
+    (coSpec ? 'medium' : ensembleCount >= 3 ? 'wide' : shotForMotion(climb ? 'climb' : activeMotion));
 
   /**
    * 这一幕要装进画面的东西：角色轨迹 + 道具 + （如果这一幕在用滑梯）整座滑梯。
@@ -1172,6 +1221,21 @@ export const Puppet2D: React.FC<{ scene: Puppet2DScene; frame: number }> = ({ sc
             s={ppu}
           />
         ) : null}
+
+        {/* 群像同伴先画：主角压在最上面，名条与气泡仍只属于主角 */}
+        {ensemblePoses.map((companion, i) => (
+          <Figure2D
+            key={`ensemble-${i}`}
+            rig={mainRig}
+            pose={companion}
+            facing={facing}
+            camera={camera}
+            scale={mainScale}
+            accent={accent}
+            dribble={null}
+            dim={0.98}
+          />
+        ))}
 
         {/* 第二个人先画：双人幕的主角色是"接受动作"的那一侧，压在上面更清楚 */}
         {co && coRig ? (

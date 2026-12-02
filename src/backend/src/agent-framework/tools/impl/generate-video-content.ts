@@ -30,9 +30,11 @@ import { closeSubjectGaps } from '../../../modules/learning/video/subject-gap-re
 import {
   action3dPropViolations,
   droppedPerformanceVerbs,
+  ENSEMBLE_VERBS,
   SOLO_VERBS,
   TERMINAL_VERBS,
 } from '../../../modules/learning/video/scene-interaction';
+import { dropInvalidEnsembles, ensembleViolations } from '../../../modules/learning/video/ensemble-contract';
 import {
   SCENE_CONTRACT_PROMPT,
 } from '../../../modules/learning/video/scene-contract-prompt';
@@ -312,16 +314,19 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
         const audit = this.auditNarrationCoverage(storyboard);
         const coverage = this.auditContractCoverage(storyboard);
         const staging = this.auditStageProps(storyboard);
+        const ensemble = this.auditEnsembles(storyboard, ageGroup);
         if (
           audit.missingCount === 0 &&
           audit.crowdedCount === 0 &&
           coverage.problems === 0 &&
-          staging.length === 0
+          staging.length === 0 &&
+          ensemble.length === 0
         ) {
           this.logger.log(
             `Generated storyboard for "${topic}": ${storyboard.scenes.length} scenes`,
           );
           await this.closeSubjectGapsOnce(storyboard, ageGroup, deadlineAt);
+          dropInvalidEnsembles(storyboard.scenes, ageGroup);
           return this.ok(storyboard);
         }
         // 画面节点没被旁白念到 = 孩子看见一个没讲过的概念；一屏塞太多概念 = 旁白只能连报；
@@ -331,7 +336,7 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
         // 留优按"缺几个节点 + 几个屏过密 + 几条契约问题"合计比，不按"几个场景有问题"：两份都是
         // 2 个场景有问题时，一份缺 2 个节点、一份缺 6 个，按场景数比不出来，会把更差的留下来。
         const score =
-          audit.missingCount + audit.crowdedCount + coverage.problems + staging.length;
+          audit.missingCount + audit.crowdedCount + coverage.problems + staging.length + ensemble.length;
         // 模板被丢只回喂、不计分：丢弃后落在推导舞台上，它兑现全部契约语义，
         // 不一定是缺陷；计分会让几乎每份分镜都多掷一轮（实测每轮 3-4 次丢弃）。
         // 主要手段是提示词里的能力标注（buildTemplatePromptContext），这里只让模型知道丢了什么。
@@ -339,6 +344,7 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
           ...audit.issues,
           ...coverage.issues,
           ...staging.slice(0, 2),
+          ...ensemble.slice(0, 2),
           ...templateDrops.slice(0, 2),
         ];
         if (!best || score < best.score) {
@@ -358,6 +364,7 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
           `(best of ${failures.length}, ${best.missing} node(s) unspoken, score ${best.score}): ${best.mismatches.join(' | ')}`,
       );
       await this.closeSubjectGapsOnce(best.storyboard, ageGroup, deadlineAt);
+      dropInvalidEnsembles(best.storyboard.scenes, ageGroup);
       return this.ok(best.storyboard);
     }
 
@@ -405,7 +412,7 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
       "props": "array of 0-3 (先声明、再引用：这里写过的名字，performance.actions[].propId 才能引用。例：[{"name":"洒水壶","place":"hand","heightRatio":0.22}]。name 用孩子听得懂的具体名词，≤12字；heightRatio 占角色身高的比例（不写按 0.35）；place: hand=拿在手里 / floor=放在地上 / worn=穿在身上 / on=放在某物上 / in=在某物里；place=on/in 时必须写 anchor（承载道具名）；affords: surface/container/canopy/page/@sky；state: split(pieces 2-8) / open(shows) / empty(contents) / full(contents)；count 1-10；parts 1-10；只要写了 count/pieces/parts 就必须写 quote——本幕旁白里的原文片段，且恰好含这个数。组合：split 不与 count 同用；anchor 优先于 holder；worn 不与 anchor/state 同用；anchor 只允许一层；shows/contents 各占一个道具名额)",
       "track": "object|null (仅编号轨道用：{ cells: [1-12个字符串], runner?: 主体名, path?: 索引数组, highlight?: 索引数组, quote: 旁白原文片段 }；cells.length 不是数量声明)",
       "performance": "object|null (这一幕角色真的在动时才填，否则省略。让画面演出动作，不是只把角色摆着)",
-      "performance.actors": "array of 1-3 { id, label, role }，只写一次，后续 action 继承。id 用具体名词的英文小写(bear/rabbit/tiger); label 用旁白里的中文叫法(小熊/小兔); role 按动词: handover→giver+receiver, lift-together→helper+helper, speak→speaker+target, 其余→helper",
+      "performance.actors": "array of 1-3 { id, label, role, count?, quote? }，只写一次，后续 action 继承。id 用具体名词的英文小写(bear/rabbit/tiger); label 用旁白里的中文叫法(小熊/小兔); role 按动词: handover→giver+receiver, lift-together→helper+helper, speak→speaker+target, 其余→helper。count/quote 只用于群像：同一形象画多个（如三只小兔），见下方 Ensemble 规则",
       "performance.actions": "array of 1-3 动作, 按时间先后排列（最多 3 个）。这是'一幕多动作'的载体: '走过去→指着滑梯→说一句话' 写在同一幕的 3 个 action 里, 不要拆成三幕",
       "performance.actions[].verb": "walk | climb | point | speak | cheer | sit | hold | slide | dribble | handover | lift-together（${SOLO_VERBS.join('/')} 必须是这一幕唯一的动作，同幕其它动作不会播放；${TERMINAL_VERBS.join('/')} 只能放在最后一个: 结束时角色已在高处）",
       "performance.actions[].propId": "string (可选, 指向本幕 props[].name 里的一个名字, 或内置道具英文 id: slide | ball —— 只有这两个是三维舞台的模型名; slide 动词必须配 slide, dribble 必须配 ball)",
@@ -516,6 +523,17 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
       '  not merely the first one mentioned. Set speech only to words a character actually says—',
       '  never put teaching prompts like "小熊手里有什么？" into speech.',
       '- Do not also fill the legacy "interaction" field: it is only read when "performance" is absent.',
+      '',
+      '## Ensemble (same character, several instances):',
+      `- When the narration counts copies of ONE character ("三只小兔""两只小熊"), set count on that`,
+      `  actor only: 2-4. All verbs of the scene must be one of ${ENSEMBLE_VERBS.join(' / ')} — do NOT`,
+      '  use ensemble for handover / lift-together / point / climb / slide / dribble.',
+      '- count MUST be bound by a "quote": the exact narration fragment that contains that number',
+      '  (e.g. narration "森林里来了三只小兔" -> count 3, quote "三只小兔"). A number elsewhere in',
+      '  the narration does not count.',
+      '- At most one actor per scene may carry count; other actors stay single.',
+      '- Never invent extra actors to express a quantity — one actor with count is the contract.',
+      '- If the scene cannot bind the number, leave count out; the renderer draws one actor.',
       '',
       '## Narrative Arc:',
       `- Scene 1: intro (引入主题，激发兴趣)`,
@@ -828,6 +846,27 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
       }
     }
     return { issues, problems };
+  }
+
+  /**
+   * 群像声明（actors[].count/quote）的问题码，回喂给分镜模型。
+   * 与道具数量一样属于"声明必须被旁白数字绑定"，但不致命：
+   * 重试用尽后由 dropInvalidEnsembles 摘掉 count，画面退回单演员。
+   */
+  private auditEnsembles(storyboard: VideoStoryboard, ageGroup: AgeGroup): string[] {
+    const issues: string[] = [];
+    for (const scene of storyboard.scenes) {
+      const violations = ensembleViolations(
+        scene as unknown as Record<string, any>,
+        scene.narration,
+        ageGroup,
+      );
+      for (const violation of violations) {
+        if (issues.length >= 2) break;
+        issues.push(`scene「${scene.title}」 ${violation}`);
+      }
+    }
+    return issues;
   }
 
   private sanitizeScene(

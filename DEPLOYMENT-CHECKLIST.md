@@ -231,14 +231,16 @@ npm install
 ## 4. Flutter SDK (仅移动端/Flutter Web)
 
 ```bash
-# 安装 Flutter SDK
+# 安装 Flutter SDK（仓库锁定的 pubspec.lock 要求 Flutter >=3.47 / Dart >=3.13）
 git clone https://github.com/flutter/flutter.git ~/flutter
 export PATH="$HOME/flutter/bin:$PATH"
 # 永久写入 ~/.bashrc
 
-# 中国镜像 (必须)
-export PUB_HOSTED_URL=https://pub.flutter-io.cn
-export FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn
+# 包来源：仓库提交的 pubspec.lock 锁定为 https://pub.dev。
+# 如需走国内镜像，设置下面两行会让 flutter pub get 重写锁文件里的来源 URL——
+# 属于本地环境调整，不要提交这一步产生的 pubspec.lock 变化。
+# export PUB_HOSTED_URL=https://pub.flutter-io.cn
+# export FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn
 
 # 构建 Flutter Web
 cd src/frontend
@@ -248,11 +250,11 @@ flutter build web
 
 | # | 依赖 | 检验命令 | 期望输出 | 备注 |
 |---|------|---------|---------|------|
-| 4.1 | Flutter SDK | `~/flutter/bin/flutter --version` | `3.41+` | |
+| 4.1 | Flutter SDK | `~/flutter/bin/flutter --version` | `3.47+` | 锁文件要求 Dart >=3.13 |
 | 4.2 | Flutter Web构建 | `ls src/frontend/build/web/index.html` | 文件存在 | `flutter build web` |
 | 4.3 | JDK 17 | `ls /usr/lib/jvm/java-17-openjdk-amd64` | 目录存在 | Android构建需要 |
 | 4.4 | Android SDK | `ls ~/android-sdk/` | 目录存在 | 仅APK构建需要 |
-| 4.5 | Flutter镜像变量 | `echo $PUB_HOSTED_URL` | `https://pub.flutter-io.cn` | 中国网络必须 |
+| 4.5 | Flutter镜像变量 | `echo $PUB_HOSTED_URL` | 未设置（使用 pub.dev） | 可选；设置镜像会重写锁文件来源 URL，勿提交 |
 
 > **Flutter Web CDN缓存破坏**: 构建后须双重版本化:  
 > 1. 重命名 `main.dart.js` → `main.dart.v{timestamp}.js`  

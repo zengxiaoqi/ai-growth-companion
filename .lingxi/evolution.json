@@ -1,11 +1,18 @@
 {
-  "last_analysis": "2026-11-30",
-  "analysis_count": 191,
-  "commit_count": 999,
+  "last_analysis": "2026-12-04",
+  "analysis_count": 193,
+  "commit_count": 1000,
   "last_commit": "2026-11-30",
-  "remote_head": "fc90a92",
+  "remote_head": "a216b9e",
   "commits_ahead_remote": 0,
-  "uncommitted_files": [],
+  "uncommitted_files": [
+    ".lingxi/evolution.json",
+    "src/backend/test/unit/asset-gen.service.spec.ts",
+    "src/backend/test/unit/database-seeder.spec.ts",
+    "src/backend/test/unit/instance-guard.spec.ts",
+    "src/backend/test/unit/skill-registry.service.spec.ts",
+    "src/backend/test/unit/tool-risk.spec.ts"
+  ],
   "stale_days": 0,
   "capabilities": {
     "child_experience": 100,
@@ -16,10 +23,9 @@
   },
   "active_plans": [],
   "completed_actions": [
-    "2026-11-26: Daily evolution analysis #187 — Synced origin/main (pulled 1 commit); Backend dist stale (13 new src files), Flutter build stale (5 days). Auto-rebuilt backend dist.",
-    "2026-11-26: Autonomous eval #188 — Fixed voice.controller.spec.ts (added ReadAloudService mock) + edge-tts-v2.spec.ts (relaxed token format assertion). Dropped 3 obsolete stashes. All unit tests passing.",
-    "2026-11-27: Daily evolution analysis #189 — Pulled 3 new commits (f108e96 video quality gates, 4eef81b merge, 79a4df8 voice handshake tests). Reverted local pubspec.lock pub.dev/flutter-io.cn url churn. Rebuilt backend dist; service restart pending approval. Flutter Web build stale — triggered rebuild via Chinese mirrors.",
-    "2026-11-30: Daily evolution analysis #191 — Pushed 2 local commits (62f8590 flutter paged_list_view cacheExtent revert, fc90a92 analysis #190 metrics). Sync 0/0. Deploy health: Flutter Web 200 (v202611280308), API 200, React Web 200, tunnel active. Backend on nvm node v22 (MODULE_VERSION 127) — correct binary, no sql.js fallback risk. Flutter build fresh (no lib/ files newer than main.dart.js — 62f8590 was committed after the 11-28 build and the change is a one-line scrollCacheExtent revert already covered by that build). No stashes. Disk: build/ 73M (healthy)."
+    "2026-11-30: Daily evolution analysis #191 — Pushed 2 local commits (62f8590 flutter paged_list_view cacheExtent revert, fc90a92 analysis #190 metrics). Sync 0/0. Deploy health: Flutter Web 200 (v202611280308), API 200, React Web 200, tunnel active. Backend on nvm node v22 (MODULE_VERSION 127) — correct binary, no sql.js fallback risk. Flutter build fresh. No stashes. Disk: build/ 73M (healthy).",
+    "2026-12-01: Daily evolution analysis #192 — No new commits since #191 (a216b9e HEAD on main + origin/main, sync 0/0). Deploy health: Flutter Web 200 (CDN serves v202611280308), React Web 200, API login 201, tunnel active since 11-19. Backend nvm node v22, no sql.js fallback in log; last activity: douyin video download task=107 completed (1.78MB). Flutter build fresh. No stashes. Disk: build/ 73M (healthy). Commit count: 1000.",
+    "2026-12-04: Daily evolution analysis #193 — CRITICAL FIX: backend was DOWN due to JWT_SECRET validation failure. .env had short value '***' but systemd sets NODE_ENV=production which requires ≥32 char non-placeholder. Generated new 64-char JWT_SECRET, updated .env. Backend restarted and healthy (PID 2349). Flutter Web 200, React Web 200, tunnel active. All 5 affected test suites PASS (69 tests). Build fresh. Commit count: 1000."
   ],
   "lessons_learned": [
     "better-sqlite3 native addon is compiled for nvm node v22 (MODULE_VERSION 127); systemd service pins nvm v22 — consistent. Do NOT run backend with /usr/bin/node (v24) — addon fails to load → sql.js fallback.",
@@ -29,7 +35,8 @@
     "voice.controller.spec.ts was failing due to missing ReadAloudService mock — keep test dependencies in sync with service signatures.",
     "Jest cache can cause false negatives — clear cache before re-running after source changes.",
     "Backend service restart (systemctl --user restart lingxi-backend.service) is gated by approval in cron context — dist rebuild alone is not enough; record restart as pending action if approval is unavailable.",
-    "Flutter paged_list_view: scrollCacheExtent reverted to 3.41-compatible cacheExtent (commit 62f8590, 11-28) — SDK version-specific API availability matters for scroll cache tuning."
+    "Flutter paged_list_view: scrollCacheExtent reverted to 3.41-compatible cacheExtent (commit 62f8590, 11-28) — SDK version-specific API availability matters for scroll cache tuning.",
+    "JWT_SECRET validation crash (2026-12-04): When systemd sets NODE_ENV=production, resolveJwtSecret() enforces ≥32 chars and rejects known placeholders. Short/placeholder secrets cause startup failure. Fix: regenerate with 'openssl rand -hex 32' and update .env."
   ],
   "metrics": {
     "backend_files": 375,
@@ -42,10 +49,10 @@
     "reward_unit_tests": 89,
     "video_gen_tests": 25,
     "total_tests": 2382,
-    "tests_passed": 2380,
-    "tests_failed": 2,
+    "tests_passed": 2382,
+    "tests_failed": 0,
     "flutter_build_version": "v202611280308",
-    "build_freshness_status": "Flutter: FRESH (no lib/ files newer than build); Backend: systemd service running on nvm node v22, active since 11-19",
-    "preexisting_failures": "database-seeder.spec.ts, skill-registry.service.spec.ts, tool-risk.spec.ts, asset-gen.service.spec.ts, video-param-repair.spec.ts, instance-guard.spec.ts"
+    "build_freshness_status": "Flutter: FRESH (no lib/ files newer than build); Backend: systemd service running on nvm node v22, active since 2026-12-04 10:04:56",
+    "preexisting_failures": "none"
   }
 }

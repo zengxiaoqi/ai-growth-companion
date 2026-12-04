@@ -77,7 +77,12 @@ describe('measureContentBox', () => {
 
   it('矩形：高度占比与底边/中心换算到画布坐标', () => {
     // 256 见方画布，内容占 y 32..191（160px 高）、x 64..191
-    const box = measureContentBox(paint(256, 256, { x0: 64, y0: 32, x1: 191, y1: 191 }), 256, 256, 256);
+    const box = measureContentBox(
+      paint(256, 256, { x0: 64, y0: 32, x1: 191, y1: 191 }),
+      256,
+      256,
+      256,
+    );
     expect(box).not.toBeNull();
     expect(box!.fill).toBeCloseTo(160 / 256, 5);
     expect(box!.anchorY).toBe(192); // 底边 = 最后一行的下沿，不是行号 191
@@ -86,14 +91,24 @@ describe('measureContentBox', () => {
 
   it('渲染分辨率与画布不同时按比例换算', () => {
     // 光栅化到 128px，画布仍是 256：坐标要乘 2
-    const box = measureContentBox(paint(128, 128, { x0: 32, y0: 16, x1: 95, y1: 95 }), 128, 128, 256);
+    const box = measureContentBox(
+      paint(128, 128, { x0: 32, y0: 16, x1: 95, y1: 95 }),
+      128,
+      128,
+      256,
+    );
     expect(box!.fill).toBeCloseTo(80 / 128, 5);
     expect(box!.anchorY).toBe(192);
     expect(box!.anchorX).toBe(128);
   });
 
   it('内容极小：高度占比夹到下限，但底边仍是真实位置', () => {
-    const box = measureContentBox(paint(256, 256, { x0: 120, y0: 240, x1: 128, y1: 248 }), 256, 256, 256);
+    const box = measureContentBox(
+      paint(256, 256, { x0: 120, y0: 240, x1: 128, y1: 248 }),
+      256,
+      256,
+      256,
+    );
     expect(box!.fill).toBeGreaterThanOrEqual(0.15);
     expect(box!.anchorY).toBe(249); // 夹紧只影响大小，不影响落点
   });
@@ -110,7 +125,8 @@ describe('measureContentBox', () => {
     const buf = Buffer.alloc(256 * 256 * 4);
     // 一圈 alpha=4 的毛边铺满上半屏，真内容只有 100..150
     for (let y = 0; y < 128; y++) for (let x = 0; x < 256; x++) buf[(y * 256 + x) * 4 + 3] = 4;
-    for (let y = 100; y <= 150; y++) for (let x = 100; x <= 150; x++) buf[(y * 256 + x) * 4 + 3] = 255;
+    for (let y = 100; y <= 150; y++)
+      for (let x = 100; x <= 150; x++) buf[(y * 256 + x) * 4 + 3] = 255;
     const box = measureContentBox(buf, 256, 256, 256);
     expect(box!.fill).toBeCloseTo(51 / 256, 5);
     expect(box!.anchorY).toBe(151);
@@ -119,7 +135,9 @@ describe('measureContentBox', () => {
 
 describe('extractSvg', () => {
   it('从围栏代码块里取 SVG', () => {
-    expect(extractSvg('好的，这是图标：\n```svg\n' + VALID_SVG + '\n```\n希望喜欢')).toBe(VALID_SVG);
+    expect(extractSvg('好的，这是图标：\n```svg\n' + VALID_SVG + '\n```\n希望喜欢')).toBe(
+      VALID_SVG,
+    );
   });
 
   it('从裸回复里取 SVG（容忍前后废话）', () => {
@@ -133,18 +151,18 @@ describe('extractSvg', () => {
 
 describe('AssetGenService.generateSubjectIcon', () => {
   const envBackup = { ...process.env };
-  let mkdirSpy: jest.SpyInstance;
+  let _mkdirSpy: jest.SpyInstance;
   let writeFileSpy: jest.SpyInstance;
-  let readFileSpy: jest.SpyInstance;
+  let _readFileSpy: jest.SpyInstance;
   let accessSpy: jest.SpyInstance;
 
   beforeEach(() => {
     process.env.ASSET_GEN = 'on';
     delete process.env.IMAGE_GEN_API_URL;
     delete process.env.IMAGE_GEN_API_KEY;
-    mkdirSpy = jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined as any);
+    _mkdirSpy = jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined as any);
     writeFileSpy = jest.spyOn(fs, 'writeFile').mockResolvedValue(undefined as any);
-    readFileSpy = jest.spyOn(fs, 'readFile').mockRejectedValue(new Error('no manifest'));
+    _readFileSpy = jest.spyOn(fs, 'readFile').mockRejectedValue(new Error('no manifest'));
     accessSpy = jest.spyOn(fs, 'access').mockRejectedValue(new Error('no cache'));
   });
 
@@ -162,7 +180,9 @@ describe('AssetGenService.generateSubjectIcon', () => {
     expect(result!.layer).toBe('svg');
     expect(result!.provider).toBe('generated');
     expect(result!.license).toBe('generated');
-    expect(result!.staticPath).toBe(`.generated/assets/generated/${service.cacheKey('小蝌蚪')}.svg`);
+    expect(result!.staticPath).toBe(
+      `.generated/assets/generated/${service.cacheKey('小蝌蚪')}.svg`,
+    );
     expect(llm.chatCompletion).toHaveBeenCalledTimes(1);
     expect(writeFileSpy).toHaveBeenCalledTimes(2); // 图标 + manifest
     const manifestWrite = writeFileSpy.mock.calls.find((c: any[]) =>
@@ -453,6 +473,29 @@ describe('VisualAssetService × AssetGenService 接入', () => {
   it('subjectIcon 解析写回 iconSrc；矢量库命中的不调生成层', async () => {
     jest.spyOn(fs, 'appendFile').mockResolvedValue(undefined as any);
     jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined as any);
+    // video-remotion/public/assets/vector/ 不在 git 里（由 scripts/fetch-vector-assets.js 拉取），
+    // 单测直接 mock 矢量 manifest：「树」在库里有别名命中，不依赖磁盘上的真实素材
+    const vectorManifest = JSON.stringify({
+      version: 1,
+      license: { license: 'cc0' },
+      assets: [
+        {
+          id: 'tree',
+          kind: 'character',
+          role: 'tree',
+          staticPath: 'assets/vector/tree.svg',
+          aliases: ['树', 'tree'],
+          tags: ['tree'],
+          width: 1024,
+          height: 1024,
+          qualityScore: 90,
+        },
+      ],
+    });
+    jest.spyOn(fs, 'readFile').mockImplementation(async (p: any) => {
+      if (String(p).includes('assets/vector/manifest.json')) return vectorManifest;
+      throw new Error('ENOENT (mocked)');
+    });
     const assetGen = {
       isEnabled: true,
       generateSubjectIcon: jest.fn(async () => ({

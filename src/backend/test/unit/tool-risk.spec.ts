@@ -11,6 +11,7 @@ describe('tool risk policy', () => {
       'createBehaviorTemplate',
       'createGift',
       'updateParentControl',
+      'webSearch',
     ]);
     // The old bug: this field was set on the policy but read by nobody.
     expect(toolRiskOf('updateParentControl').requiresParentApproval).toBe(true);

@@ -988,6 +988,9 @@ export function ensureTeachingWhiteboards(pack: Record<string, any>): Record<str
   const scenes = Array.isArray(pack.visualStory?.scenes) ? pack.visualStory.scenes : [];
   const shots = Array.isArray(pack.videoLesson?.shots) ? pack.videoLesson.shots : [];
   if (scenes.length === 0 && shots.length === 0) return pack;
+  // 显式声明三维动作的课程由 Blender 接管，白板归一化会改写旁白和场景字段，
+  // 把 interaction.action3d 丢掉，导致资格判定看不到可渲染的 3D 幕。
+  if ([...scenes, ...shots].some((scene) => scene?.interaction?.action3d)) return pack;
 
   const aligned = alignScenesAndShots(scenes, shots);
   // 白板/回顾卡会改写旁白；改写前的旁白用来判定哪些幕的画面声明已经失效

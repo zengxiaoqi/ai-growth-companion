@@ -303,6 +303,40 @@ describe('teaching whiteboards', () => {
     expect(ensureTeachingWhiteboards(empty)).toBe(empty);
   });
 
+  it('keeps explicit action3d scenes intact for the blender planner', () => {
+    const source = {
+      topic: '植物生长',
+      domain: 'science',
+      visualStory: {
+        scenes: [
+          {
+            id: 'scene-1',
+            narration: '把种子种进花盆，浇浇水，看它发芽、长高。',
+            interaction: {
+              verb: 'grow',
+              action3d: { motion: 'grow', actorId: 'plant', propId: 'pot' },
+              actors: [{ id: 'plant', label: '植物' }],
+              props: [{ id: 'pot', label: '花盆' }],
+            },
+          },
+          {
+            id: 'scene-2',
+            narration: '种子发芽，长出叶子，最后开花。',
+            animationTemplate: { id: 'science.plant-growth', params: {} },
+          },
+        ],
+      },
+    };
+
+    const result = ensureTeachingWhiteboards(source);
+    expect(result).toBe(source);
+    expect(result.visualStory.scenes[0].interaction.action3d).toEqual({
+      motion: 'grow',
+      actorId: 'plant',
+      propId: 'pot',
+    });
+  });
+
   it('keeps science support scenes on concept cards through watch derivation', () => {
     const source = pack('science', '磁铁为什么吸铁钉');
     const setTemplate = (entry: Record<string, any>, id: string) => {

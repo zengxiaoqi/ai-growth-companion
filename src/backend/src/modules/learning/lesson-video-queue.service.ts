@@ -401,7 +401,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async logEnvironmentDiagnostics(): Promise<void> {
-    const { exec } = await import('child_process');
+    const { exec, execFile } = await import('child_process');
     const checks: string[] = [];
 
     // Check FFmpeg
@@ -429,16 +429,40 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     });
     checks.push(`HyperFrames CLI: ${hyperframesCheck}`);
 
-    // Check Remotion
-    const remotionCheck = await new Promise<string>((resolve) => {
-      exec('npx remotion --version', { timeout: 10000 }, (err, stdout) => {
-        if (err) {
-          resolve('NOT FOUND — remotion CLI not available');
-        } else {
-          resolve(`OK (${stdout.trim().slice(0, 40)})`);
-        }
-      });
-    });
+    // Check Remotion。渲染走 video-remotion 项目内的 CLI，不是 backend cwd 的
+    // `npx remotion`；从 backend 目录执行 npx 永远找不到包，会把可用环境误报成缺失。
+    const remotionDir = resolveRemotionProjectDir();
+    const remotionCli = path.join(remotionDir, 'node_modules', '@remotion', 'cli', 'remotion-cli.js');
+    let remotionCliExists = true;
+    try {
+      await fs.access(remotionCli);
+    } catch {
+      remotionCliExists = false;
+    }
+    const remotionCheck = !remotionCliExists
+      ? `NOT FOUND — ${remotionCli}`
+      : await new Promise<string>((resolve) => {
+          execFile(
+            process.execPath,
+            [remotionCli, '--version'],
+            { timeout: 10000, cwd: remotionDir },
+            (err, stdout) => {
+              // remotion-cli 的 `--version` 打印版本后仍以退出码 1 结束，
+              // 以 stdout 实际版本号为准，不能只看退出码。
+              const versionLine = stdout
+                .split('\n')
+                .map((line) => line.trim())
+                .find((line) => /^@remotion\/cli\s+\d+\.\d+\.\d+/.test(line));
+              if (versionLine) {
+                resolve(`OK (${versionLine.slice(0, 40)})`);
+              } else if (err) {
+                resolve(`NOT FOUND — ${remotionCli}`);
+              } else {
+                resolve(`OK (${stdout.trim().split('\n')[0].slice(0, 40)})`);
+              }
+            },
+          );
+        });
     checks.push(`Remotion CLI: ${remotionCheck}`);
 
     // Check storage directory

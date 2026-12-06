@@ -7230,16 +7230,22 @@ export const GeneratedLesson: React.FC<GeneratedLessonProps> = ({ scenes }) => {
       throw new Error(`DYNAMIC_REMOTION_MISSING_VISUAL_TERMS:${missing.join(',')}`);
     }
 
-    // 模板是唯一渲染路径，因此角色素材检查对每个场景都成立，不再有豁免分支。
     const inlineSvgKeys = getInlineSvgAssetKeys();
     const animalScenes = ((manifest.props as any)?.scenes || []).filter(
       (scene: any) => String(scene?.assetKey || '') !== 'topic',
     );
-    const missingCharacters = animalScenes.filter(
-      (scene: any) =>
-        !scene?.visualAssets?.characterAssetSrc &&
-        !inlineSvgKeys.has(String(scene?.assetKey || '')),
-    );
+    const missingCharacters = animalScenes.filter((scene: any) => {
+      if (scene?.visualAssets?.characterAssetSrc) return false;
+      if (inlineSvgKeys.has(String(scene?.assetKey || ''))) return false;
+      // 程序化舞台自带角色几何：ThreeActionStage / Puppet2D / 矢量演员按
+      // action3d、puppet、vectorPerformance 驱动，不读取静态角色图。
+      const interaction = scene?.interaction || {};
+      return !(
+        interaction.action3d ||
+        interaction.puppet ||
+        interaction.vectorPerformance
+      );
+    });
     if (missingCharacters.length > 0) {
       throw new Error(
         `DYNAMIC_REMOTION_MISSING_CHARACTER_ASSET:${missingCharacters

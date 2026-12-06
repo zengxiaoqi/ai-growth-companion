@@ -2791,3 +2791,56 @@ describe('VideoGenerationAgentService · 手持声明道具时动作卡让位', 
     expect(built.template).toBe('action.show');
   });
 });
+
+describe('VideoGenerationAgentService · 动态清单角色素材校验', () => {
+  const service = () =>
+    new VideoGenerationAgentService(
+      { getToolDefinitions: jest.fn().mockReturnValue([]) } as any,
+      {} as any,
+      { runLoop: jest.fn() } as any,
+      { getSkillsForAgent: jest.fn().mockReturnValue([]) } as any,
+      undefined,
+    );
+  const storyboard = {
+    title: '小熊玩滑梯',
+    topic: '小熊玩滑梯',
+    domain: 'language',
+    scenes: [{ title: '幼儿园里', narration: '小熊在幼儿园里。' }],
+  } as any;
+  const manifest = (interaction: Record<string, any>) =>
+    ({
+      compositionId: 'GeneratedLesson-test',
+      files: [
+        { path: 'index.ts', content: 'visual' },
+        { path: 'Root.tsx', content: 'export const Root = () => null;' },
+        { path: 'Scene.tsx', content: 'export const Scene = () => null;' },
+      ],
+      props: {
+        scenes: [
+          {
+            id: 'scene-1',
+            title: '幼儿园里',
+            assetKey: 'bear',
+            visualAssets: {},
+            interaction,
+          },
+        ],
+      },
+      sceneAssetSummary: {},
+    }) as any;
+
+  it('程序化 Three.js 动作幕不要求静态角色图', () => {
+    expect(() =>
+      (service() as any).validateGeneratedManifest(
+        manifest({ action3d: { motion: 'slide', actorId: 'bear' } }),
+        storyboard,
+      ),
+    ).not.toThrow();
+  });
+
+  it('静止 2D 幕缺少角色图仍然拦截', () => {
+    expect(() =>
+      (service() as any).validateGeneratedManifest(manifest({}), storyboard),
+    ).toThrow('DYNAMIC_REMOTION_MISSING_CHARACTER_ASSET');
+  });
+});

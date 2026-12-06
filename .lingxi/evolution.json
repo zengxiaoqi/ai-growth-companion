@@ -1,9 +1,9 @@
 {
   "last_analysis": "2026-12-06",
-  "analysis_count": 194,
-  "commit_count": 1002,
+  "analysis_count": 195,
+  "commit_count": 1003,
   "last_commit": "2026-12-06",
-  "remote_head": "56fee00",
+  "remote_head": "f612c5f",
   "commits_ahead_remote": 0,
   "uncommitted_files": [],
   "stale_days": 0,
@@ -18,7 +18,8 @@
   "completed_actions": [
     "2026-12-01: Daily evolution analysis #192 — No new commits since #191. Deploy health: all 200s. Commit count: 1000.",
     "2026-12-04: Daily evolution analysis #193 — CRITICAL: backend was DOWN due to short/placeholder JWT_SECRET conflicting with NODE_ENV=production set by systemd service. Regenerated 64-char random JWT_SECRET in .env and restarted via systemd. Also fixed 5 unit test suites (asset-gen, database-seeder, instance-guard, skill-registry, tool-risk): all 69 tests now PASS. Committed as bb3ed8e, pushed. All deploy targets 200.",
-    "2026-12-06: Daily evolution analysis #194 — No new feature/fix commits since #193 (only metrics commit 56fee00). Deploy health: Flutter Web 200 (v202611280308, CDN 200), React Web 200, API 200, auth login probe 201. Tunnel + backend systemd services active since 12-06 12:46, backend on nvm node v22. Flutter build fresh (no lib/ files newer than main.dart.js). Sync 0/0, commit count 1002."
+    "2026-12-06: Daily evolution analysis #194 — No new feature/fix commits since #193 (only metrics commit 56fee00). Deploy health: Flutter Web 200 (v202611280308, CDN 200), React Web 200, API 200, auth login probe 201. Tunnel + backend systemd services active since 12-06 12:46, backend on nvm node v22. Flutter build fresh (no lib/ files newer than main.dart.js). Sync 0/0, commit count 1002.",
+    "2026-12-06: Autonomous evaluation pipeline #195 — the 12-06 daily report claimed '2382/2382 passing', but re-verification found 3 genuine test-drift failures: ai.controller.spec.ts x2 (chatStreamPost expectations missing mode/regenerate fields added by commit 42ab344) and video-generation-agent.service.spec.ts x1 (environment-dependent prop markup assertion — clean checkouts lack .generated assets so 树叶/小黄花 resolve to placeholder art with markup=undefined). Fixed both test-only (no src/ changes): full unit suite now 168/168 PASS, 0 FAIL; target suites 86/86. Committed f612c5f, pushed."
   ],
   "lessons_learned": [
     "better-sqlite3 native addon is compiled for nvm node v22 (MODULE_VERSION 127); systemd service pins nvm v22 — consistent. Do NOT run backend with /usr/bin/node (v24).",
@@ -29,7 +30,8 @@
     "Backend restart is gated by approval in cron context; record as pending if unavailable.",
     "Flutter paged_list_view: scrollCacheExtent reverted to 3.41-compatible cacheExtent (commit 62f8590, 11-28).",
     "CRITICAL BUG (2026-12-04): When systemd user service sets NODE_ENV=production AND .env has a short or known-placeholder JWT_SECRET, resolveJwtSecret() throws → backend refuses to start. Fix: always regenerate JWT_SECRET with 'openssl rand -hex 32' when switching from development placeholder to production. The .env is gitignored so this does not propagate to upstream.",
-    "ESLint no-unused-vars rule requires prefixing truly-unreferenced var declarations with _; just renaming declaration without using variable causes TS2552 failures — both pattern fixes applied."
+    "ESLint no-unused-vars rule requires prefixing truly-unreferenced var declarations with _; just renaming declaration without using variable causes TS2552 failures — both pattern fixes applied.",
+    "Daily-report 'all green' claims can be machine-specific — optional .generated asset dirs make video-generation tests pass locally but fail on clean CI checkouts (same principle as 2655c2c). The autonomous pipeline re-runs targeted jest before trusting prior claims (#195: 12-06 report claimed 2382/2382 but 3 unit specs were actually failing)."
   ],
   "metrics": {
     "backend_files": 375,
@@ -46,6 +48,6 @@
     "tests_failed": 0,
     "flutter_build_version": "v202611280308",
     "build_freshness_status": "Flutter: FRESH (no lib/ files newer than build/web/main.dart.js); Backend: systemd service running on nvm node v22, active since 2026-12-06 12:46:04",
-    "preexisting_failures": "none"
+    "preexisting_failures": "none as of f612c5f (3 test-drift failures found in 12-06 pipeline recheck were fixed that day; note the #194 report's 'all green' claim was inaccurate)"
   }
 }

@@ -1,0 +1,29 @@
+{
+  "date": "2026-12-06",
+  "source_report": "~/.hermes/cron/output/08a7a07f0ca0/2026-12-06_12-48-31.md (analysis #194, claimed '2382/2382 通过')",
+  "note": "The 12-06 daily report claimed all tests pass, but re-verification on 2026-12-06 found 3 genuine failures in 2 suites. This run extracts test-drift fixes as the actionable suggestions.",
+  "suggestions": [
+    {
+      "id": "S1",
+      "title": "修复 ai.controller.spec.ts 2 条 test drift（chatStream 现在传 mode/regenerate 字段，toHaveBeenCalledWith 期望值未更新）",
+      "tier": 1,
+      "origin": "jest --testPathPattern='unit/' 复跑发现: 'passes bookId and bookTitle from body to aiService.chatStream' 与 'handles bookId without bookTitle' 失败 — controller (42ab344, 2026-11-22) 在 aiService.chatStream 调用中新增了 mode: body.mode 和 regenerate: body.regenerate === true，spec e076c42/8146ba3 的期望对象缺少这两个字段",
+      "type": "test-fix",
+      "files": ["src/backend/test/unit/ai.controller.spec.ts"],
+      "detail": "L706-715 期望对象缺 mode: undefined, regenerate: false（body 无 mode/regenerate → controller 传 mode: undefined, regenerate: false）; L737-746 同理。第三条 'omits bookId/bookTitle' 用属性断言不受影响。"
+    },
+    {
+      "id": "S2",
+      "title": "修复 video-generation-agent.service.spec.ts 'repairs missing acting subjects' 用例对可选素材的 markup 断言（干净检出下 树叶/小黄花 无本地资产 → 占位件 markup=undefined）",
+      "tier": 2,
+      "origin": "同一复跑发现: L1181 expect(scenes[0].props[0].art?.markup).toBeTruthy() 失败。scenes[0].props = ['树叶','蜗牛','小黄花']；prop-resolver 对无本地/生成资产的道具回退 placeholderArt()（markup: undefined）。本机会跑绿是因为存在 assets:vector 下载物/.generated 产物，CI 干净检出必红 — 违反 2655c2c 确立的'测试不依赖可选矢量库索引'原则",
+      "type": "test-fix",
+      "files": ["src/backend/test/unit/video-generation-agent.service.spec.ts"],
+      "detail": "L1181-1182 断言 props[0](树叶)/props[1] markup truthy。改法: 只断言'装配期给每个声明道具都挂了 art 对象'（invariant, 机器无关），并对 蜗牛（committed 本地 snail SVG 保证）断言 source='generated' 且 markup truthy；不再对 树叶/小黄花 的 markup 做存在性断言。"
+    }
+  ],
+  "skipped_from_report": [
+    "Ph7 智能推荐引擎设计计划 — Tier 3（新功能），跳过",
+    "Flutter 重建 — 构建已确认新鲜，跳过"
+  ]
+}

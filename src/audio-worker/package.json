@@ -1,0 +1,17 @@
+{
+  "name": "lingxi-audio-worker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Independent audio worker: procedural music/foley, narration ducking, two-pass loudness mastering and ASR loopback checks for lesson videos.",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/server.js"
+  },
+  "dependencies": {
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2"
+  }
+}

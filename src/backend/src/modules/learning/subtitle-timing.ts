@@ -22,6 +22,11 @@ export type SubtitlePageCue = { tokens: string[]; starts: number[] };
 
 export type SubtitleCues = {
   pages: SubtitlePageCue[];
+  /**
+   * 每个 token 的核心字落在第几个词边界上（与 pages 的 token 一一对应，没对上为 -1）。
+   * 字幕停留要靠"在词与词之间插静音"实现，切点必须落在词边界上，所以对齐时顺手记下来。
+   */
+  words: number[][];
   /** 对齐覆盖率：成功对上的字数 / 屏幕总字数 */
   coverage: number;
   /** 相对"按屏长均分"的修正量，用于日志与验收（帧） */
@@ -55,6 +60,9 @@ const splitGraphemes = (text: string): string[] => {
     (entry: any) => entry.segment,
   );
 };
+
+/** 字幕排版按字形宽度算行宽（标点粘在字上也要占位），与模板 tokenWidth 同口径 */
+export const graphemeWidth = (text: string): number => splitGraphemes(text).length;
 
 /** 把一屏文字切成"字+尾随标点"的 token（与模板 subtitleTokens 同义） */
 export function subtitleTokens(text: string): string[] {
@@ -99,6 +107,11 @@ export function splitSubtitlePages(text: string, maxChars = 15, maxLines = 2): s
       }
       cut = target;
     }
+    // 下一页不能以标点开头：没有句末标点可用时切在字数上限，逗号/顿号会
+    // 孤零零落到下一屏开头（任务 89 判 major）。标点属于前一个分句，跟上去。
+    while (cut < chars.length && CJK_BREAK.test(chars[cut]) && cut - from <= limit + 2) {
+      cut += 1;
+    }
     out.push(chars.slice(from, cut).join(''));
     from = cut;
   }
@@ -113,23 +126,24 @@ function coreOf(token: string): string {
   return '';
 }
 
-type SpeechChar = { ch: string; at: number };
+type SpeechChar = { ch: string; at: number; word: number };
 
 /**
  * 把边界展开成逐字时间点。一个词的 duration 摊到它的每个字上（线性），
- * 这样"两个字一个词"不会两颗字同时亮。
+ * 这样"两个字一个词"不会两颗字同时亮。word 记下这个字属于第几个词边界，
+ * 供字幕停留找"词与词之间的切点"。
  */
 function expandBoundaries(boundaries: WordBoundary[]): SpeechChar[] {
   const out: SpeechChar[] = [];
-  for (const b of boundaries) {
-    if (!b || typeof b.text !== 'string') continue;
+  boundaries.forEach((b, word) => {
+    if (!b || typeof b.text !== 'string') return;
     const chars = Array.from(b.text).filter(isSpeechChar);
-    if (chars.length === 0) continue;
+    if (chars.length === 0) return;
     const step = (Number(b.duration) || 0) / chars.length;
     chars.forEach((ch, i) => {
-      out.push({ ch, at: (Number(b.offset) || 0) + step * i });
+      out.push({ ch, at: (Number(b.offset) || 0) + step * i, word });
     });
-  }
+  });
   return out;
 }
 
@@ -154,7 +168,7 @@ export function buildSubtitleCues(
   const pages = splitSubtitlePages(text, options.maxChars ?? 15, options.maxLines ?? 2);
   const pageTokens = pages.map((page) => subtitleTokens(page));
 
-  type Slot = { page: number; index: number; core: string; at?: number };
+  type Slot = { page: number; index: number; core: string; at?: number; word?: number };
   const slots: Slot[] = [];
   pageTokens.forEach((tokens, page) =>
     tokens.forEach((token, index) => slots.push({ page, index, core: coreOf(token) })),
@@ -176,6 +190,7 @@ export function buildSubtitleCues(
     }
     if (speech[i].ch === slot.core) {
       slot.at = speech[i].at;
+      slot.word = speech[i].word;
       i += 1;
       j += 1;
       continue;
@@ -211,10 +226,12 @@ export function buildSubtitleCues(
 
   // 没对上的 token 继承前一个（纯标点、被 TTS 吞掉的符号），保证单调、不留空洞
   const cuePages: SubtitlePageCue[] = [];
+  const cueWords: number[][] = [];
   let cursor = 0;
   let lastFrame = 0;
   for (const tokens of pageTokens) {
     const starts: number[] = [];
+    const words: number[] = [];
     for (let k = 0; k < tokens.length; k += 1) {
       const slot = slots[cursor];
       cursor += 1;
@@ -230,13 +247,16 @@ export function buildSubtitleCues(
       frame = Math.max(0, frame);
       if (starts.length > 0) frame = Math.max(frame, starts[starts.length - 1]);
       starts.push(frame);
+      words.push(slot?.word ?? -1);
       lastFrame = frame;
     }
     cuePages.push({ tokens, starts });
+    cueWords.push(words);
   }
 
   return {
     pages: cuePages,
+    words: cueWords,
     coverage,
     shiftFrames: measureShift(cuePages, options.sceneFrames, fps),
   };

@@ -17,6 +17,7 @@
  */
 
 import React from 'react';
+import { limbRim, shade } from './contrast';
 import {
   ACTOR,
   BALL_RADIUS,
@@ -26,6 +27,7 @@ import {
   dribblePose,
   gripLocal,
   poseAt,
+  sequenceCarryY,
   smooth,
   type ActorRig,
   type MotionInput,
@@ -34,8 +36,13 @@ import {
   type Tri,
 } from './pose';
 import {
+  STAGE,
+  focusGlyphPx,
+  focusRingRadius,
   framingFor,
+  groundPropLayer,
   propBounds,
+  propTagWidth,
   shotForMotion,
   unionAll,
   type Bounds,
@@ -43,7 +50,10 @@ import {
 } from './stage-layout';
 import { LADDER, actorHeadTop, ladderBounds, ladderTopY, slideBounds } from './setpiece';
 import { WorldLayer } from './WorldLayer';
-import { cameraForWorld, duoStations, ensembleStations, normalizeWorld, worldLadderX } from './world';
+import { cameraForWorld, duoStations, ensembleStations, guestStations, normalizeWorld, worldLadderX } from './world';
+import { countLayout } from '../stage/count-layout';
+import { placeNameTag, estimateNameTagHalfWidth, TAG_HEIGHT, type OverlayRect } from './name-tag';
+import { focusEnvelope, type BeatCue } from './beat-focus';
 
 /* ------------------------------------------------------------------ *
  * 取景
@@ -78,6 +88,8 @@ export type PuppetSegment = {
 export type PuppetCoStar = {
   rig: ActorRig;
   motion: MotionOp;
+  /** 副角色在分镜里的名字，用于逐句焦点匹配（不参与绘制） */
+  label?: string;
   sequence?: PuppetSegment[];
   durationFrames?: number;
   start?: Tri;
@@ -96,6 +108,11 @@ export type PuppetCarry = {
   /** 世界单位的尺寸（与 props.size 同一套：换算成像素时乘 ppu） */
   size: number;
   label?: string;
+  /**
+   * 件数。同一份 glyph 在手的挂点周围铺 N 份，"三个苹果"不能只画一个。
+   * 排列参数与地面道具组共用 stage/count-layout。
+   */
+  count?: number;
   /**
    * 在谁手里：
    *  - `self`：主角色一直拿着；
@@ -124,6 +141,22 @@ export type Puppet2DScene = {
   accent: string;
   label?: string;
   /**
+   * 主角色的**单人**名字。`label` 是名条文案（双人幕是"小熊 · 小兔"的合并串），
+   * 拿来和分镜的句级 focus 比对只会永远对不上；焦点匹配用这一个。
+   */
+  mainLabel?: string;
+  /**
+   * 当前帧被分镜点名的那一拍（已按句级时间窗裁好）。给出时焦点跟着句子走：
+   * 被点名的演员/道具亮起，其余退回常态；未给出（无 beats 的旧分镜）仍按
+   * "标签是整幕旁白子串"常亮。
+   */
+  focus?: BeatCue | null;
+  /**
+   * 本幕旁白。道具标签是旁白子串时按"被讲解物"对待（可见性下限 + 焦点光池），
+   * 判定只做文本包含，不需要道具/课程词表。
+   */
+  narration?: string;
+  /**
    * 布景道具。坐标是**世界单位**（与角色、布景同一套坐标），node 由调用方
    * 预先渲染成 SVG 片段——组件本身不认识"滑梯""皮球"这些业务道具，只负责
    * 把它们按场景需要摆到位。这样新增道具不用改这个文件。
@@ -140,6 +173,17 @@ export type Puppet2DScene = {
    * 说话那一段再出现，否则"走过去→指一下→说话"的顺序在第一帧就被剧透了。
    */
   overlayFrom?: number;
+  /**
+   * overlay 的收场时刻（0..1，按场景进度，不含）。气泡是旁白某一句的视图：
+   * 旁白说到下一句时它就该收起，而不是挂到整幕结束（"气泡跨旁白句子不消失"）。
+   * 收场是固定 5 帧的快速淡出；未给出时不淡出，保持旧行为。
+   */
+  overlayUntil?: number;
+  /**
+   * 对话气泡占据的屏幕矩形（装配层按气泡的实际位置与估算宽高给出）。
+   * 名条据此避让：能横移就让开，让不开就不画。
+   */
+  bubbleRect?: OverlayRect;
   /**
    * 景别覆盖。不给就按动作自动判定（climb → wide，其余 → medium）。
    * 只影响取景，不影响动作本身：动作的世界坐标由后端定死。
@@ -167,18 +211,31 @@ export type Puppet2DScene = {
   ensemble?: { count: number };
   /** 手里的道具（递给 / 一起抬）。位置由两个角色的手算出来 */
   carry?: PuppetCarry;
+  /**
+   * 声明在演员表里、但没被动作舞台渲染的配角。他们以全身形象站到动作旁边
+   * （排队/观看/欢呼），站位由 world.guestStations 按场地算。
+   */
+  guests?: Array<{
+    rig: ActorRig;
+    label?: string;
+    /** 排队时做什么：idle 站着看，clap 拍手欢呼。缺省 idle */
+    motion?: MotionOp;
+  }>;
+  /**
+   * 穿戴类道具（书包等）。跟着角色身体画在背部槽位，不占地面槽位——
+   * place:"worn" 的道具以前在所有舞台被跳过，"背着小书包"从来没有书包。
+   */
+  worn?: Array<{ node: React.ReactNode; size: number; count?: number }>;
+  /** 旁白显式情绪：驱动低头、眉眼、嘴型与长耳下垂 */
+  mood?: 'sad' | 'happy';
+  /**
+   * 情绪反转点（0..1 场景进度）：此点之前用 mood，之后变为 happy。
+   * 只有旁白"先难过、后开心"时才给（后端 mood-arc.ts）。缺省整幕一个表情。
+   */
+  moodFrom?: number;
 };
 
-/** 颜色压暗：给每个形状描一圈同色深边，角色不会糊进背景 */
-const shade = (hex: string, k = 0.72): string => {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) return hex;
-  const n = parseInt(m[1], 16);
-  const r = Math.round(((n >> 16) & 255) * k);
-  const g = Math.round(((n >> 8) & 255) * k);
-  const b = Math.round((n & 255) * k);
-  return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
-};
+/** 颜色压暗与肢体描边色：见 contrast.ts（纯函数，单独可测） */
 
 /* ------------------------------------------------------------------ *
  * 两段肢体求解
@@ -223,12 +280,14 @@ const Limb2D: React.FC<{
   maxLen: number;
   width: number;
   color: string;
+  /** 描边色：填色线下面再画一条更粗的底线，浅色角色才不会糊进布景 */
+  rim?: string;
   capColor?: string;
   capRadius?: number;
   project: Projector;
   /** 末端压扁比例：脚掌画扁椭圆，手掌画圆 */
   capFlat?: number;
-}> = ({ pivot, target, bend, maxLen, width, color, capColor, capRadius, project, capFlat }) => {
+}> = ({ pivot, target, bend, maxLen, width, color, rim, capColor, capRadius, project, capFlat }) => {
   const to = clampReach(pivot, target, maxLen);
   const joint = jointPoint(pivot, to, bend);
   const cap = capRadius ?? width * 0.62;
@@ -236,8 +295,32 @@ const Limb2D: React.FC<{
   const a = project(pivot);
   const b = project(joint);
   const c = project(to);
+  /** 底线上每侧露出的宽度；与躯干 4px 描边同一视觉重量 */
+  const rimWidth = 8;
   return (
     <g>
+      {rim ? (
+        <>
+          <line
+            x1={a[0]}
+            y1={a[1]}
+            x2={b[0]}
+            y2={b[1]}
+            stroke={rim}
+            strokeWidth={width + rimWidth}
+            strokeLinecap="round"
+          />
+          <line
+            x1={b[0]}
+            y1={b[1]}
+            x2={c[0]}
+            y2={c[1]}
+            stroke={rim}
+            strokeWidth={width * 0.9 + rimWidth}
+            strokeLinecap="round"
+          />
+        </>
+      ) : null}
       <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={color} strokeWidth={width} strokeLinecap="round" />
       <line x1={b[0]} y1={b[1]} x2={c[0]} y2={c[1]} stroke={color} strokeWidth={width * 0.9} strokeLinecap="round" />
       {capColor ? (
@@ -248,7 +331,7 @@ const Limb2D: React.FC<{
             rx={cap * 1.15}
             ry={cap * capFlat}
             fill={capColor}
-            stroke={shade(capColor)}
+            stroke={capColor === color ? shade(capColor) : limbRim(capColor)}
             strokeWidth={3}
           />
         ) : (
@@ -257,7 +340,7 @@ const Limb2D: React.FC<{
             cy={capP[1]}
             r={cap}
             fill={capColor}
-            stroke={shade(capColor)}
+            stroke={capColor === color ? shade(capColor) : limbRim(capColor)}
             strokeWidth={3}
           />
         )
@@ -267,12 +350,13 @@ const Limb2D: React.FC<{
 };
 
 /** 头：圆 + 耳 + 口鼻 + 鼻头 + 眼睛，按 headTilt 绕脖子旋转 */
-const Head2D: React.FC<{ rig: ActorRig; head: [number, number]; r: number; tilt: number }> = ({
-  rig,
-  head,
-  r,
-  tilt,
-}) => {
+const Head2D: React.FC<{
+  rig: ActorRig;
+  head: [number, number];
+  r: number;
+  tilt: number;
+  mood?: 'sad' | 'happy';
+}> = ({ rig, head, r, tilt, mood }) => {
   const fur = rig.fur;
   const belly = rig.belly;
   const stroke = shade(fur);
@@ -375,6 +459,11 @@ const Head2D: React.FC<{ rig: ActorRig; head: [number, number]; r: number; tilt:
               fill={fur}
               stroke={stroke}
               strokeWidth={3}
+              transform={
+                mood === 'sad'
+                  ? `rotate(${-side * 26} ${head[0] + side * r * 0.4} ${earY - r * 1.22})`
+                  : undefined
+              }
             />
           ))}
         </>
@@ -467,6 +556,36 @@ const Head2D: React.FC<{ rig: ActorRig; head: [number, number]; r: number; tilt:
             <circle key={`pupil-${side}`} cx={head[0] + side * r * 0.36} cy={eyeY} r={r * 0.05} fill="#241812" />
           ))
         : null}
+      {/* 情绪：眉眼与嘴型。旁白说"耳朵耷拉、低着头"时画面不能还是标准笑脸 */}
+      {mood ? (
+        <g>
+          {[-1, 1].map((side) => (
+            <path
+              key={`brow-${side}`}
+              d={
+                mood === 'sad'
+                  ? `M ${head[0] + side * r * 0.16} ${eyeY - r * 0.38} L ${head[0] + side * r * 0.56} ${eyeY - r * 0.24}`
+                  : `M ${head[0] + side * r * 0.16} ${eyeY - r * 0.32} Q ${head[0] + side * r * 0.36} ${eyeY - r * 0.46} ${head[0] + side * r * 0.56} ${eyeY - r * 0.32}`
+              }
+              stroke="#3b2a20"
+              strokeWidth={r * 0.07}
+              strokeLinecap="round"
+              fill="none"
+            />
+          ))}
+          <path
+            d={
+              mood === 'sad'
+                ? `M ${head[0] - r * 0.22} ${head[1] + r * 0.58} Q ${head[0]} ${head[1] + r * 0.4} ${head[0] + r * 0.22} ${head[1] + r * 0.58}`
+                : `M ${head[0] - r * 0.24} ${head[1] + r * 0.5} Q ${head[0]} ${head[1] + r * 0.78} ${head[0] + r * 0.24} ${head[1] + r * 0.5}`
+            }
+            stroke="#3b2a20"
+            strokeWidth={r * 0.075}
+            strokeLinecap="round"
+            fill="none"
+          />
+        </g>
+      ) : null}
     </g>
   );
 };
@@ -582,6 +701,8 @@ function buildPlan(part: ActorPart): Slice[] {
     const stretch = part.durationFrames > planned ? part.durationFrames / planned : 1;
 
     let cursor: Tri | null = null;
+    /** 上一段收尾时较低那只脚的**世界**高度：用来判断"离开地面" */
+    let prevFeetLow = 0;
     let from = 0;
     for (const seg of part.sequence) {
       const input: MotionInput = {
@@ -598,14 +719,24 @@ function buildPlan(part: ActorPart): Slice[] {
        * 所以每段的**起点被安放到上一段的终点**。
        */
       const startPose = poseAt(input, 0);
+      /**
+       * 高度只继承"真的离过地"的段。坐姿把髋高压进 root 里当**姿态**用
+       * （0.28 而不是站姿的 0.66），旧规则却把它按"路径终点"抬回 0.66，
+       * 腿已经摆成坐着、身体悬在半空——任务 96 scene-2 的 blocker。
+       * 上一段双脚还在地面时，下一段用自己的 root（站→坐就是坐下）；
+       * 上一段爬到高处（climb 收尾）时才把高度接过来，免得点指时突然掉回地面。
+       */
+      const carryY = sequenceCarryY(cursor ? cursor[1] : null, startPose.root[1], prevFeetLow);
       const carry: Tri = cursor
-        ? [cursor[0] - startPose.root[0], cursor[1] - startPose.root[1], cursor[2] - startPose.root[2]]
+        ? [cursor[0] - startPose.root[0], carryY, cursor[2] - startPose.root[2]]
         : [0, 0, 0];
       plan.push({ input, motion: seg.motion, from, durationFrames: input.durationFrames, carry });
       const endPose = poseAt(input, input.durationFrames);
+      const endRootY = endPose.root[1] + carry[1];
+      prevFeetLow = Math.min(endRootY + endPose.footL[1], endRootY + endPose.footR[1]);
       cursor = [
         endPose.root[0] + carry[0],
-        endPose.root[1] + carry[1],
+        endRootY,
         endPose.root[2] + carry[2],
       ];
       from += input.durationFrames;
@@ -685,7 +816,14 @@ const Figure2D: React.FC<{
   dribble: { ball: Tri; squash: number } | null;
   /** 远景角色压暗一点，前后关系不用描边也读得出来 */
   dim?: number;
-}> = ({ rig, pose, facing, camera, scale, accent, dribble, dim = 1 }) => {
+  /** 逐句焦点光池强度（0..1）：这一句旁白在讲这个角色 */
+  glow?: number;
+  /** 被点名时的短促回弹（spring-pop/swell），单位是比例 */
+  pop?: number;
+  /** 穿戴道具：画在背部槽位，压在躯干之下 */
+  worn?: Array<{ node: React.ReactNode; size: number; count?: number }>;
+  mood?: 'sad' | 'happy';
+}> = ({ rig, pose, facing, camera, scale, accent, dribble, dim = 1, glow = 0, pop = 0, worn, mood }) => {
   const { cx, groundY, ppu } = camera;
   const s = ppu * scale;
   const root = pose.root;
@@ -723,8 +861,9 @@ const Figure2D: React.FC<{
    */
   const projectWorld: Projector = (p) => [cx + p[0] * ppu, groundY - p[1] * ppu];
 
-  const head = project([0, SPEC.headY, 0.02]);
+  const head = project([0, SPEC.headY - (mood === 'sad' ? 0.06 : 0), 0.02]);
   const headR = SPEC.headR * s;
+  const headTilt = pose.headTilt + (mood === 'sad' ? 0.16 : 0);
   const bodyCenter = project([0, 0.15, 0]);
   const bodyW = SPEC.torsoR * s * 0.95;
   const bodyH = 0.33 * s;
@@ -733,12 +872,43 @@ const Figure2D: React.FC<{
   const torsoTransform = `rotate(${lean} ${hipPoint[0]} ${hipPoint[1]})`;
   // 阴影永远在地面上，不参与角色旋转，也不参与镜像（它标的是世界里的落点）
   const shadowX = cx + root[0] * ppu;
+  // 回弹以双脚为锚点，脚才不会离地；光池不参与回弹（它标的是地面上的位置）
+  const popScale = 1 + Math.max(0, pop);
+  const popTransform =
+    popScale > 1.0001
+      ? `translate(${shadowX} ${groundY}) scale(${popScale}) translate(${-shadowX} ${-groundY})`
+      : undefined;
 
   const legColor = shade(rig.fur, 0.84);
   const armColor = rig.fur;
 
   return (
     <g opacity={dim}>
+      {/* 逐句焦点：光池 + 环贴在脚下。角色被这一句旁白点名时才亮，
+          下一句换人时自然退场——整幕常亮等于没强调（见 beat-focus）。 */}
+      {glow > 0 ? (
+        <>
+          <ellipse
+            cx={shadowX}
+            cy={groundY + 4}
+            rx={Math.max(70, bodyW * 1.7)}
+            ry={Math.max(14, bodyW * 0.3)}
+            fill={accent}
+            opacity={0.18 * glow}
+          />
+          <ellipse
+            cx={shadowX}
+            cy={groundY + 4}
+            rx={Math.max(70, bodyW * 1.7)}
+            ry={Math.max(14, bodyW * 0.3)}
+            fill="none"
+            stroke={accent}
+            strokeWidth={5}
+            opacity={0.6 * glow}
+          />
+        </>
+      ) : null}
+      <g transform={popTransform}>
       {/* 贴地假阴影：跟着髋部走，离地越高越淡（climb 时才明显） */}
       <ellipse
         cx={shadowX}
@@ -749,6 +919,17 @@ const Figure2D: React.FC<{
         opacity={clamp(0.2 - (root[1] - SPEC.standHipY) * 0.26, 0.02, 0.2)}
       />
 
+      {/* 穿戴道具：在背部槽位、压在躯干之下，只露出轮廓与肩带 */}
+      {(worn || []).map((item, i) => {
+        const anchor = project([-0.16, 0.6 - i * 0.16, -0.12]);
+        const sizePx = item.size * ppu;
+        return (
+          <g key={`worn-${i}`} transform={`translate(${anchor[0]} ${anchor[1]})`}>
+            <g transform={`scale(${sizePx / 160})`}>{item.node}</g>
+          </g>
+        );
+      })}
+
       {/* 远侧：先画 L，躯干与头压在上面，R 侧留到最后 */}
       <Limb2D
         pivot={[-SPEC.hipJoint[0], SPEC.hipJoint[1], SPEC.hipJoint[2]]}
@@ -757,6 +938,7 @@ const Figure2D: React.FC<{
         maxLen={SPEC.legLen}
         width={0.18 * s}
         color={legColor}
+        rim={limbRim(legColor)}
         capColor={legColor}
         capRadius={0.105 * s}
         capFlat={0.72}
@@ -793,7 +975,7 @@ const Figure2D: React.FC<{
         />
       </g>
 
-      <Head2D rig={rig} head={head} r={headR} tilt={pose.headTilt} />
+      <Head2D rig={rig} head={head} r={headR} tilt={headTilt} mood={mood} />
 
       {/* 手臂统一画在头之后：攀爬时手要举过头顶，压在躯干下面等于没举手 */}
       <Limb2D
@@ -803,6 +985,7 @@ const Figure2D: React.FC<{
         maxLen={SPEC.armLen}
         width={0.17 * s}
         color={armColor}
+        rim={limbRim(armColor)}
         capColor={rig.belly}
         capRadius={0.082 * s}
         project={project}
@@ -816,6 +999,7 @@ const Figure2D: React.FC<{
         maxLen={SPEC.legLen}
         width={0.18 * s}
         color={legColor}
+        rim={limbRim(legColor)}
         capColor={legColor}
         capRadius={0.105 * s}
         capFlat={0.72}
@@ -828,6 +1012,7 @@ const Figure2D: React.FC<{
         maxLen={SPEC.armLen}
         width={0.17 * s}
         color={armColor}
+        rim={limbRim(armColor)}
         capColor={rig.belly}
         capRadius={0.082 * s}
         project={project}
@@ -871,6 +1056,7 @@ const Figure2D: React.FC<{
             );
           })()
         : null}
+      </g>
     </g>
   );
 };
@@ -879,11 +1065,68 @@ const Figure2D: React.FC<{
  * 主组件
  * ------------------------------------------------------------------ */
 
+/**
+ * 道具标签牌：白底圆角牌 + accent 文字/描边。
+ *
+ * 以前标签和 glyph 画在同一层、同一个 <text>（白描边 + accent 字）。落在浅色
+ * 身体上时标签先被身体盖住，剩下的部分就是"白字压白兔"。标签牌统一画在所有
+ * 角色之后，并用不透明底衬保证任何背景上都能读。
+ */
+const PropTag: React.FC<{ x: number; y: number; text: string; accent: string }> = ({
+  x,
+  y,
+  text,
+  accent,
+}) => {
+  const width = propTagWidth(text);
+  return (
+    <g transform={`translate(${x} ${y})`}>
+      <rect
+        x={-width / 2}
+        y={-48}
+        width={width}
+        height={48}
+        rx={24}
+        fill="#ffffff"
+        fillOpacity={0.94}
+        stroke={accent}
+        strokeWidth={2.5}
+      />
+      <text y={-14} textAnchor="middle" fontSize={32} fontWeight={900} fill={accent}>
+        {text}
+      </text>
+    </g>
+  );
+};
+
 export const Puppet2D: React.FC<{ scene: Puppet2DScene; frame: number }> = ({ scene, frame }) => {
   const mainRig = scene.rig;
   const accent = scene.accent || '#4d96ff';
   const mainScale = mainRig.scale || 1;
   const world = normalizeWorld(scene.world);
+  const narrationText = scene.narration || '';
+  /** 标签是旁白子串 = 这一屏在讲它。只做文本包含，不认识道具和课程 */
+  const isFocusProp = (label?: string): boolean => {
+    const text = (label || '').trim();
+    return text.length > 0 && narrationText.includes(text);
+  };
+  /**
+   * 逐句焦点：分镜带了 beats 时，焦点是"这一句在讲谁"，而不是"整幕一次点名"。
+   * 精确匹配已声明的演员/道具名字；没点名的主体不亮（不按子串猜别名）。
+   * 没有 beats 的旧分镜退回整幕子串判定，画面与旧任务一致。
+   */
+  const cue = scene.focus ?? null;
+  const envelope = focusEnvelope(cue, frame);
+  const focusOn = (label?: string): boolean => {
+    if (cue) {
+      const text = (label || '').trim();
+      return text.length > 0 && cue.focus === text;
+    }
+    return isFocusProp(label);
+  };
+  /** 被点名的包络强度：有 cue 时按入场/收场淡入淡出，旧分镜常态全亮 */
+  const focusGlow = (label?: string): number =>
+    focusOn(label) ? (cue ? envelope.glow : 1) : 0;
 
   const coSpec = scene.coStar ?? null;
   const coRig = coSpec ? coSpec.rig : null;
@@ -891,6 +1134,17 @@ export const Puppet2D: React.FC<{ scene: Puppet2DScene; frame: number }> = ({ sc
 
   // overlayFrom 是"场景进度的比例"，所以分母用场景帧数而不是动作串总帧数
   const totalFrames = Math.max(1, scene.durationFrames);
+
+  /**
+   * 情绪反转：旁白"难过……一起分享真开心"不能整幕哭到底。moodFrom 是
+   * 反转过后的进度比例，过了这一点全员换开心脸；没有反转点就整幕一个表情。
+   */
+  const activeMood =
+    scene.mood === 'sad' && typeof scene.moodFrom === 'number'
+      ? frame / totalFrames >= scene.moodFrom
+        ? 'happy'
+        : 'sad'
+      : scene.mood;
 
   /**
    * 站位。双人幕的两个人不是"各站各的"：间距由手臂够得着决定，
@@ -945,6 +1199,25 @@ export const Puppet2D: React.FC<{ scene: Puppet2DScene; frame: number }> = ({ sc
   }
 
   /**
+   * 配角：声明了但没被动作舞台渲染的演员，站到动作旁边。
+   * 与群像的区别是"不同角色、不同职责"：主角在爬/滑/抱，配角在排队或欢呼。
+   * 有双人副角色时不出配角——两个不同角色之间的接触优先，站位会打架。
+   */
+  const guestList = coSpec ? [] : (scene.guests || []).slice(0, 2);
+  const guestXs = guestList.length
+    ? guestStations(guestList.length, world ?? { venue: 'meadow' }, scene.start?.[0] ?? 0)
+    : [];
+  const guestPlans = guestList.map((guest, i) =>
+    buildPlan({
+      motion: guest.motion ?? 'idle',
+      durationFrames: totalFrames,
+    }).map((slice) => {
+      slice.carry[0] += guestXs[i];
+      return slice;
+    }),
+  );
+
+  /**
    * 场地与"梯子落点"。
    *
    * 有了世界之后，爬梯的横向落点不再由动作注册表单独决定：梯子长在滑梯上，
@@ -981,6 +1254,9 @@ export const Puppet2D: React.FC<{ scene: Puppet2DScene; frame: number }> = ({ sc
   const pose = main.pose;
   const activeMotion: MotionOp = main.active.motion;
   const root = pose.root;
+  const guestPoses = guestPlans.map((plan, i) =>
+    playAt(plan, Math.max(0, frame - i * 6)).pose,
+  );
 
   // 拍球需要球本体：球心由同一个 dribblePose 算出，所以"掌搭球顶"和 3D 一样
   // 是同一个变量决定的，不靠两条时间线对齐。串演序列里不会有 dribble。
@@ -1056,6 +1332,9 @@ export const Puppet2D: React.FC<{ scene: Puppet2DScene; frame: number }> = ({ sc
           })
         : []),
       ...(coPlan ? [planBounds(coPlan, Math.max(1, coScale))] : []),
+      ...guestPlans.map((plan, i) =>
+        planBounds(plan, Math.max(1, guestList[i].rig.scale || 1)),
+      ),
     ],
   );
 
@@ -1114,7 +1393,156 @@ export const Puppet2D: React.FC<{ scene: Puppet2DScene; frame: number }> = ({ sc
   const ppu = framing.ppu;
   const projectWorld: Projector = (p) => [camera.cx + p[0] * ppu, GROUND_Y - p[1] * ppu];
 
+  /**
+   * 地面道具：先投影，再决定合成层与标签位置。
+   *
+   * `front` 的道具画在角色之后——小道具（球、饼干、积木）不会挡住脸，但腿也
+   * 不再挡住它；高道具留在角色之前，指认时不盖脸。标签统一抽到最后一层，
+   * 否则它和 glyph 一起被身体覆盖就会变成"白字压白兔"。
+   */
+  const propViews = (scene.props || []).map((p, i) => {
+    const [px, py] = projectWorld([p.x, p.y, 0]);
+    const front = groundPropLayer(p.size, ACTOR.standHeight) === 'front';
+    // 聚焦只认贴身道具（球、积木这类与角色同层的）。滑梯、桌子是大件布景，
+    // 旁白提到它常常只是在说"谁在滑梯旁"，套强调环会把主体抢走。
+    const focus = front && focusOn(p.label);
+    const glow = focus ? (cue ? envelope.glow : 1) : 0;
+    const origPx = p.size * ppu;
+    const sizePx = focusGlyphPx(origPx, focus);
+    // 焦点放大会把中心抬高；下移同样多的量，让底边仍踩在地面上
+    const dy = (origPx - sizePx) / 2;
+    return {
+      key: `prop-${i}`,
+      p,
+      px,
+      py,
+      sizePx,
+      dy,
+      focus,
+      glow,
+      front,
+      labelAt: p.label ? { x: px, y: py - sizePx / 2 - 12 } : null,
+    };
+  });
+
+  const renderStageProp = (v: (typeof propViews)[number]) => (
+    <g key={v.key} transform={`translate(${v.px} ${v.py + v.dy})`}>
+      {v.focus ? (
+        <>
+          {/* 聚焦环：被旁白点名的道具必须一眼可辨，光池在草地上几乎看不见 */}
+          <circle
+            r={focusRingRadius(v.sizePx)}
+            fill="none"
+            stroke={accent}
+            strokeWidth={5}
+            opacity={0.82 * v.glow}
+          />
+          {/* 焦点光池贴在道具脚下：告诉孩子"这一屏讲的是它" */}
+          <ellipse
+            cx={0}
+            cy={v.sizePx / 2}
+            rx={v.sizePx * 0.58}
+            ry={v.sizePx * 0.14}
+            fill={accent}
+            opacity={0.16 * v.glow}
+          />
+        </>
+      ) : null}
+      <g
+        transform={`scale(${v.sizePx / 160})`}
+        style={
+          v.focus
+            ? { filter: `drop-shadow(0 10px 12px rgba(0,0,0,0.22)) drop-shadow(0 0 14px ${accent}55)` }
+            : undefined
+        }
+      >
+        {v.p.node}
+      </g>
+    </g>
+  );
+
   const mainTop = GROUND_Y - (root[1] + (SPEC.headY + SPEC.headR) * Math.cos(pose.rotZ)) * s;
+
+  /**
+   * 同屏其他角色的头。双人/群像幕两个头常常只隔一个肩宽，名条避让气泡
+   * 时贴向"头侧"，那一侧可能就是同伴——"小熊"挂在兔子头上比压着气泡更
+   * 误导（任务 89 判 major）。障碍交给 name-tag.ts 统一仲裁。
+   */
+  const headRectOf = (p: Pose, scale: number): OverlayRect => {
+    const si = camera.ppu * scale;
+    const x = camera.cx + p.root[0] * camera.ppu;
+    const top = GROUND_Y - (p.root[1] + (SPEC.headY + SPEC.headR) * Math.cos(p.rotZ)) * si;
+    const r = SPEC.headR * si;
+    return { x: x - r, y: top, width: r * 2, height: r * 2 };
+  };
+  const mainHeadRect = headRectOf(pose, mainScale);
+  const ensembleRects = ensemblePoses.map((p) => headRectOf(p, mainScale));
+  const guestRects = guestPoses.map((p, i) => headRectOf(p, guestList[i].rig.scale || 1));
+  const headObstacles: OverlayRect[] = [
+    ...(co && coRig ? [headRectOf(co.pose, coScale)] : []),
+    ...ensembleRects,
+    ...guestRects,
+  ];
+
+  /**
+   * 名条挂在执行者头顶：标签的意义是"这个角色叫小熊"，固定停在左上角时
+   * 它与角色没有任何视觉联系（任务 82/83 每轮都因此扣分）。位置由角色同一
+   * 套投影算出，横向夹在安全区内，纵向不低于标题带——角色走动时标签跟着走，
+   * 又不会顶进标题或露出画面。
+   *
+   * 有对话气泡时不能只避标题带：气泡占着画面上部，近景/双人幕的头顶也在
+   * 那里，叠上去就是"名条被气泡压住"。避让规则在 name-tag.ts，纯几何。
+   */
+  const nameTag = scene.label
+    ? placeNameTag({
+        label: scene.label,
+        headX: camera.cx + root[0] * camera.ppu,
+        headTop: mainTop,
+        headHalfWidth: SPEC.headR * s,
+        stageWidth: STAGE.width,
+        titleBandBottom: STAGE.titleBandBottom,
+        bubble: scene.bubbleRect,
+        obstacles: headObstacles,
+      })
+    : null;
+
+  /**
+   * 配角名条。演员表声明了 label，画面只给执行者一个名牌时，配角成了
+   * "长得像主角的无名身体"（任务 89/94 判标签不对称 / 缺角色）。位置与
+   * 主角共用 placeNameTag，互相避让；样式弱一级，不抢焦点。
+   */
+  const guestTagRects: OverlayRect[] = [];
+  const guestTags = guestList
+    .map((guest, i) => {
+      const label = (guest.label || '').trim();
+      if (!label) return null;
+      const head = guestRects[i];
+      const obstacles = [
+        mainHeadRect,
+        ...(co && coRig ? [headRectOf(co.pose, coScale)] : []),
+        ...ensembleRects,
+        ...guestRects.filter((_, j) => j !== i),
+        ...guestTagRects,
+      ];
+      const pos = placeNameTag({
+        label,
+        headX: head.x + head.width / 2,
+        headTop: head.y,
+        headHalfWidth: head.width / 2,
+        stageWidth: STAGE.width,
+        titleBandBottom: STAGE.titleBandBottom,
+        bubble: scene.bubbleRect,
+        obstacles,
+      });
+      guestTagRects.push({
+        x: pos.x - estimateNameTagHalfWidth(label),
+        y: pos.y - TAG_HEIGHT,
+        width: estimateNameTagHalfWidth(label) * 2,
+        height: TAG_HEIGHT,
+      });
+      return { label, x: pos.x, y: pos.y };
+    })
+    .filter((tag): tag is { label: string; x: number; y: number } => !!tag);
 
   /* ---------------- 手里的东西 ---------------- */
 
@@ -1168,6 +1596,37 @@ export const Puppet2D: React.FC<{ scene: Puppet2DScene; frame: number }> = ({ sc
     }
   }
 
+  /**
+   * 手里的道具：位置只是手，但尺寸/标签要走和地面道具同一条"被讲解物"规则。
+   * 饼干这类物理上很小的东西在手里只有几十像素，需要同样的可见性下限。
+   */
+  const carryView = scene.carry && carryPos
+    ? (() => {
+        const [px, py] = carryPos;
+        const n = Math.max(1, Math.min(10, Math.round(Number(scene.carry!.count) || 1)));
+        const layout = countLayout(n);
+        const carryGlow = focusGlow(scene.carry!.label);
+        const sizePx = focusGlyphPx(scene.carry!.size * ppu, carryGlow > 0);
+        const copyPx = sizePx * Math.min(1, 2.4 / layout.cols);
+        const gap = copyPx * 1.02;
+        const centers = layout.slots.map((slot) => [
+          px + (slot.x - 0.5) * layout.cols * gap,
+          py + (slot.y - 0.5) * layout.rows * gap,
+        ]);
+        return {
+          centers,
+          copyPx,
+          glow: carryGlow,
+          labelAt: scene.carry!.label
+            ? {
+                x: px,
+                y: Math.min(...centers.map((c) => c[1])) - copyPx / 2 - 12,
+              }
+            : null,
+        };
+      })()
+    : null;
+
   return (
     <div style={{ position: 'absolute', inset: 0 }}>
       {/* 场地：天、地、围栏、树、长椅、沙坑、摩天轮，以及整座滑梯（含爬梯）。
@@ -1179,34 +1638,11 @@ export const Puppet2D: React.FC<{ scene: Puppet2DScene; frame: number }> = ({ sc
         viewBox="0 0 1920 1080"
         style={{ position: 'absolute', inset: 0, overflow: 'visible' }}
       >
-        {/* 道具画在角色之前：被手指着的东西应该在身体后面，不然会挡住脸。
+        {/* 高道具画在角色之前：被手指着的高东西（桌子、滑梯图标）不该挡住脸。
+            小道具在角色之后画（见下方 front 层），腿就不会盖住被讲解的东西。
             坐标是世界单位，和角色/布景走同一条投影——取景一旦平移（内容偏左
             就整体右移），屏幕坐标的道具不会跟着动，角色和道具就会错位。 */}
-        {(scene.props || []).map((p, i) => {
-          const [px, py] = projectWorld([p.x, p.y, 0]);
-          const sizePx = p.size * ppu;
-          return (
-            <g key={`prop-${i}`} transform={`translate(${px} ${py})`}>
-              {/* node 的绘制盒子是 -80..80，按目标尺寸缩放 */}
-              <g transform={`scale(${sizePx / 160})`}>{p.node}</g>
-              {p.label ? (
-                // 标签放道具上方：地面线以下是字幕区，写在下面会被字幕压住
-                <text
-                  y={-sizePx / 2 - 14}
-                  textAnchor="middle"
-                  fontSize={34}
-                  fontWeight={900}
-                  fill={accent}
-                  stroke="#ffffff"
-                  strokeWidth={6}
-                  paintOrder="stroke"
-                >
-                  {p.label}
-                </text>
-              ) : null}
-            </g>
-          );
-        })}
+        {propViews.filter((v) => !v.front).map(renderStageProp)}
 
         {/* 梯子必须在角色之前画（背景层），否则会盖住手脚。
             有世界时梯子由 WorldLayer 画——它是滑梯的一部分，不是这一幕的道具；
@@ -1221,6 +1657,24 @@ export const Puppet2D: React.FC<{ scene: Puppet2DScene; frame: number }> = ({ sc
             s={ppu}
           />
         ) : null}
+
+        {/* 配角最先画：他们站在主角动作旁边（排队/观看），不抢画面焦点 */}
+        {guestPoses.map((guestPose, i) => (
+          <Figure2D
+            key={`guest-${i}`}
+            rig={guestList[i].rig}
+            pose={guestPose}
+            facing={guestXs[i] < root[0] ? 1 : -1}
+            camera={camera}
+            scale={guestList[i].rig.scale || 1}
+            accent={accent}
+            dribble={null}
+            dim={0.96}
+            mood={activeMood}
+            glow={focusGlow(guestList[i].label)}
+            pop={focusGlow(guestList[i].label) > 0 ? envelope.pop : 0}
+          />
+        ))}
 
         {/* 群像同伴先画：主角压在最上面，名条与气泡仍只属于主角 */}
         {ensemblePoses.map((companion, i) => (
@@ -1248,6 +1702,9 @@ export const Puppet2D: React.FC<{ scene: Puppet2DScene; frame: number }> = ({ sc
             accent={accent}
             dribble={null}
             dim={0.97}
+            mood={activeMood}
+            glow={focusGlow(coSpec?.label)}
+            pop={focusGlow(coSpec?.label) > 0 ? envelope.pop : 0}
           />
         ) : null}
 
@@ -1259,43 +1716,49 @@ export const Puppet2D: React.FC<{ scene: Puppet2DScene; frame: number }> = ({ sc
           scale={mainScale}
           accent={accent}
           dribble={dribble ? { ball: dribble.ball, squash: dribble.squash } : null}
+          worn={scene.worn}
+          mood={activeMood}
+          glow={focusGlow(scene.mainLabel)}
+          pop={focusGlow(scene.mainLabel) > 0 ? envelope.pop : 0}
         />
 
+        {/* 小道具画在角色之后：它们够不到脸，但腿和身体再也盖不住被讲解的东西 */}
+        {propViews.filter((v) => v.front).map(renderStageProp)}
+
         {/* 手里的东西画在角色之后：捧在身前的东西压住肚皮才像"拿着" */}
-        {scene.carry && carryPos
-          ? (() => {
-              const [px, py] = carryPos;
-              const sizePx = scene.carry.size * ppu;
-              return (
-                <g transform={`translate(${px} ${py})`}>
-                  <g transform={`scale(${sizePx / 160})`}>{scene.carry.node}</g>
-                  {scene.carry.label ? (
-                    <text
-                      y={-sizePx / 2 - 14}
-                      textAnchor="middle"
-                      fontSize={34}
-                      fontWeight={900}
-                      fill={accent}
-                      stroke="#ffffff"
-                      strokeWidth={6}
-                      paintOrder="stroke"
-                    >
-                      {scene.carry.label}
-                    </text>
-                  ) : null}
-                </g>
-              );
-            })()
-          : null}
+        {carryView ? (
+          <g>
+            {carryView.centers.map((center, i) => (
+              <g key={`carry-${i}`} transform={`translate(${center[0]} ${center[1]})`}>
+                {/* 手里的东西被这一句旁白点名时同样给光：小物件没有地面可踩，光池落在手里 */}
+                {carryView.glow > 0 ? (
+                  <circle r={carryView.copyPx * 0.72} fill={accent} opacity={0.16 * carryView.glow} />
+                ) : null}
+                <g transform={`scale(${carryView.copyPx / 160})`}>{scene.carry!.node}</g>
+              </g>
+            ))}
+          </g>
+        ) : null}
+
+        {/* 标签牌统一最后画：道具标签被身体压住时，白字压白兔就读不出来了 */}
+        {propViews.map((v) =>
+          v.labelAt && v.p.label ? (
+            <PropTag key={`tag-${v.key}`} x={v.labelAt.x} y={v.labelAt.y} text={v.p.label} accent={accent} />
+          ) : null,
+        )}
+        {carryView && carryView.labelAt && scene.carry!.label ? (
+          <PropTag x={carryView.labelAt.x} y={carryView.labelAt.y} text={scene.carry!.label} accent={accent} />
+        ) : null}
       </svg>
 
-      {/* 名条：与 3D 舞台同一位置（左上），不压地面也不压字幕 */}
-      {scene.label ? (
+      {/* 名条：贴在执行者头顶（同一套投影），不再固定在左上角 */}
+      {scene.label && nameTag ? (
         <div
           style={{
             position: 'absolute',
-            left: 64,
-            top: 132,
+            left: nameTag.x,
+            top: nameTag.y,
+            transform: 'translate(-50%, -100%)',
             padding: '8px 26px',
             borderRadius: 999,
             background: accent,
@@ -1304,24 +1767,61 @@ export const Puppet2D: React.FC<{ scene: Puppet2DScene; frame: number }> = ({ sc
             fontWeight: 900,
             whiteSpace: 'nowrap',
             boxShadow: '0 8px 18px rgba(0,0,0,0.16)',
+            pointerEvents: 'none',
           }}
         >
           {scene.label}
         </div>
       ) : null}
 
+      {/* 配角名条：比主角小一号、深色底，位置同样贴着各自的身体 */}
+      {guestTags.map((tag) => (
+        <div
+          key={`guest-tag-${tag.label}`}
+          style={{
+            position: 'absolute',
+            left: tag.x,
+            top: tag.y,
+            transform: 'translate(-50%, -100%)',
+            padding: '6px 18px',
+            borderRadius: 999,
+            background: 'rgba(30,44,52,0.78)',
+            color: '#fff',
+            fontSize: 26,
+            fontWeight: 800,
+            whiteSpace: 'nowrap',
+            pointerEvents: 'none',
+          }}
+        >
+          {tag.label}
+        </div>
+      ))}
+
       {/* 覆盖层：对话气泡这类 HTML 元素挂在角色之上。
           出场时刻可延后（overlayFrom）：多动作幕里，气泡从第一帧就挂着等于剧透，
-          孩子还没看到"指"，台词已经先出现了。 */}
+          孩子还没看到"指"，台词已经先出现了。
+          收场时刻同样可控（overlayUntil）：旁白进入下一句时气泡落幕，不再挂到整幕。
+          未给出时不淡出，保持旧行为。 */}
       {scene.overlay ? (
         <div
           style={{
             position: 'absolute',
             inset: 0,
-            opacity:
-              scene.overlayFrom === undefined
-                ? 1
-                : clamp((frame / totalFrames - scene.overlayFrom) / 0.04, 0, 1),
+            opacity: (() => {
+              if (scene.overlayFrom === undefined && scene.overlayUntil === undefined) return 1;
+              const progress = frame / totalFrames;
+              const fadeIn =
+                scene.overlayFrom === undefined
+                  ? 1
+                  : clamp((progress - scene.overlayFrom) / 0.04, 0, 1);
+              // 收场用固定 5 帧：气泡退场只该是一闪，不该按幕长摊成 0.4 秒的半透明残影
+              // （QA 抽帧正好落在淡出中途，会把"半透明"判成文字对比度不足）。
+              const fadeOut =
+                scene.overlayUntil === undefined
+                  ? 1
+                  : clamp((scene.overlayUntil * totalFrames - frame) / 5, 0, 1);
+              return Math.min(fadeIn, fadeOut);
+            })(),
           }}
         >
           {scene.overlay}

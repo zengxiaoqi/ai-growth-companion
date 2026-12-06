@@ -26,6 +26,7 @@ import {
   normalizeSceneContract,
 } from '../../../modules/learning/video/scene-contract';
 import { sceneContractMode } from '../../../modules/learning/video/scene-contract-mode';
+import { auditNarrationStaging } from '../../../modules/learning/video/narration-staging';
 import { closeSubjectGaps } from '../../../modules/learning/video/subject-gap-repair';
 import {
   action3dPropViolations,
@@ -38,6 +39,7 @@ import { dropInvalidEnsembles, ensembleViolations } from '../../../modules/learn
 import {
   SCENE_CONTRACT_PROMPT,
 } from '../../../modules/learning/video/scene-contract-prompt';
+import { VENUE_IDS } from '../../../modules/learning/video/stage-pure/venue-ids';
 import { BaseTool } from '../base-tool';
 import { RegisterTool } from '../decorators/register-tool';
 import type { ToolMetadata, ToolResult, ToolExecutionContext } from '../../core';
@@ -408,12 +410,12 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
       "voiceRole": "narrator | child | teacher | friend (可选，默认 narrator；仅当本幕旁白由某个角色说出时标注)",
       "onScreenText": "string (屏幕显示文字，4-12个中文字符)",
       "visualDescription": "string (30-60字的视觉构图描述：角色动作、物品位置、背景风格)",
-      "setting": { "timeOfDay": "day | dusk | night" },
+      "setting": { "timeOfDay": "day | dusk | night", "venue": "string (可选: ${VENUE_IDS.filter((id) => id !== 'night').join(' | ')}；旁白描写的场地，渲染层照用不猜。室内用 classroom；夜晚只写 timeOfDay，不要写 venue=night)" },
       "props": "array of 0-3 (先声明、再引用：这里写过的名字，performance.actions[].propId 才能引用。例：[{"name":"洒水壶","place":"hand","heightRatio":0.22}]。name 用孩子听得懂的具体名词，≤12字；heightRatio 占角色身高的比例（不写按 0.35）；place: hand=拿在手里 / floor=放在地上 / worn=穿在身上 / on=放在某物上 / in=在某物里；place=on/in 时必须写 anchor（承载道具名）；affords: surface/container/canopy/page/@sky；state: split(pieces 2-8) / open(shows) / empty(contents) / full(contents)；count 1-10；parts 1-10；只要写了 count/pieces/parts 就必须写 quote——本幕旁白里的原文片段，且恰好含这个数。组合：split 不与 count 同用；anchor 优先于 holder；worn 不与 anchor/state 同用；anchor 只允许一层；shows/contents 各占一个道具名额)",
       "track": "object|null (仅编号轨道用：{ cells: [1-12个字符串], runner?: 主体名, path?: 索引数组, highlight?: 索引数组, quote: 旁白原文片段 }；cells.length 不是数量声明)",
       "performance": "object|null (这一幕角色真的在动时才填，否则省略。让画面演出动作，不是只把角色摆着)",
-      "performance.actors": "array of 1-3 { id, label, role, count?, quote? }，只写一次，后续 action 继承。id 用具体名词的英文小写(bear/rabbit/tiger); label 用旁白里的中文叫法(小熊/小兔); role 按动词: handover→giver+receiver, lift-together→helper+helper, speak→speaker+target, 其余→helper。count/quote 只用于群像：同一形象画多个（如三只小兔），见下方 Ensemble 规则",
-      "performance.actions": "array of 1-3 动作, 按时间先后排列（最多 3 个）。这是'一幕多动作'的载体: '走过去→指着滑梯→说一句话' 写在同一幕的 3 个 action 里, 不要拆成三幕",
+      "performance.actors": "array of 1-3 { id, label, role, count?, quote? }。只写这一幕的演员表，后续 action 继承它只是为了让动作有角色名——不表示每个演员都演：渲染器只让一个有骨架的演员执行整条动作序列，其余演员站在旁边（最多拍手）。id 用具体名词的英文小写(bear/rabbit/tiger); label 用旁白里的中文叫法(小熊/小兔); role 按动词: handover→giver+receiver, lift-together→helper+helper, speak→speaker+target, 其余→helper。count/quote 只用于群像：同一形象画多个（如三只小兔），见下方 Ensemble 规则",
+      "performance.actions": "array of 1-3 动作, 按时间先后排列（最多 3 个），必须都是同一个角色的连续动作。'走过去→指着滑梯→说一句话' 写在同一幕的 3 个 action 里, 不要拆成三幕；两个角色同时做不同的事则拆成两幕",
       "performance.actions[].verb": "walk | climb | point | speak | cheer | sit | hold | slide | dribble | handover | lift-together（${SOLO_VERBS.join('/')} 必须是这一幕唯一的动作，同幕其它动作不会播放；${TERMINAL_VERBS.join('/')} 只能放在最后一个: 结束时角色已在高处）",
       "performance.actions[].propId": "string (可选, 指向本幕 props[].name 里的一个名字, 或内置道具英文 id: slide | ball —— 只有这两个是三维舞台的模型名; slide 动词必须配 slide, dribble 必须配 ball)",
       "performance.actions[].action3d": "object (可选, 仅 slide/dribble 填: { motion: 'slide'|'dribble', actorId: 主角 id }。只描述意图，不要填坐标/高度/帧数——几何与时长由渲染层的资产注册表决定，填了也会被忽略)",
@@ -494,7 +496,22 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
       '- Two or three consecutive actions belong in ONE scene ("walks over -> points at the slide',
       '  -> says a line" = 3 actions), not three scenes. Splitting them turns a gesture into three',
       '  shot changes and the child loses the action. Max 3 actions per scene.',
-      '- Write "performance.actors" once; each action inherits it. Do not repeat the cast per action.',
+      '- Every beat the narration describes must be playable by the declared actions (or by a',
+      '  declared prop state change with "from"). Do NOT narrate a second event that no action can',
+      '  perform — building the castle after handing over blocks, switching players, a crowd',
+      '  arriving. Put that beat in the next scene with its own action, or omit it from the',
+      '  narration. Text the picture cannot show is a failure, not decoration.',
+      '- Write "performance.actors" once; each action inherits it. Inheritance only names the',
+      '  cast — it does NOT make every actor perform. The renderer plays the whole action list',
+      '  on ONE character (the first declared actor with a body); the other actors stand beside',
+      '  it and only idle or clap. Handover / lift-together are the only two-actor actions.',
+      '  If two characters act differently, that is two scenes, not two actions.',
+      '- Only ONE hand-held prop is drawn per scene. Declare at most one prop with',
+      '  place:"hand"; put other carried things on the ground or in another scene.',
+      '- The narration may only name actors and props this scene declares: never mention an',
+      '  animal that is not in performance.actors, and never say 拿着/抱着 about a prop this',
+      '  scene does not carry. "一个人/独自" goes with a one-actor cast; "朋友们/大家一起玩"',
+      '  goes with a cast of two or more.',
       '- handover: one character gives a prop to another (giver + receiver, set propId).',
       '- lift-together: two characters lift/carry one prop together (two helpers, set propId).',
       '- speak: a character speaks a line (speaker + optional target, set speech to the exact words).',
@@ -540,12 +557,13 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
       `- Scenes 2-${sceneCount - 1}: core-concept/example/practice (展开知识点，举例说明)`,
       `- Scene ${sceneCount}: summary (总结回顾，巩固记忆)`,
       '',
-      '## Animation Template (MANDATORY per scene):',
-      '- Every scene MUST have an animationTemplate with a valid id from the list below.',
-      "- Choose the MOST appropriate template for each scene's content.",
-      '- Fill in ALL required parameters for the chosen template.',
+      '## Visual Structure (exactly ONE owner per scene):',
+      '- Choose ONE primary way to draw the scene: animationTemplate / figure / sceneGraph(+performance) / props+performance.',
+      '- Use animationTemplate ONLY when a listed template can draw every subject, action and on-screen text this scene declares.',
+      '- If no template can draw them, omit animationTemplate and let figure / sceneGraph / performance carry the scene.',
+      '- Do NOT combine a template with figure / sceneGraph / performance: the template wins and the other structures are discarded.',
       '',
-      '## Picture grammar (MANDATORY: every scene MUST carry exactly ONE of figure / sceneGraph)',
+      '## Picture grammar (applies when the scene uses figure or sceneGraph):',
       '- Ask this question for every scene: "if I draw this knowledge as a shape, does the shape itself',
       '  explain it?"  Yes -> use figure.  No -> use sceneGraph.',
       '- USE figure when the knowledge IS a picture: rainbow (an arc of seven colours), solar system',
@@ -737,9 +755,10 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
   }
 
   /**
-   * 三维动作的布景契约：slide 只能配 slide、dribble 只能配 ball（或不写 propId）。
-   * 违约的动作会在演出校验里作废，这一幕的动作就丢了——所以作为问题回喂重试，
-   * 不在下游静默吞掉。与契约模式无关：演出字段在任何模式下都会被读。
+   * 三维动作的道具引用契约：propId 要么指向本幕 props[] 声明的道具，要么是
+   * 动词自己的布景 mesh（slide / ball）。引用写错不再作废动作（那会连演员
+   * 一起丢掉），但要在生成期回喂：注册表按动词取 mesh，画面是否对得上由
+   * QA 判断，模型这里还有机会改正引用或换个动词。
    *
    * 同一类问题还有"会被丢弃的动作"：独占动词与别的动作同幕、终态动作后还有动作。
    * 渲染装配用 composePerformance 丢掉它们只记一条 warn，成片里就只演了一部分
@@ -750,9 +769,9 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
     for (const scene of storyboard.scenes) {
       for (const violation of action3dPropViolations(scene)) {
         issues.push(
-          `scene「${scene.title}」 stage-prop-mismatch: action ${violation} is invalid — ` +
-            `slide must use propId "slide", dribble must use propId "ball"; ` +
-            `otherwise pick a verb that fits the narration (e.g. hold / point / cheer)`,
+          `scene「${scene.title}」 stage-prop-mismatch: action ${violation} has an unresolved prop reference — ` +
+            `propId must name a prop declared in this scene's props[] or the verb's own stage mesh ` +
+            `(slide→"slide", dribble→"ball"); declare the prop or pick a verb that fits the narration`,
         );
       }
       const dropped = droppedPerformanceVerbs(scene.performance);
@@ -813,9 +832,15 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
   }
 
   /**
-   * 契约覆盖（方案 §5、§9）：v2 模式下逐幕核对声明与旁白——时段、数量/状态的
-   * `quote` 绑定、编号轨道、锚点。问题作为生成重试的话术回喂；`props` 模式下游
-   * 不读这些字段，提前要求只会让模型写一批会被静默丢掉的声明，所以不开。
+   * 契约覆盖（方案 §5、§9）：逐幕核对声明与旁白。
+   *
+   * 两段判定：
+   *  1) 旁白–演出闭合（所有模式）：旁白点名但声明里没有的角色/动作/承载，
+   *     以及一幕只能演一个人、手里只能拿一个道具这些渲染器能力边界。
+   *     这些不是"参数不合法"，是画面永远兑现不了的句子，必须回喂重写。
+   *  2) v2 声明自洽：时段、数量/状态的 `quote` 绑定、编号轨道、锚点。
+   *     `props` 模式下游不读这些字段，提前要求只会让模型写一批会被静默
+   *     丢掉的声明，所以这一段只开 v2。
    *
    * `quote` 里是否包含道具名只作提示（§5.3）：做成硬校验就要做同义词匹配，
    * 又回到词表了。
@@ -824,10 +849,17 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
     issues: string[];
     problems: number;
   } {
-    if (sceneContractMode() !== 'v2') return { issues: [], problems: 0 };
     const issues: string[] = [];
     let problems = 0;
     for (const scene of storyboard.scenes) {
+      const label = `scene「${scene.title}」`;
+      for (const staging of auditNarrationStaging(scene, scene.narration)) {
+        problems += 1;
+        if (issues.length < 4) {
+          issues.push(`${label} ${staging.code}: ${staging.detail}`);
+        }
+      }
+      if (sceneContractMode() !== 'v2') continue;
       const audit = auditSceneContract(
         scene,
         scene.narration,
@@ -835,7 +867,6 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
         scene.animationTemplate?.params,
       );
       problems += audit.problems.length;
-      const label = `scene「${scene.title}」`;
       for (const problem of audit.problems) {
         if (issues.length >= 4) break;
         issues.push(`${label} ${problem.code}: ${problem.detail}`);

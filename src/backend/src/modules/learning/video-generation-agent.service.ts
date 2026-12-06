@@ -33,6 +33,7 @@ import {
 } from './visual-asset.service';
 import { normalizeSceneGraph } from './video/scene-graph';
 import { resolveSceneVenues, type SceneWorld, type SlideGeometry } from './video/scene-venue';
+import { resolveSceneMood } from './video/mood-arc';
 import { normalizeFigureSpec, normalizeRenderableFigure } from './video/figure-spec';
 import { repairSceneSubjectCoverage } from './video/scene-subject-coverage';
 import {
@@ -52,6 +53,7 @@ import {
 import {
   arbitrateNativeTemplate,
   collectSceneCast,
+  STORY_SCENE_TEMPLATE_ID,
   YIELDED_TEMPLATE_ID,
   type ArbitrationResult,
 } from './video/native-template-arbiter';
@@ -93,6 +95,7 @@ import {
   matchKeyword,
 } from './visual-keywords.config';
 import { checkTemplateFit } from './video/native-template-fit';
+import { drawableCharacter, undrawableItems } from './video/render-drawability';
 import {
   auditSceneContract,
   declaredSemanticsOf,
@@ -431,6 +434,28 @@ export class VideoGenerationAgentService {
         !templateCarriesSubject
       ) {
         errors.push(`${label}: no renderable subject structure for topic "${topic}"`);
+      }
+
+      // 可画性预检：story-scene 是唯一视觉结构时，模板声明的物品必须落在
+      // 渲染端词表里。画不出就不是"画得简单"，而是"画错"——在入队前拒绝，
+      // 不烧完整渲染预算。有 figure/graph/演出/道具时交给渲染仲裁让位。
+      if (template === STORY_SCENE_TEMPLATE_ID && !hasExplicitVisual) {
+        const params =
+          scene?.animationTemplate?.params ||
+          scene?.animationParams ||
+          scene?.visual?.templateParams ||
+          {};
+        const templateItems = (Array.isArray(params?.items) ? params.items : [])
+          .map((item: any) => this.toText(typeof item === 'string' ? item : item?.label || item?.id))
+          .filter(Boolean);
+        const missingItems = undrawableItems(templateItems);
+        if (missingItems.length) {
+          errors.push(
+            `${label}: unrenderable_subjects (${missingItems
+              .map((item) => `item:${item}`)
+              .join(', ')}); story-scene cannot draw them and no alternative structure exists`,
+          );
+        }
       }
     });
 
@@ -840,10 +865,14 @@ export class VideoGenerationAgentService {
         const rawSetting =
           scene?.setting ?? payloadScene?.setting ?? payloadScene?.visual?.setting;
         const tod = typeof rawSetting === 'string' ? rawSetting : rawSetting?.timeOfDay;
+        // 声明优先：分镜写了场地就照用，keyword 只负责没写的幕
+        const declaredVenue =
+          typeof rawSetting === 'string' ? undefined : rawSetting?.venue;
         return {
           text: this.sceneVenueText(scene),
           usesSlide: this.sceneUsesSlide(scene),
           ...(isTimeOfDay(tod) ? { timeOfDay: tod } : {}),
+          ...(typeof declaredVenue === 'string' ? { declaredVenue } : {}),
         };
       }),
       lessonHint,
@@ -982,7 +1011,21 @@ export class VideoGenerationAgentService {
           mentions,
           propIds: props.map((p) => p.id),
         });
-      const motionActorId = interaction?.puppet?.actorId || interaction?.actors[0]?.id;
+      /**
+       * 舞台主角必须挑一个**画得出来**的演员：声明里的第一人可能是老师/小朋友
+       * 这类没有骨架的形象，直接拿 actors[0] 会让整幕落进矢量单人舞台——
+       * 同场声明的小熊、小兔通通消失（实测"只有老师头像"）。只要演员表里
+       * 有人有骨架，就让骨架演员上台、其余有骨架的当 guests；无骨架的
+       * 仍以旁观者名条出现，不丢信息。
+       */
+      const riggedDeclaredActor = (interaction?.actors ?? []).find(
+        (actor) =>
+          !!actor.id && Object.prototype.hasOwnProperty.call(ACTOR_RIGS, actor.id),
+      );
+      const motionActorId =
+        interaction?.puppet?.actorId ||
+        riggedDeclaredActor?.id ||
+        interaction?.actors[0]?.id;
       const actorSupportsRig =
         !!motionActorId && Object.prototype.hasOwnProperty.call(ACTOR_RIGS, motionActorId);
       // 降级可观测。文案里明明在演一个动作，却没有 interaction 承载它——
@@ -1071,6 +1114,18 @@ export class VideoGenerationAgentService {
           : null;
       const accentColor =
         accentOverride || animalConfig?.accentColor || this.resolveSceneAccent(tags, index);
+      /**
+       * 旁白明确"不说话/沉默"时，动作里残留的 speak 不应再冒泡——画面与
+       * 孩子听到的句子直接矛盾，是 QA 必判的图文不符。
+       */
+      const silentNarration = /不说话|没有说话|没吭声|不出声|一声不吭|沉默|沉默不语/.test(narration);
+      /**
+       * 表情通道：旁白已经把情绪说给孩子听了（"耳朵耷拉下来""开心地笑了"），
+       * 画面却永远一张笑脸，是另一种图文不符。只认旁白的显式情绪词。
+       * 一幕里两种情绪都有时带反转点，别让最后那句"真甜呀"还在哭。
+       */
+      const moodArc = resolveSceneMood(narration, silentNarration);
+      const sceneMood = moodArc.mood;
 
       // 画板优先，且与关系图互斥：图形本身就是知识时，"节点+标签"是降级表达。
       // 校验不过就整份丢掉，退回关系图，绝不把脏几何带进渲染器。
@@ -1136,8 +1191,15 @@ export class VideoGenerationAgentService {
        * 多人交互（handover / lift-together）仍留在 ActionStage：那需要两个身体
        * 之间的接触关系，单角色骨架演不了——这才是真正的渲染器能力边界。
        */
-      const singleActorGesture =
-        interaction && !action3d && actorSupportsRig && interaction.actors.length === 1
+      /**
+       * 单人原语映射到当前舞台主角。人数不再作为门槛：一幕可以声明多个演员，
+       * 但动作仍有一个执行者（双人接触由 duoPartner 单独承载）。以人数为门槛
+       * 会让"小兔和小熊一起爬"这类幕既不进 2D 骨架、也不满足 3D/矢量条件，
+       * 最后落进对 climb 返回 null 的徽章分支——整幕只剩背景。
+       * 未参演的声明演员由 guests（见下）站到动作旁边，不会消失。
+       */
+      const soloGesture =
+        interaction && !action3d && actorSupportsRig
           ? (VERB_AS_MOTION[interaction.verb] ?? null)
           : null;
       /**
@@ -1162,8 +1224,10 @@ export class VideoGenerationAgentService {
        * 不是美术问题，是**渲染器只支持一个人**导致的：单角色骨架演不了"两个身体
        * 之间的接触"，那就把骨架扩成能演两个人，而不是给这两个动词另开一种画法。
        *
-       * 两个人的动作都是 hold（双手在身前托着东西）：手的位置就是道具的挂点，
-       * 于是"递到手里"和"两人一起托着"都落在同一套几何上，不需要额外的关键帧。
+       * 两人的手都是道具的挂点，所以两种动词落在同一套几何上；区别在姿态的
+       * 时间线：递给用 hold（东西停在对方身前），合抬用 lift（俯身托住后举高）。
+       * 都复用 hold 时"一起抬"在静态帧上与"站着扶东西"同构，旁白点名的抬举
+       * 动作从未发生过（任务 90 blocker）。
        */
       const duoPartner =
         !action3d &&
@@ -1176,7 +1240,16 @@ export class VideoGenerationAgentService {
         interaction.actors.length >= 2
           ? interaction.actors[1]
           : null;
-      const duoMotion: PuppetMotion | null = duoPartner ? 'hold' : null;
+      /**
+       * 合抬的"抬"必须发生在画面上：同一挂点、两种姿态。递给是"东西停在
+       * 对方身前"（hold），一起抬是"东西被举高"（lift）。两个表演者用同一
+       * 条姿态时间线，道具挂点（两人手的中点）才会同步上升。
+       */
+      const duoMotion: PuppetMotion | null = duoPartner
+        ? interaction?.verb === 'lift-together'
+          ? 'lift'
+          : 'hold'
+        : null;
       /**
        * 无骨架演员的主动作不能借用 puppetMotion：单动作时 sequence / 手势 / 双人
        * 三条骨架路径都为空，puppetMotion 也会是 null。直接从演出契约取一个动作，
@@ -1188,11 +1261,13 @@ export class VideoGenerationAgentService {
         (interaction ? (VERB_AS_MOTION[interaction.verb] ?? null) : null);
 
       const puppetMotion: PuppetMotion | null =
-        sequence?.[0]?.motion ?? interaction?.puppet?.motion ?? singleActorGesture ?? duoMotion;
+        sequence?.[0]?.motion ?? interaction?.puppet?.motion ?? soloGesture ?? duoMotion;
       const puppet =
         !action3d && actorSupportsRig && puppetMotion
           ? resolvePuppet(puppetMotion, {
-              actorId: interaction?.puppet?.actorId || interaction?.actors[0]?.id,
+              // 与 motionActorId 同一判据：声明里的第一人可能画不出来，
+              // 这里用 actors[0] 会让骨架挂在"老师"这种无骨架的 id 上。
+              actorId: motionActorId,
               steps: interaction?.puppet?.steps,
               sceneDurationFrames: Math.round(durationSec * 30),
             })
@@ -1223,7 +1298,7 @@ export class VideoGenerationAgentService {
           ? [vectorSingle]
           : [];
       const vectorSpeech =
-        vectorSteps.length > 0
+        vectorSteps.length > 0 && !silentNarration
           ? ([...(performance?.actions ?? [])].reverse().find((action) => action.speech)?.speech ??
             interaction?.speech)
           : undefined;
@@ -1289,6 +1364,37 @@ export class VideoGenerationAgentService {
       const sequenceSpeech = sequence
         ? [...(performance?.actions ?? [])].reverse().find((a) => a.speech)?.speech
         : undefined;
+      /**
+       * 台词不一定只出现在可串演的动作里：`sit` 已成为终态后，"坐下→说话"
+       * 只剩坐姿，台词仍必须说出口。所以气泡文案独立于播放表，从整幕动作里取
+       * 最后一句。
+       */
+      const performanceSpeech = performance
+        ? [...performance.actions].reverse().find((a) => a.speech)?.speech
+        : undefined;
+      const renderSpeech = silentNarration ? undefined : sequenceSpeech ?? performanceSpeech;
+      /**
+       * 本幕被拿在手里的道具。判据是**动作**（hold/handover/lift-together），
+       * 不是分镜把 place 写成了什么：scene-2 的积木声明为 floor，但动作是
+       * "抱着积木"，只认 place:"hand" 会让积木永远留在地上。
+       * 没有这类动作时保留历史行为（place:"hand" 的单人手持）。
+       */
+      const carryActionPropId = performance
+        ? [...performance.actions]
+            .reverse()
+            .find(
+              (action) =>
+                (CARRY_VERBS as readonly string[]).includes(action.verb) && !!action.propId,
+            )?.propId
+        : undefined;
+      const carriedProp = carryActionPropId
+        ? props.find(
+            (prop) =>
+              prop.id.toLowerCase() === carryActionPropId.toLowerCase() ||
+              // 分镜常把 propId 写成中文标签（"苹果"），声明列表里是内置 id（apple）
+              (prop.label || '').toLowerCase() === carryActionPropId.toLowerCase(),
+          )
+        : props.find((prop) => prop.place === 'hand');
       const sequencePropId = sequence
         ? (performance?.actions ?? []).find(
             (a) => a.propId && (a.verb === 'point' || a.verb === 'hold'),
@@ -1329,8 +1435,20 @@ export class VideoGenerationAgentService {
             }),
             ...(vectorPerformance ? { vectorPerformance } : {}),
             ...(sequencePropId ? { propId: sequencePropId } : {}),
-            ...(sequenceSpeech ? { speech: sequenceSpeech } : {}),
-            ...(speechAt !== undefined ? { speechAt } : {}),
+            ...(carriedProp
+              ? {
+                  carriedPropId: carriedProp.id,
+                  ...(carriedProp.count ? { carriedCount: carriedProp.count } : {}),
+                }
+              : {}),
+            /**
+             * 必须显式覆盖 interactionBase.speech：沉默幕的主动作可能自带台词，
+             * 只做"有台词才加"的展开会让旧气泡原样留下。
+             */
+            speech: renderSpeech,
+            ...(renderSpeech && speechAt !== undefined ? { speechAt } : {}),
+            ...(sceneMood ? { mood: sceneMood } : {}),
+            ...(moodArc.moodFrom !== undefined ? { moodFrom: moodArc.moodFrom } : {}),
             ...(action3d
               ? { action3d: { ...action3d, rig: resolveActorRig(action3d.actorId) } }
               : {}),
@@ -1344,7 +1462,7 @@ export class VideoGenerationAgentService {
                     ...(duoPartner
                       ? {
                           partner: {
-                            motion: 'hold' as PuppetMotion,
+                            motion: (duoMotion ?? 'hold') as PuppetMotion,
                             actorId: duoPartner.id,
                             label: duoPartner.label,
                             rig: resolveActorRig(duoPartner.id),
@@ -1432,9 +1550,9 @@ export class VideoGenerationAgentService {
       const canDepictActor = (actor: { id?: string; label?: string }): boolean => {
         const id = String(actor.id || '');
         if (id && Object.prototype.hasOwnProperty.call(ACTOR_RIGS, id)) return true;
-        if (id && ANIMAL_EMOJI_MAP[id]) return true;
-        const label = String(actor.label || '').trim();
-        return !!(label && (ANIMAL_EMOJI_MAP[label] || lookupEmoji(label)));
+        // 与 story-scene 仲裁共用同一套"有没有可辨识形象"判定：人名里含「雨/鱼」
+        // 这类单字时，emoji 词表会误判成能画，舞台实际只有首字徽章。
+        return drawableCharacter(actor);
       };
       const derivedStageCast = actorStageRendered
         ? (interaction?.actors ?? []).filter(
@@ -1485,7 +1603,11 @@ export class VideoGenerationAgentService {
           Array<{ id?: string; label?: string }>
         >),
         interactionForRender?.actors,
-        findAnimalMentions(`${narration} ${onScreenText}`),
+        // 画面描述里点名的角色同样是本幕主角：总结/回顾幕常常没有演出，
+        // 只有"小熊和小兔在旁边挥手微笑"这句描述（任务 83 scene-5 因此
+        // 退化成纯文字清单）。角色识别本来就把 visualDescription 算在内，
+        // 主角收集没有理由不认它。
+        findAnimalMentions(`${visualDescription} ${narration} ${onScreenText}`),
       ]);
       const templateReason =
         this.toText(
@@ -1512,6 +1634,7 @@ export class VideoGenerationAgentService {
         title,
         derivedStageCast,
         hasActionPerformance,
+        ...(composed?.primary?.verb ? { coreActionVerb: composed.primary.verb } : {}),
         sceneNarration: narration,
         ...(templateReason ? { templateReason } : {}),
         ...(declaredSemantics ? { declaredSemantics } : {}),
@@ -1549,6 +1672,87 @@ export class VideoGenerationAgentService {
             }
           : undefined;
 
+      /**
+       * 舞台实际渲染了谁。这是"已上台"的唯一判据：
+       *  - 3D 只演 action3d.actorId；
+       *  - 2D 演 puppet.actorId，双人幕再加 partner；
+       *  - 矢量舞台演 vectorPerformance.actorId。
+       * 不能再拿 interaction.actors 全员当已上台——scene-6 的小熊因此既不在
+       * 3D 舞台里、也不在旁观者里，整幕缺失核心角色。
+       */
+      const stagePerformerIds = [
+        action3d?.actorId,
+        puppet?.actorId,
+        duoPartner?.id,
+        vectorPerformance?.actorId,
+      ]
+        .filter((id): id is string => !!id)
+        .map((id) => id.toLowerCase());
+      const isStagePerformer = (actor: { id?: string; label?: string }): boolean =>
+        !!actor.id && stagePerformerIds.includes(actor.id.toLowerCase());
+      /**
+       * 声明在 performance.actors 里、但没被任何舞台渲染的演员：
+       * 交给 2D/3D 舞台以全身形象站到动作旁边（排队、观看、欢呼），
+       * 而不是消失或降级成一个角落徽章。只收有骨架的——无骨架形象走旁观者。
+       *
+       * 与 bystanders 的分工：guests 是**声明的演员表**里的角色；bystanders 是
+       * 旁白提到但没进演员表的角色（没有动作职责，用角落名条提示）。
+       */
+      const guests =
+        action3d || puppet
+          ? (interaction?.actors ?? [])
+              .filter(
+                (actor) =>
+                  !isStagePerformer(actor) &&
+                  !!actor.id &&
+                  Object.prototype.hasOwnProperty.call(ACTOR_RIGS, actor.id),
+              )
+              .slice(0, 2)
+              .map((actor) => {
+                const actorId = actor.id as string;
+                return {
+                  actorId,
+                  label: actor.label,
+                  rig: resolveActorRig(actorId),
+                };
+              })
+          : [];
+      const guestIds = new Set(guests.map((guest) => guest.actorId.toLowerCase()));
+      const performers = interaction?.actors ?? [];
+      const isDeclaredActor = (member: { id?: string; label?: string }): boolean =>
+        performers.some(
+          (actor) =>
+            (!!actor.id &&
+              !!member.id &&
+              actor.id.toLowerCase() === member.id.toLowerCase()) ||
+            (!!actor.label && actor.label === member.label),
+        );
+      const bystanders =
+        action3d || puppet || vectorPerformance
+          ? sceneCast
+              .filter((member) => {
+                if (member.id && guestIds.has(member.id.toLowerCase())) return false;
+                if (isStagePerformer(member)) return false;
+                const declared = isDeclaredActor(member);
+                // 有骨架的声明演员由舞台/guest 承载；无骨架的（老师、小朋友）
+                // 舞台画不出来，降级成名条也比整幕消失好。旁白顺带提到的
+                // 不可画名词仍要求可画，避免一地占位名条。
+                if (declared) {
+                  const rigged = performers.some(
+                    (actor) =>
+                      !!actor.id &&
+                      Object.prototype.hasOwnProperty.call(ACTOR_RIGS, actor.id) &&
+                      ((!!member.id &&
+                        actor.id.toLowerCase() === member.id.toLowerCase()) ||
+                        (!!actor.label && actor.label === member.label)),
+                  );
+                  return !rigged;
+                }
+                return drawableCharacter(member);
+              })
+              .slice(0, 2)
+          : [];
+
       return {
         id: `scene-${index + 1}`,
         title,
@@ -1560,7 +1764,14 @@ export class VideoGenerationAgentService {
         assetTags: tags,
         ...(snailShellStudy ? { snailShellStudy } : {}),
         props,
-        interaction: interactionForRender,
+        interaction:
+          interactionForRender && (bystanders.length || guests.length)
+            ? {
+                ...interactionForRender,
+                ...(guests.length ? { guests } : {}),
+                ...(bystanders.length ? { bystanders } : {}),
+              }
+            : interactionForRender,
         action,
         habitat,
         /**
@@ -1892,6 +2103,10 @@ import { Audio } from "@remotion/media";
 import { ThreeActionStage } from "./three/ThreeActionStage";
 import type { ThreeStageScene } from "./three/ThreeActionStage";
 import { Puppet2D } from "./character/Puppet2D";
+import { speechBubbleVisibleAt, speechBubbleWindow } from "./character/speech-window";
+import type { SpeechWindow } from "./character/speech-window";
+import { beatFocusAt, focusEnvelope } from "./character/beat-focus";
+import type { BeatCue } from "./character/beat-focus";
 import { SnailShellStudyStage } from "./character/SnailShellStudyStage";
 import { WorldLayer } from "./character/WorldLayer";
 import { cameraForWorld, normalizeWorld } from "./character/world";
@@ -2047,6 +2262,29 @@ type SceneInteractionView = {
     /** 群像：同一形象画几个（契约 actors[].count）。缺省 1，与单人幕逐像素一致 */
     ensembleCount?: number;
   };
+  /**
+   * 配角：声明在 performance.actors 里、但没被动作舞台渲染的角色。
+   * 以全身形象站到动作旁边（排队/观看/欢呼），不是角落名条。
+   */
+  guests?: Array<{ actorId: string; label?: string; rig: Action3DView["rig"] }>;
+  /**
+   * 旁观者：旁白点名、但没参与这一幕动作的主角。舞台只演动作参与者，
+   * 他们固定站在右下角，避免"动作优先后配角消失"。
+   */
+  bystanders?: Array<{ id?: string; label: string }>;
+  /**
+   * 动作动词声明的承载道具。place 只是分镜的摆放提示，hold/handover/lift
+   * 才是"这一秒拿在手里"的语义来源；渲染层按它画手持，不再等 place:"hand"。
+   */
+  carriedPropId?: string;
+  carriedCount?: number;
+  /** 旁白显式难过/开心：驱动眉眼、嘴型与长耳下垂。 */
+  mood?: "sad" | "happy";
+  /**
+   * 情绪反转点（0..1 场景进度）：此点之前用 mood，之后变为 happy。
+   * 只有旁白"先难过、后开心"时才给，见 mood-arc.ts。
+   */
+  moodFrom?: number;
 };
 
 type GeneratedScene = {
@@ -2133,8 +2371,8 @@ type GeneratedScene = {
   domain?: string;
   template?: string;
   templateParams?: Record<string, any>;
-  /** v2 场景时段；缺省 = day（老分镜） */
-  setting?: { timeOfDay: "day" | "dusk" | "night" };
+  /** v2 场景时段与场地；缺省 = day / 关键词推断（老分镜） */
+  setting?: { timeOfDay: "day" | "dusk" | "night"; venue?: string };
   /** v2 契约核对证据：不改变渲染，只供 QA/重试定位 */
   contract?: {
     mode: string;
@@ -2167,8 +2405,10 @@ type GeneratedScene = {
   /**
    * 逐字时间轴：由后端用 TTS 词边界算好（每屏的 token 与"第几帧点亮"，场景内相对帧）。
    * 有它就按真实发音点亮；没有就回退按屏长均分估算（旧行为）。
+   * displayStart 是后端算好的换页帧：页与页之间插了静音时，"第一个字提前几帧露出"
+   * 已经不成立，必须直接用这一帧，模板与门禁才量的是同一个窗口。
    */
-  subtitlePages?: { tokens: string[]; starts: number[] }[];
+  subtitlePages?: { tokens: string[]; starts: number[]; displayStart?: number }[];
   /**
    * 语义动作的时间窗：节点 id → { start, end }（场景内相对帧）。
    * 后端按"这个名字在第几帧被念到、那句话到哪帧说完"算好，让"水汽上升"只在
@@ -2903,6 +3143,26 @@ const propLabelOf = (scene: GeneratedScene, id?: string): string => {
 };
 
 /**
+ * 舞台实际演的是谁，名条就写谁。
+ *
+ * 装配期的主角是"演员表里第一个有骨架的人"，不一定是 actors[0]——老师、
+ * 小朋友这类无骨架条目会被跳过。名条固定取 actors[0] 时，画面在演小熊、
+ * 标签却写着老师，孩子会把两个人认混。
+ */
+const actorLabelOf = (
+  actors: Array<{ id?: string; label?: string }> | undefined,
+  actorId?: string,
+): string | undefined => {
+  const list = actors || [];
+  if (actorId) {
+    const key = actorId.toLowerCase();
+    const match = list.find((actor) => (actor.id || "").toLowerCase() === key);
+    if (match) return match.label;
+  }
+  return list[0] ? list[0].label : undefined;
+};
+
+/**
  * 把道具画到当前坐标系里：只负责"晃多少"。
  *
  * 为什么是 <g translate(0 半盒+wobble)>：这些调用点都包在 -80..80 的盒子里，
@@ -3320,8 +3580,14 @@ const VectorPerformanceStage: React.FC<{ scene: GeneratedScene; duration: number
   const groupCenter = x + (offsets[0] + offsets[offsets.length - 1]) / 2;
   const bob = Math.sin(frame / (moving ? 6 : 14)) * (moving ? 5 : 7);
   const tilt = step.motion === "sit" ? -5 : step.motion === "cheer" ? Math.sin(frame / 7) * 3 : 0;
+  // 气泡只属于旁白里被引用的那一句：有时间轴时按真实起止显示，
+  // 没有时间轴（旧任务）才回退到 speechAt → 幕末的旧行为。
+  const bubbleWindow = speechWindowFor(scene, duration, vp.speech);
   const speaking =
-    !!vp.speech && (vp.speechAt === undefined || scaled >= total * vp.speechAt);
+    !!vp.speech &&
+    (bubbleWindow.kind === "timed"
+      ? speechBubbleVisibleAt(bubbleWindow, frame)
+      : vp.speechAt === undefined || scaled >= total * vp.speechAt);
   const gesture = step.motion === "point" || step.motion === "wave" || step.motion === "cheer"
     ? "wave"
     : step.motion === "hold"
@@ -3383,7 +3649,16 @@ const VectorPerformanceStage: React.FC<{ scene: GeneratedScene; duration: number
   );
 };
 
-/** 说话气泡：挂在说话者头顶，尾巴朝向听者 */
+/** 说话气泡：挂在说话者头顶，尾巴朝向听者。几何常量同时供名条避让估算使用。 */
+const SPEECH_BUBBLE_TOP = 120;
+const SPEECH_BUBBLE_EDGE = 380;
+const SPEECH_BUBBLE_MAX_WIDTH = 620;
+const SPEECH_BUBBLE_FONT = 46;
+const SPEECH_BUBBLE_PAD_X = 40;
+const SPEECH_BUBBLE_PAD_Y = 26;
+const SPEECH_BUBBLE_BORDER = 6;
+const SPEECH_BUBBLE_TAIL = 30;
+
 const SpeechBubble: React.FC<{ text: string; side: "left" | "right"; accent: string; frame: number }> = ({
   text,
   side,
@@ -3395,12 +3670,12 @@ const SpeechBubble: React.FC<{ text: string; side: "left" | "right"; accent: str
     <div
       style={{
         position: "absolute",
-        top: 120,
-        left: side === "left" ? 380 : "auto",
-        right: side === "right" ? 380 : "auto",
+        top: SPEECH_BUBBLE_TOP,
+        left: side === "left" ? SPEECH_BUBBLE_EDGE : "auto",
+        right: side === "right" ? SPEECH_BUBBLE_EDGE : "auto",
         transform: "scale(" + pop + ")",
         transformOrigin: side === "left" ? "bottom left" : "bottom right",
-        maxWidth: 620,
+        maxWidth: SPEECH_BUBBLE_MAX_WIDTH,
         padding: "26px 40px",
         borderRadius: 36,
         background: "#fff",
@@ -3430,6 +3705,37 @@ const SpeechBubble: React.FC<{ text: string; side: "left" | "right"; accent: str
     </div>
   );
 };
+
+/** 说话气泡放在哪一侧：指认幕/双人幕放左，其余放右（绘制与避让共用同一判断） */
+function speechBubbleSide(puppet: { motion: string; partner?: unknown }): "left" | "right" {
+  return puppet.motion === "point" || puppet.partner ? "left" : "right";
+}
+
+/**
+ * 估算气泡占据的屏幕矩形（含边框与尾巴）。
+ *
+ * 只给名条避让用：气泡的实际宽高由浏览器排版决定，这里按字符宽度估一个
+ * 偏保守的上界——名条宁可多让一点，也不要压着字。几何常量与 SpeechBubble
+ * 共用，避免"画在一处、量在另一处"。
+ */
+function estimateSpeechBubbleRect(text: string, side: "left" | "right") {
+  let em = 0;
+  for (const ch of text) {
+    if (ch === "·" || ch === " ") em += 0.5;
+    else em += (ch.codePointAt(0) || 0) > 0x2e7f ? 1 : 0.56;
+  }
+  const maxLine = Math.max(
+    1,
+    Math.floor((SPEECH_BUBBLE_MAX_WIDTH - 2 * SPEECH_BUBBLE_PAD_X) / SPEECH_BUBBLE_FONT),
+  );
+  const lines = Math.max(1, Math.ceil(em / maxLine));
+  const contentWidth = Math.min(SPEECH_BUBBLE_MAX_WIDTH, em * SPEECH_BUBBLE_FONT);
+  const width = contentWidth + 2 * SPEECH_BUBBLE_PAD_X + 2 * SPEECH_BUBBLE_BORDER;
+  const height =
+    2 * SPEECH_BUBBLE_PAD_Y + lines * SPEECH_BUBBLE_FONT * 1.35 + 2 * SPEECH_BUBBLE_BORDER + SPEECH_BUBBLE_TAIL;
+  const x = side === "left" ? SPEECH_BUBBLE_EDGE : 1920 - SPEECH_BUBBLE_EDGE - width;
+  return { x, y: SPEECH_BUBBLE_TOP, width, height };
+}
 
 /**
  * 按角色关系演出画面：把"谁对谁做什么"变成确定性的摆位与动作。
@@ -3469,6 +3775,24 @@ const ActionStage: React.FC<{ scene: GeneratedScene; duration: number }> = ({ sc
   const speaker = actors.find((a) => a.role === "speaker") || actors[0];
   const helperA = actors[0];
   const helperB = actors[1];
+  // 气泡时间窗与字幕同一时间轴：引言结束于它所在那一屏的收尾，不再挂到整幕。
+  const bubbleWindow = speechWindowFor(scene, duration, it.speech);
+  // 逐句焦点：这一幕讲到谁，谁亮起。匹配只认本幕演员 label / 道具名（精确相等），
+  // 不猜别名；没有 beats 的旧分镜不强调，保持旧画面。
+  const focusCue = beatFocusAt(scene.choreography?.beats, frame);
+  const focusEnv = focusEnvelope(focusCue, frame);
+  const focused = (label?: string): boolean => {
+    const text = String(label ?? "").trim();
+    return !!focusCue && text.length > 0 && focusCue.focus === text;
+  };
+  const emphasis = (label?: string) =>
+    focused(label)
+      ? {
+          transform: "scale(" + (1 + focusEnv.pop).toFixed(4) + ")",
+          transformOrigin: "50% 100%",
+          filter: "drop-shadow(0 0 " + Math.round(10 + 8 * focusEnv.glow) + "px " + accent + "AA)",
+        }
+      : undefined;
 
   /**
    * 2D 降级：三维舞台不可用时（three 依赖缺失、VIDEO_3D_STAGE=off、动作未登记）
@@ -3542,8 +3866,8 @@ const ActionStage: React.FC<{ scene: GeneratedScene; duration: number }> = ({ sc
     return (
       <AbsoluteFill style={{ overflow: "hidden" }}>
         <SceneBackdrop scene={scene} frame={frame} />
-        <div style={{ position: "absolute", left: 300, top: 430 }}><ActorFigure actor={giver} frame={frame} facing={1} gesture="offer" accent={accent} /></div>
-        <div style={{ position: "absolute", left: 1300, top: 430 }}><ActorFigure actor={receiver} frame={frame} facing={-1} gesture="receive" accent={accent} /></div>
+        <div style={{ position: "absolute", left: 300, top: 430, ...emphasis(giver.label) }}><ActorFigure actor={giver} frame={frame} facing={1} gesture="offer" accent={accent} /></div>
+        <div style={{ position: "absolute", left: 1300, top: 430, ...emphasis(receiver.label) }}><ActorFigure actor={receiver} frame={frame} facing={-1} gesture="receive" accent={accent} /></div>
         {it.propId ? (
           <>
             <svg width={1920} height={1080} viewBox="0 0 1920 1080" style={{ position: "absolute", inset: 0 }}>
@@ -3557,14 +3881,14 @@ const ActionStage: React.FC<{ scene: GeneratedScene; duration: number }> = ({ sc
               />
               <path d={"M 1240 596 L 1270 620 L 1240 644"} fill="none" stroke={accent} strokeWidth={12} strokeLinecap="round" strokeLinejoin="round" />
             </svg>
-            <div style={{ position: "absolute", left: propX - 90, top: propY - 90 }}>
+            <div style={{ position: "absolute", left: propX - 90, top: propY - 90, ...emphasis(it.propId ? propLabelOf(scene, it.propId) : undefined) }}>
               <svg width={180} height={180} viewBox="-80 -80 160 160" style={{ overflow: "visible", filter: "drop-shadow(0 14px 16px rgba(0,0,0,0.2))" }}>
                 <PropGlyphNode scene={scene} id={it.propId} frame={frame} duration={duration} accent={accent} />
               </svg>
             </div>
           </>
         ) : null}
-        {it.speech ? <SpeechBubble text={it.speech} side="right" accent={accent} frame={frame} /> : null}
+        {it.speech && speechBubbleVisibleAt(bubbleWindow, frame) ? <SpeechBubble text={it.speech} side="right" accent={accent} frame={frame} /> : null}
       </AbsoluteFill>
     );
   }
@@ -3575,10 +3899,10 @@ const ActionStage: React.FC<{ scene: GeneratedScene; duration: number }> = ({ sc
     return (
       <AbsoluteFill style={{ overflow: "hidden" }}>
         <SceneBackdrop scene={scene} frame={frame} />
-        <div style={{ position: "absolute", left: 260, top: 470 }}><ActorFigure actor={helperA} frame={frame} facing={1} gesture="wave" accent={accent} /></div>
-        <div style={{ position: "absolute", left: 1360, top: 470 }}><ActorFigure actor={helperB} frame={frame} facing={-1} gesture="wave" accent={accent} /></div>
+        <div style={{ position: "absolute", left: 260, top: 470, ...emphasis(helperA.label) }}><ActorFigure actor={helperA} frame={frame} facing={1} gesture="wave" accent={accent} /></div>
+        <div style={{ position: "absolute", left: 1360, top: 470, ...emphasis(helperB.label) }}><ActorFigure actor={helperB} frame={frame} facing={-1} gesture="wave" accent={accent} /></div>
         {it.propId ? (
-          <div style={{ position: "absolute", left: 810, top: 540 + lift }}>
+          <div style={{ position: "absolute", left: 810, top: 540 + lift, ...emphasis(propLabelOf(scene, it.propId)) }}>
             <svg width={300} height={300} viewBox="-80 -80 160 160" style={{ overflow: "visible", filter: "drop-shadow(0 18px 20px rgba(0,0,0,0.2))" }}>
               <PropGlyphNode scene={scene} id={it.propId} frame={frame} duration={duration} accent={accent} />
             </svg>
@@ -3593,12 +3917,12 @@ const ActionStage: React.FC<{ scene: GeneratedScene; duration: number }> = ({ sc
     return (
       <AbsoluteFill style={{ overflow: "hidden" }}>
         <SceneBackdrop scene={scene} frame={frame} />
-        <div style={{ position: "absolute", left: 1180, top: 430 }}><ActorFigure actor={speaker} frame={frame} facing={-1} gesture="wave" accent={accent} /></div>
+        <div style={{ position: "absolute", left: 1180, top: 430, ...emphasis(speaker.label) }}><ActorFigure actor={speaker} frame={frame} facing={-1} gesture="wave" accent={accent} /></div>
         {actors[1] ? (
-          <div style={{ position: "absolute", left: 300, top: 470 }}><ActorFigure actor={actors[1]} frame={frame} facing={1} gesture="idle" accent={accent} /></div>
+          <div style={{ position: "absolute", left: 300, top: 470, ...emphasis(actors[1].label) }}><ActorFigure actor={actors[1]} frame={frame} facing={1} gesture="idle" accent={accent} /></div>
         ) : null}
         {/* 说话者站在右侧，气泡必须挂在同一侧，否则看起来像左边角色在说 */}
-        {it.speech ? <SpeechBubble text={it.speech} side="right" accent={accent} frame={frame} /> : null}
+        {it.speech && speechBubbleVisibleAt(bubbleWindow, frame) ? <SpeechBubble text={it.speech} side="right" accent={accent} frame={frame} /> : null}
       </AbsoluteFill>
     );
   }
@@ -3608,16 +3932,16 @@ const ActionStage: React.FC<{ scene: GeneratedScene; duration: number }> = ({ sc
     return (
       <AbsoluteFill style={{ overflow: "hidden" }}>
         <SceneBackdrop scene={scene} frame={frame} />
-        <div style={{ position: "absolute", left: 360, top: 430 }}><ActorFigure actor={helperA} frame={frame} facing={1} gesture={it.verb === "point" ? "wave" : "receive"} accent={accent} /></div>
+        <div style={{ position: "absolute", left: 360, top: 430, ...emphasis(helperA.label) }}><ActorFigure actor={helperA} frame={frame} facing={1} gesture={it.verb === "point" ? "wave" : "receive"} accent={accent} /></div>
         {it.propId ? (
-          <div style={{ position: "absolute", left: 1300, top: 480 }}>
+          <div style={{ position: "absolute", left: 1300, top: 480, ...emphasis(propLabelOf(scene, it.propId)) }}>
             <svg width={260} height={260} viewBox="-80 -80 160 160" style={{ overflow: "visible", filter: "drop-shadow(0 14px 16px rgba(0,0,0,0.2))" }}>
               <PropGlyphNode scene={scene} id={it.propId} frame={frame} duration={duration} accent={accent} />
             </svg>
             <div style={{ textAlign: "center", fontSize: 34, fontWeight: 900, color: accent }}>{propLabelOf(scene, it.propId)}</div>
           </div>
         ) : null}
-        {it.speech ? <SpeechBubble text={it.speech} side="left" accent={accent} frame={frame} /> : null}
+        {it.speech && speechBubbleVisibleAt(bubbleWindow, frame) ? <SpeechBubble text={it.speech} side="left" accent={accent} frame={frame} /> : null}
       </AbsoluteFill>
     );
   }
@@ -3763,6 +4087,11 @@ const splitNarration = (text: string, maxChars: number, maxLines: number): strin
       }
       cut = adjusted;
     }
+    // 与后端 splitSubtitlePages 同规则：下一页不能以标点开头（回退切点可能
+    // 正好落在逗号前，标点属于前一个分句，跟着本屏走）。
+    while (cut < chars.length && SUB_PUNCT.test(chars[cut]) && cut - from <= limit + 2) {
+      cut += 1;
+    }
     out.push(chars.slice(from, cut).join(""));
     from = cut;
   }
@@ -3904,6 +4233,23 @@ const validSubtitleTimeline = (scene: GeneratedScene, duration: number): boolean
 };
 
 /**
+ * 气泡的时间窗：气泡是旁白"某一句话"在画面上的视图，出现与消失都要跟着它。
+ *  - 有真实 TTS 词边界、且台词引用旁白原文 → timed：首字发音帧 .. 所在字幕页收尾。
+ *  - 台词不在旁白里、或旧任务没有时间戳 → untimed：调用方沿用旧回退
+ *    （没有引用就不冒充"这一句"；生成期另有 speech-ungrounded 反馈让模型改台词）。
+ */
+const speechWindowFor = (
+  scene: GeneratedScene,
+  duration: number,
+  speech: string | undefined,
+): SpeechWindow => {
+  if (!speech) return { kind: "untimed" };
+  if (!validSubtitleTimeline(scene, duration)) return { kind: "untimed" };
+  const window = speechBubbleWindow(scene.subtitlePages, speech, duration);
+  return window.kind === "ungrounded" ? { kind: "untimed" } : window;
+};
+
+/**
  * 字幕轨：按场景时长把旁白分成若干屏逐屏推进，屏内逐字跟读（karaoke）。
  *
  * 为什么不再整屏刷出：整屏一次性出现后，接下来几秒画面没有任何视觉事件，观众
@@ -3924,10 +4270,16 @@ const SubtitleTrack: React.FC<{ scene: GeneratedScene; duration: number }> = ({ 
   const pageCount = Math.max(1, useTimed ? timed.length : fallbackPages.length);
   const perPage = Math.max(1, duration / pageCount);
 
-  // 每屏起帧：timed 用第一个字的真实发音帧提前 SUB_PRE_ROLL 帧露出，
+  // 每屏起帧：后端下发了 displayStart 就直接用（页间插过静音时，"提前几帧露出"
+  // 已经不成立）；没有就按第一个字的真实发音帧提前 SUB_PRE_ROLL 帧露出，
   // 让下一句先以暗字出现（观众能预读），也让换页不卡在"字已经念出来才出现"。
   const pageStarts: number[] = [];
   for (let i = 0; i < pageCount; i += 1) {
+    const explicit = useTimed ? timed[i].displayStart : undefined;
+    if (typeof explicit === "number" && Number.isFinite(explicit) && (i === 0 || Math.round(explicit) >= pageStarts[i - 1])) {
+      pageStarts.push(Math.max(0, Math.round(explicit)));
+      continue;
+    }
     if (i === 0) {
       pageStarts.push(0);
       continue;
@@ -3943,7 +4295,7 @@ const SubtitleTrack: React.FC<{ scene: GeneratedScene; duration: number }> = ({ 
   // 实测 33 秒里 55 帧（最长连段 9 帧）；底板不动之后观感是"上一句换成下一句"。
   const capsuleOpacity = pageIndex === 0 ? enterRamp : 1;
   const lift = pageIndex === 0 ? interpolate(local, [0, Math.min(10, perPage * 0.35)], [12, 0], { extrapolateRight: "clamp" }) : 0;
-  const textOpacity = pageIndex === 0 ? 1 : interpolate(local, [0, 3], [0.3, 1], { extrapolateRight: "clamp" });
+  const textOpacity = pageIndex === 0 ? 1 : interpolate(local, [0, 3], [0.6, 1], { extrapolateRight: "clamp" });
   const accent = scene.accentColor || "#4d96ff";
 
   const tokens = useTimed ? timed[pageIndex].tokens : subtitleTokens(fallbackPages[pageIndex] || "");
@@ -3997,7 +4349,7 @@ const SubtitleTrack: React.FC<{ scene: GeneratedScene; duration: number }> = ({ 
               {row.line.map((tk, i) => {
                 const tokenIndex = row.start + i;
                 const isSpoken = tokenIndex < spoken;
-                // 未念到的字留 68% 亮度占位：布局不跳、观众能预判句子长短，
+                // 未念到的字留 86% 亮度占位：布局不跳、观众能预判句子长短，
                 // 点亮时是"变亮"而不是"凭空长出一块白"。
                 const isCurrent = tokenIndex === spoken - 1;
                 return (
@@ -4006,7 +4358,10 @@ const SubtitleTrack: React.FC<{ scene: GeneratedScene; duration: number }> = ({ 
                     style={{
                       // 当前朗读字保持白色（笔画始终可读），用下划线而非实心染色+强光晕标记；
                       // 之前的 22px 蓝色光晕会把「色/蓝」这类字糊成一团彩色圆点，看起来像 emoji。
-                      color: isSpoken ? "#fff" : "rgba(255,255,255,0.68)",
+                      // 未念到的字也要可读：QA 多次把 0.68 亮度的"预读字"判成
+                      // 半透明/低对比度字幕（尤其截在换页附近）。保留 86% 亮度，
+                      // 与已念字仍能靠下划线+高光区分。
+                      color: isSpoken ? "#fff" : "rgba(255,255,255,0.86)",
                       textShadow: isCurrent ? "0 1px 3px rgba(0,0,0,0.9)" : "0 1px 2px rgba(0,0,0,0.65)",
                       textDecoration: isCurrent ? "underline" : "none",
                       textDecorationColor: isCurrent ? accent : "transparent",
@@ -6171,9 +6526,47 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
    */
   const puppet = hasInteraction && !use3d ? scene.interaction!.puppet : undefined;
   const vectorPerformance = hasInteraction && !use3d ? scene.interaction!.vectorPerformance : undefined;
+  /**
+   * 动作舞台只演动作参与者。旁白点名却没上台的主角由装配层放进 bystanders，
+   * 这里固定站在右下角；没有推导舞台（画板/原生模板/关系图）时不需要。
+   */
+  const bystanders =
+    ((use3d && !!action3d) || !!vectorPerformance || !!puppet) &&
+    scene.interaction &&
+    Array.isArray(scene.interaction.bystanders)
+      ? scene.interaction.bystanders.slice(0, 2)
+      : [];
+  /**
+   * 配角：声明演员表里没被动作舞台渲染的角色，站到动作旁边。
+   * 欢呼类旁白让配角一起拍手——"小熊在旁边拍手欢呼"不能只剩一只熊。
+   */
+  const guests =
+    ((use3d && !!action3d) || !!puppet) &&
+    scene.interaction &&
+    Array.isArray(scene.interaction.guests)
+      ? scene.interaction.guests.slice(0, 2)
+      : [];
+  const guestMotion: MotionOp = /拍手|欢呼|鼓掌|加油/.test(
+    (scene.narration || "") + " " + (scene.onScreenText || ""),
+  )
+    ? "clap"
+    : "idle";
+  const mood = scene.interaction ? scene.interaction.mood : undefined;
+  const moodFrom = scene.interaction ? scene.interaction.moodFrom : undefined;
   const accent = scene.accentColor || "#4d96ff";
   // 3D 用冻结后的局部帧：收尾窗口里画面要钉住，不能自己继续动
   const stageFrame = useLocalFrame();
+  // 气泡时间窗（帧）：与字幕共用同一条 TTS 时间轴。timed 时气泡只在这一句被念到的
+  // 区间里显示；untimed（旧任务/无配音）由 Puppet2D 沿用 speechAt 比例回退。
+  const bubbleWindow = speechWindowFor(
+    scene,
+    duration,
+    scene.interaction ? scene.interaction.speech : undefined,
+  );
+  // 幕内逐句焦点：分镜把"每句讲谁"写进了 beats，表演舞台也按拍强调，
+  // 否则三句旁白只有第一句有画面变化（任务 100 scene-3）。无 beats → null，
+  // 渲染层退回整幕"标签是旁白子串"的旧判定。
+  const focusCue = beatFocusAt(scene.choreography?.beats, stageFrame);
   const shellBeat = scene.snailShellStudy ? beatStateAt(scene, stageFrame) : null;
   const shellComparison = /每只|不一样|各不相同|different|variety/i.test(
     (scene.narration || "") + " " + (scene.onScreenText || ""),
@@ -6218,14 +6611,33 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
     propSizeFor(Math.max(0.28, propRatioOf(scene, scene.interaction ? scene.interaction.propId : undefined))),
   );
 
-  /** 声明为"拿在手里"的道具：单人手持时跟着手走，不占地面槽位 */
-  const sceneHandProp = (scene.props || []).find((item) => item.place === "hand");
-
   /** 从装配期的 art 直接取 glyph：state 的内页/内容物没有独立的 props 条目 */
   /** 同一个道具的绘制入口：几何 + 状态 + 部位编号都在 PropGlyphNode 这一条路径上 */
   const propNode = (id: string, label?: string) => (
     <PropGlyphNode scene={scene} id={id} label={label} frame={stageFrame} duration={duration} accent={accent} />
   );
+
+  /** 声明为"拿在手里"的道具：单人手持时跟着手走，不占地面槽位 */
+  const sceneHandProp = (scene.props || []).find((item) => item.place === "hand");
+  /**
+   * 手持道具的唯一来源：动作声明优先于 place。hold/handover/lift-together
+   * 才是"这一秒拿着"的语义，place 只是这个道具在场地里的默认摆放；
+   * 分镜把抱着的积木写成 floor 时，按 place 走就会把积木留在地上。
+   */
+  const carriedId = scene.interaction ? scene.interaction.carriedPropId : undefined;
+  const carriedCount = scene.interaction ? scene.interaction.carriedCount : undefined;
+  const sceneCarryProp = carriedId
+    ? { id: carriedId, label: propLabelOf(scene, carriedId), count: carriedCount }
+    : sceneHandProp;
+  /** 穿戴类道具：跟着角色身体画，不能像地面道具一样摆地上 */
+  const wornProps = (scene.props || [])
+    .filter((item) => item.place === "worn" && item.id !== carriedId)
+    .slice(0, 2)
+    .map((item) => ({
+      node: propNode(item.id, item.label),
+      size: propSizeFor(propRatioOf(scene, item.id)),
+      ...(item.count ? { count: item.count } : {}),
+    }));
 
   /**
    * 场地里的道具（世界坐标）。三处合并，同一个 id 只摆一次：
@@ -6246,6 +6658,10 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
       node: React.ReactNode;
     }> = [];
     const used = new Set<string>();
+    // 承载动作声明的道具由 carry 画在手里；再按 place 摆一份就是"手里一个、
+    // 地上一个"的重复。分镜的 place 写错（抱着积木却写 floor）也不影响。
+    const carriedId = scene.interaction ? scene.interaction.carriedPropId : undefined;
+    if (carriedId) used.add(carriedId);
     /** 已摆放道具的世界位置：on/in 的子道具按承载方的真实盒子投影 */
     const placedProps = new Map<string, { x: number; y: number; size: number }>();
     /** 每侧已经占用的最外沿（世界 x）：同侧再摆道具时从它外面接着排 */
@@ -6512,7 +6928,19 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
             ballRestY: action3d.ballRestY,
             durationFrames: action3d.durationFrames,
             accent,
-            label: scene.interaction!.actors[0] ? scene.interaction!.actors[0].label : undefined,
+            label: actorLabelOf(scene.interaction!.actors, action3d.actorId),
+            // 三维幕也要给动作道具一个可读的标签与聚焦环：分镜声明了"皮球"，
+            // 画面只画一个球没有任何标注，QA 会判"被讲解的元素没有焦点"。
+            // 焦点判定在渲染层做（标签是旁白子串），这里只交原始信息。
+            narration: scene.narration || "",
+            propLabel: propLabelOf(scene, scene.interaction!.propId),
+            guests: guests.map((guest) => ({
+              rig: guest.rig,
+              label: guest.label,
+              motion: guestMotion === "clap" ? "clap" : "idle",
+            })),
+            mood,
+            moodFrom,
           }}
         />
       ) : vectorPerformance ? (
@@ -6525,6 +6953,9 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
             // 场地随"这一幕的数据"一起传：它是场景的一部分（这一幕发生在哪个
             // 世界的哪个位置），不是渲染器的全局配置。
             world: scene.world,
+            // 标签是否是旁白子串，决定它按不按"被讲解物"给可见性下限——
+            // 判定在渲染层做，装配层只把旁白原样交过去。
+            narration: scene.narration || "",
             setpiece: scene.setpiece,
             rig: puppet.rig,
             start: puppet.start,
@@ -6535,7 +6966,15 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
             // 差 20~30 帧就是"动作演完了人还僵在那儿"。
             durationFrames: duration,
             accent,
-            label: scene.interaction!.actors[0] ? scene.interaction!.actors[0].label : undefined,
+            // 双人幕的名条要同时点名两个人：只写主角时观众会把另一个身体当成
+            // 主角的一部分（角色标注不对称，QA 连续判 minor）。
+            label: [actorLabelOf(scene.interaction!.actors, puppet.actorId), puppet.partner?.label]
+              .filter((value): value is string => !!value)
+              .filter((value, i, arr) => arr.indexOf(value) === i)
+              .join(" · "),
+            // 焦点匹配必须用单人名字：名条是合并串，和句级 focus 永远对不上。
+            mainLabel: actorLabelOf(scene.interaction!.actors, puppet.actorId),
+            focus: focusCue,
             // 指认幕必须把被指的东西画出来，否则"指着空气"比原来的小图标更差。
             // 道具由这里渲染（PropArt 只在这个文件里），Puppet2D 只负责摆位置。
             // 串演幕同理：point 可能不在第一段，光看 puppet.motion 会漏掉道具。
@@ -6544,12 +6983,21 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
               puppet.partner && puppet.partner.rig
                 ? {
                     rig: puppet.partner.rig,
+                    label: puppet.partner.label,
                     motion: puppet.partner.motion,
                     durationFrames: duration,
                   }
                 : undefined,
             // 群像：同一形象的多个身体，槽位与错峰由 Puppet2D 计算
             ensemble: puppet.ensemble,
+            mood,
+            moodFrom,
+            guests: guests.map((guest) => ({
+              rig: guest.rig,
+              label: guest.label,
+              motion: guestMotion,
+            })),
+            worn: wornProps,
             // 手里的东西：位置由两人的手算出来（Puppet2D 的 carry），
             // 所以"递到手里"不是一条写死的屏幕弧线，而是两只手的距离在变
             carry:
@@ -6559,27 +7007,42 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
                     // 手里的东西与地上的是同一个尺寸协议：道具高 = 身高 × 比例。
                     // 以前这里硬编码 0.36，同一个苹果拿在手里和放在地上是两种大小。
                     size: propSizeFor(propRatioOf(scene, scene.interaction!.propId)),
+                    label: propLabelOf(scene, scene.interaction!.propId),
                     by: puppet.carryBy,
+                    ...(carriedCount ? { count: carriedCount } : {}),
                   }
-                : sceneHandProp
+                : sceneCarryProp
                   ? {
                       // 单人手持："小熊拿着苹果走过来"。以前这类幕只在 point 时摆道具，
                       // 于是"拿着"两个字在画面上什么都没发生——苹果根本没出现。
-                      node: propNode(sceneHandProp.id, sceneHandProp.label),
-                      size: propSizeFor(propRatioOf(scene, sceneHandProp.id)),
+                      node: propNode(sceneCarryProp.id, sceneCarryProp.label),
+                      size: propSizeFor(propRatioOf(scene, sceneCarryProp.id)),
+                      label: sceneCarryProp.label,
                       by: "self" as const,
+                      ...(sceneCarryProp.count ? { count: sceneCarryProp.count } : {}),
                     }
                   : undefined,
             props: stageProps,
             overlay: scene.interaction!.speech ? (
               <SpeechBubble
                 text={scene.interaction!.speech}
-                side={puppet.motion === "point" ? "left" : "right"}
+                side={speechBubbleSide(puppet)}
                 accent={accent}
                 frame={stageFrame}
               />
             ) : undefined,
-            overlayFrom: scene.interaction!.speechAt,
+            bubbleRect: scene.interaction!.speech
+              ? estimateSpeechBubbleRect(scene.interaction!.speech, speechBubbleSide(puppet))
+              : undefined,
+            overlayFrom:
+              bubbleWindow.kind === "timed"
+                ? bubbleWindow.from / Math.max(1, duration)
+                : scene.interaction!.speechAt,
+            // 收场时刻：这句旁白念完（所在字幕屏收尾）就淡出，不再挂到整幕。
+            overlayUntil:
+              bubbleWindow.kind === "timed"
+                ? Math.min(1, bubbleWindow.until / Math.max(1, duration))
+                : undefined,
           }}
         />
       ) : hasInteraction ? (
@@ -6630,6 +7093,46 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
           </div>
         </>
       )}
+      {/* 旁观者：动作舞台只演参与者，旁白里的其他主角站在右下角，不参与动作 */}
+      {bystanders.length > 0 ? (
+        <div
+          style={{
+            position: "absolute",
+            right: 24,
+            bottom: 190,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "flex-end",
+            gap: 10,
+          }}
+        >
+          {bystanders.map((member) => {
+            const face =
+              ANIMAL_EMOJI_MAP[member.id || ""] ||
+              lookupEmoji(member.label) ||
+              member.label.slice(0, 1);
+            return (
+              <div
+                key={(member.id || "") + member.label}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  borderRadius: 999,
+                  background: "rgba(255, 255, 255, 0.9)",
+                  padding: "6px 14px 6px 8px",
+                  boxShadow: "0 4px 12px rgba(0, 0, 0, 0.12)",
+                }}
+              >
+                <span style={{ fontSize: 30, lineHeight: 1 }}>{face}</span>
+                <span style={{ fontSize: 16, fontWeight: 800, color: "#12303a" }}>
+                  {member.label}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
       {/* 标题胶囊必须画在舞台链之后：道具舞台的世界层是不透明整屏，
           画在前面会被它整块盖住，孩子就看不到这一屏该看什么。 */}
       {!hasNativeTemplateStage ? (

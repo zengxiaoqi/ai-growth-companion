@@ -56,6 +56,204 @@ function makeService(generateStreaming: jest.Mock) {
   return new VideoParamRepairService({ generateStreaming } as any);
 }
 
+describe('VideoParamRepairService / 旁白对齐', () => {
+  const makeShareScene = () => ({
+    title: '分享积木',
+    narration: '小熊在草地上拍皮球，旁边有两只小兔。',
+    setting: { timeOfDay: 'day' as const, venue: 'meadow' },
+    props: [
+      { name: '皮球', place: 'hand' },
+      { name: '小兔', count: 2, quote: '两只小兔' },
+    ],
+    performance: {
+      actions: [{ verb: 'hold', actors: [{ id: 'bear', label: '小熊' }], propId: '皮球' }],
+    },
+    durationSec: 6,
+  });
+
+  const NARRATION_ISSUE = {
+    sceneId: 'scene-1',
+    issue: '旁白说"小熊在草地上拍皮球"，但画面里没有拍球动作，图文不符',
+    severity: 'blocker' as const,
+    fixTarget: 'dsl' as const,
+    fixHint: '让旁白只讲画面能演出的内容',
+  };
+
+  it('图文不符会触发一次修复，旁白只改写质检点名的场景', async () => {
+    const generateJson = jest
+      .fn()
+      .mockResolvedValue(
+        JSON.stringify({
+          scenes: [{ index: 0, narration: '小熊在草地上抱着皮球，旁边有两只小兔。' }],
+        }),
+      );
+    const result = await makeService(generateJson).repair(
+      { scenes: [makeShareScene()] },
+      verdictWith([NARRATION_ISSUE]),
+      '5-6',
+    );
+    expect(generateJson).toHaveBeenCalledTimes(1);
+    expect(result!.scenes[0].narration).toBe('小熊在草地上抱着皮球，旁边有两只小兔。');
+  });
+
+  it('没被质检点名的场景，旁白补丁被忽略（不调旁白逻辑造成误伤）', async () => {
+    const generateJson = jest.fn().mockResolvedValue(
+      JSON.stringify({
+        scenes: [
+          { index: 0, narration: '小熊在草地上抱着皮球，旁边有两只小兔。' },
+          { index: 1, narration: '这一句不该被采纳。' },
+        ],
+      }),
+    );
+    const result = await makeService(generateJson).repair(
+      { scenes: [makeShareScene(), { ...makeShareScene(), title: '第二幕' }] },
+      verdictWith([NARRATION_ISSUE]),
+      '5-6',
+    );
+    expect(result!.scenes[1].narration).toBe('小熊在草地上拍皮球，旁边有两只小兔。');
+  });
+
+  it('改写弄丢 quote 原文片段时拒绝（画面按声明、旁白按新词就是再次错位）', async () => {
+    const generateJson = jest
+      .fn()
+      .mockResolvedValue(
+        JSON.stringify({
+          scenes: [{ index: 0, narration: '小熊在草地上抱着皮球，小兔在旁边看着。' }],
+        }),
+      );
+    const result = await makeService(generateJson).repair(
+      { scenes: [makeShareScene()] },
+      verdictWith([NARRATION_ISSUE]),
+      '5-6',
+    );
+    expect(result).toBeNull();
+  });
+
+  it('改写引入新的契约问题（未绑定的数字）时拒绝', async () => {
+    const generateJson = jest.fn().mockResolvedValue(
+      JSON.stringify({
+        scenes: [{ index: 0, narration: '小熊在草地上拍3次皮球，旁边有两只小兔。' }],
+      }),
+    );
+    const result = await makeService(generateJson).repair(
+      { scenes: [makeShareScene()] },
+      verdictWith([NARRATION_ISSUE]),
+      '5-6',
+    );
+    expect(result).toBeNull();
+  });
+
+  it('把别的场景的动作搬进本幕（拍球写进总结幕）时拒绝', async () => {
+    const summaryScene = {
+      title: '分享真快乐',
+      narration: '把玩具分享给朋友，快乐变得更多。',
+      setting: { timeOfDay: 'day' as const, venue: 'classroom' },
+      props: [{ name: '玩具', place: 'hand' }],
+      performance: {
+        actors: [{ id: 'bear', label: '小熊' }],
+        actions: [{ verb: 'hold', propId: '玩具' }],
+      },
+      durationSec: 6,
+    };
+    const generateJson = jest
+      .fn()
+      .mockResolvedValue(
+        JSON.stringify({
+          scenes: [
+            { index: 0, narration: '小熊拍着皮球，皮球一跳一跳真好玩。' },
+          ],
+        }),
+      );
+    const result = await makeService(generateJson).repair(
+      { scenes: [summaryScene] },
+      verdictWith([{ ...NARRATION_ISSUE, issue: '旁白说"小熊拍着皮球"，但画面里没有拍球动作，图文不符' }]),
+      '5-6',
+    );
+    expect(result).toBeNull();
+  });
+
+  it('旁白说拿着积木、但本幕道具不承载时拒绝（手里是空的）', async () => {
+    const scene = {
+      title: '一个人玩',
+      narration: '小熊走过来，在角落里坐下。',
+      setting: { timeOfDay: 'day' as const, venue: 'classroom' },
+      props: [{ name: '积木', place: 'floor' }],
+      performance: {
+        actors: [{ id: 'bear', label: '小熊' }],
+        actions: [{ verb: 'walk' }, { verb: 'sit', propId: '积木' }],
+      },
+      durationSec: 6,
+    };
+    const generateJson = jest
+      .fn()
+      .mockResolvedValue(
+        JSON.stringify({ scenes: [{ index: 0, narration: '小熊拿着积木站在中间。' }] }),
+      );
+    const result = await makeService(generateJson).repair(
+      { scenes: [scene] },
+      verdictWith([{ ...NARRATION_ISSUE, issue: '旁白和画面里的角色动作不一致，图文不符' }]),
+      '5-6',
+    );
+    expect(result).toBeNull();
+  });
+
+  const VENUE_ISSUE = {
+    sceneId: 'scene-1',
+    issue: '旁白说"在草地上"，但画面是室内房间，场景与旁白不符',
+    severity: 'blocker' as const,
+    fixTarget: 'asset' as const,
+    fixHint: '把场景换成草地，或修改旁白',
+  };
+
+  it('venue 补丁落在 v2 setting 上；night 不是场地，拒绝', async () => {
+    const toClassroom = jest
+      .fn()
+      .mockResolvedValue(JSON.stringify({ scenes: [{ index: 0, venue: 'classroom' }] }));
+    const accepted = await makeService(toClassroom).repair(
+      { scenes: [makeShareScene()] },
+      verdictWith([VENUE_ISSUE]),
+      '5-6',
+    );
+    expect(accepted!.scenes[0].setting).toEqual({ timeOfDay: 'day', venue: 'classroom' });
+
+    const toNight = jest
+      .fn()
+      .mockResolvedValue(JSON.stringify({ scenes: [{ index: 0, venue: 'night' }] }));
+    const rejected = await makeService(toNight).repair(
+      { scenes: [makeShareScene()] },
+      verdictWith([VENUE_ISSUE]),
+      '5-6',
+    );
+    expect(rejected).toBeNull();
+  });
+
+  it('只有动作不符、没有场景不符时，venue 补丁被忽略', async () => {
+    const generateJson = jest
+      .fn()
+      .mockResolvedValue(JSON.stringify({ scenes: [{ index: 0, venue: 'forest' }] }));
+    const result = await makeService(generateJson).repair(
+      { scenes: [makeShareScene()] },
+      verdictWith([NARRATION_ISSUE]),
+      '5-6',
+    );
+    expect(result).toBeNull();
+  });
+
+  it('没有 v2 setting 的场景不凭空造场地', async () => {
+    const scene = { ...makeShareScene() } as any;
+    delete scene.setting;
+    const generateJson = jest
+      .fn()
+      .mockResolvedValue(JSON.stringify({ scenes: [{ index: 0, venue: 'meadow' }] }));
+    const result = await makeService(generateJson).repair(
+      { scenes: [scene] },
+      verdictWith([VENUE_ISSUE]),
+      '5-6',
+    );
+    expect(result).toBeNull();
+  });
+});
+
 describe('VideoParamRepairService', () => {
   it('只有 minor、asset 或 code 类问题时不调 LLM，直接 null', async () => {
     const generateJson = jest.fn();

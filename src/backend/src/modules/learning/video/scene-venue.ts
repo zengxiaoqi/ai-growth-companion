@@ -21,6 +21,7 @@
  * 这个文件是纯函数，不碰 service、不碰渲染层，所以"场地乱跳"可以用测试钉死。
  */
 import { HABITAT_KEYWORDS } from '../visual-keywords.config';
+import { VENUE_IDS } from './stage-pure/venue-ids';
 
 /** 滑梯几何（与渲染层 WorldSlide 结构兼容，故意不跨工程 import 类型） */
 export type SlideGeometry = {
@@ -38,10 +39,27 @@ export type SceneVenueInput = {
    * venue 不再取 night（否则同一幕会出现"夜间配方 + 白天时段"两套事实）。
    */
   timeOfDay?: string;
+  /**
+   * v2 分镜声明的场地。声明是事实，不再让关键词去猜：
+   * "绿色草地上……背景是幼儿园的滑梯" 曾因「幼儿园」被判成室内，
+   * 关键词永远会在这种句子里打架。
+   */
+  declaredVenue?: string;
 };
 
 /** 场地是怎么定下来的。落进 props 便于排查"为什么这一幕是森林" */
-export type VenueSource = 'slide' | 'indoor' | 'habitat' | 'inherit' | 'lesson';
+export type VenueSource =
+  | 'slide'
+  | 'declared'
+  | 'indoor'
+  | 'outdoor'
+  | 'habitat'
+  | 'inherit'
+  | 'lesson';
+
+export function isVenueId(value: unknown): value is string {
+  return typeof value === 'string' && VENUE_IDS.includes(value);
+}
 
 export type SceneWorld = {
   venue: string;
@@ -76,13 +94,16 @@ export const HABITAT_TO_VENUE: Record<string, string> = {
  * 必须是**具体名词**，不能放"家"这种会撞上"大家 / 国家 / 全家"的单字；
  * "回家 / 家里 / 在家"用词组。误判成室内的代价比漏判大：一个讲森林的课
  * 突然在教室里，孩子会以为看错了。
+ *
+ * 这里只收**房间/家具级**名词。"幼儿园 / kindergarten"是机构名，室内外都有
+ * （"幼儿园的操场上""kindergarten playground"），放进来会把整节课判成室内，
+ * 所以它单独在 `INSTITUTION_KEYWORDS` 里，只在没有户外空间线索时兜底。
  */
 export const INDOOR_KEYWORDS: readonly string[] = [
   '教室',
   '课桌',
   '黑板',
   '书包',
-  '幼儿园',
   '房间',
   '卧室',
   '厨房',
@@ -99,6 +120,30 @@ export const INDOOR_KEYWORDS: readonly string[] = [
   'classroom',
   'bedroom',
   'kitchen',
+];
+
+/**
+ * 机构/场所名：本身不证明室内。
+ *
+ * "在幼儿园里搭积木"这类没有任何户外线索的句子，仍按室内兜底；
+ * 但只要文本同时点了户外空间（操场 / 沙坑 / playground），场地就是 playground。
+ */
+export const INSTITUTION_KEYWORDS: readonly string[] = ['幼儿园', 'kindergarten'];
+
+/**
+ * 户外空间线索。
+ *
+ * 只收"在这一块地上"的词，**不收装置**：'滑梯'只说明画面里有滑梯
+ * （"草地背景里有一架幼儿园的滑梯"仍然在草地上），是否在游乐场由
+ * `usesSlide`（真的在滑）负责。房间级室内名词仍优先（"教室里能看见操场"）。
+ * 英文词表是必要项：分镜的 visualDescription 经常用英文写场地。
+ */
+export const OUTDOOR_SPACE_KEYWORDS: readonly string[] = [
+  '操场',
+  '沙坑',
+  '户外',
+  'playground',
+  'schoolyard',
 ];
 
 /**
@@ -152,8 +197,20 @@ export function detectSceneVenue(input: SceneVenueInput): {
 
   const text = String(input.text || '').toLowerCase();
   // 室内优先于 habitat："小熊在房间里刷牙"里可能同时出现"树""水"之类的词，
-  // 落到森林就错了。这条顺序是 §5 里写明的优先级。
+  // 落到森林就错了。这条顺序是 §5 里写明的优先级。房间级名词也压过户外空间
+  // 名词："教室里能看见操场"仍然是室内。
   if (INDOOR_KEYWORDS.some((keyword) => text.includes(keyword.toLowerCase()))) {
+    return { venue: 'classroom', source: 'indoor' };
+  }
+
+  // 户外空间线索：明确写了"在操场/在 playground"，比机构名强。
+  if (OUTDOOR_SPACE_KEYWORDS.some((keyword) => text.includes(keyword.toLowerCase()))) {
+    return { venue: 'playground', source: 'outdoor' };
+  }
+
+  // 机构名单独出现才按室内兜底（"在幼儿园里搭积木"）；和户外空间同句时
+  // 已经被上一条接走，"幼儿园的操场"不会再掉回教室。
+  if (INSTITUTION_KEYWORDS.some((keyword) => text.includes(keyword.toLowerCase()))) {
     return { venue: 'classroom', source: 'indoor' };
   }
 
@@ -183,17 +240,30 @@ export function resolveSceneVenues(
     // 把它当作没有场地线索，走继承/课程默认，时段由合同负责。
     const hit =
       input.timeOfDay && detected?.venue === 'night' ? null : detected;
+    // 声明优先于关键词，但"夜间"不是地点：时段已声明时，night 场地不成立。
+    const declared =
+      isVenueId(input.declaredVenue) && !(input.timeOfDay && input.declaredVenue === 'night')
+        ? input.declaredVenue
+        : null;
     const prev = worlds[worlds.length - 1];
 
     let venue: string;
     let venueFrom: VenueSource;
 
     if (hit?.source === 'slide') {
+      // 滑梯是 playground 的装置而不是"某一幕的道具"：用了滑梯就在游乐园，
+      // 这条比任何声明都强（公园里也可以有草地，但滑梯不会在草地上）。
       venue = 'playground';
       venueFrom = 'slide';
+    } else if (declared) {
+      venue = declared;
+      venueFrom = 'declared';
     } else if (hit?.source === 'indoor') {
       venue = 'classroom';
       venueFrom = 'indoor';
+    } else if (hit?.source === 'outdoor') {
+      venue = hit.venue;
+      venueFrom = 'outdoor';
     } else if (lessonHint.slide && (!hit || hit.venue === 'meadow' || hit.venue === 'riverside')) {
       /**
        * 本课有滑梯 ⇒ 这一幕也在游乐园，哪怕文本写着"草地"。

@@ -246,6 +246,57 @@ export function propSlotForSize(
   return { x: side * gap, y: size / 2, size };
 }
 
+/**
+ * 地面道具的合成层：低于执行者身高 45% 的道具画在角色之后（前景）。
+ *
+ * 原顺序是"道具 → 角色"，理由是"被手指着的高道具不该挡住脸"。但地面小道具
+ * 常常正好落在角色脚印或行走落点上（实测拍球/递饼干），腿和身体会把它盖住。
+ * 这个高度不可能够到脸，所以小道具放前面只会解决遮挡，不会制造遮挡；
+ * 桌子/滑梯这类高道具仍留在后面，指认时不会盖住角色。
+ */
+export const FRONT_GROUND_PROP_MAX_RATIO = 0.45;
+
+export function groundPropLayer(
+  propSize: number,
+  actorHeight: number,
+): 'back' | 'front' {
+  return propSize < actorHeight * FRONT_GROUND_PROP_MAX_RATIO ? 'front' : 'back';
+}
+
+/**
+ * 被讲解道具的最小体量与聚焦环。
+ *
+ * 饼干的物理比例只有角色身高的 15%，1080p 上约 75px——比主角的手掌还小，
+ * 孩子看不清"这一屏在讲它"。96px 的下限经过真实重放仍被判"讲的道具没有
+ * 焦点强调"（任务 94 scene-4/5）：单纯抬高下限会和角色抢体量，真正的
+ * 问题是没有"它被点名"的视觉信号——所以焦点道具同时放大一点、加一圈
+ * accent 聚焦环，其余道具保持分镜声明的物理比例。
+ */
+export const FOCUS_PROP_MIN_PX = 128;
+/** 焦点道具相对物理尺寸的放大系数：足够可读，又不至于比角色还大 */
+export const FOCUS_PROP_GAIN = 1.12;
+
+export function focusGlyphPx(sizePx: number, focus: boolean): number {
+  return focus ? Math.max(sizePx * FOCUS_PROP_GAIN, FOCUS_PROP_MIN_PX) : sizePx;
+}
+
+/** 聚焦环半径：贴着道具轮廓外侧，留一点呼吸距，不与标签牌相撞 */
+export function focusRingRadius(sizePx: number): number {
+  return sizePx * 0.62 + 8;
+}
+
+/**
+ * 道具标签牌的宽度：汉字按全角、其余按约 0.62 字宽估算。
+ * 标签是"文字 + 白底圆角牌"，牌太窄会截字、太宽会压到别的元素，
+ * 所以宽度必须由这两条规则算出来，而不是给每个标签留一个固定盒子。
+ */
+export function propTagWidth(text: string, fontSize = 32): number {
+  const chars = Array.from(text || '');
+  const wide = chars.filter((ch) => /[\u2e80-\u9fff\uff00-\uffef]/.test(ch)).length;
+  const narrow = chars.length - wide;
+  return Math.max(56, Math.round(wide * fontSize + narrow * fontSize * 0.62 + 30));
+}
+
 /** 道具的包围盒：底边贴地，宽度等于绘制尺寸 */
 export function propBounds(slot: { x: number; y: number; size: number }): Bounds {
   return {

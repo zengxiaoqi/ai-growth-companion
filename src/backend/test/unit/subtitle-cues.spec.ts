@@ -47,6 +47,18 @@ describe('subtitle-timing: 分词与分屏', () => {
     const emojiTokens = pages.flatMap(subtitleTokens).filter((token) => /[👩🏫]/u.test(token));
     expect(emojiTokens).toEqual(['👩‍🏫']);
   });
+
+  it('下一页不以标点开头：切点落在逗号前时，标点跟上一屏走', () => {
+    // 前 30 字没有句末标点，回退切点正好落在第 31 个字符「，」之前
+    const body = Array.from({ length: 30 }, (_, i) => String.fromCharCode(0x4e00 + i)).join('');
+    const narration = `${body}，后面还有一句话。`;
+    const pages = splitSubtitlePages(narration, 15, 2);
+    expect(pages.join('')).toBe(narration);
+    for (const page of pages.slice(1)) {
+      expect(page).not.toMatch(/^[，。！？；：、,.!?;:）)\]】》”’…—]/);
+    }
+    expect(pages[0].endsWith('，')).toBe(true);
+  });
 });
 
 describe('subtitle-timing: 词边界 → 逐字时间轴', () => {

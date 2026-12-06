@@ -122,6 +122,39 @@ describe('ContentsService', () => {
 
       expect(result).toBeNull();
     });
+
+    it('渲染派生视图优先于作者字段', async () => {
+      mockRepository.findOne.mockResolvedValue({
+        id: 5,
+        content: {
+          videoLesson: { shots: [{ shot: '作者镜头' }] },
+          visualStory: { scenes: [{ scene: '作者场景' }] },
+          renderedVideoLesson: { shots: [{ shot: '渲染镜头' }] },
+          renderedVisualStory: { scenes: [{ scene: '渲染场景' }] },
+        },
+      });
+
+      const result: any = await service.findById(5);
+
+      expect(result.content.videoLesson).toEqual({ shots: [{ shot: '渲染镜头' }] });
+      expect(result.content.visualStory).toEqual({ scenes: [{ scene: '渲染场景' }] });
+    });
+
+    it('没有派生视图时保持作者字段', async () => {
+      const stored = {
+        id: 6,
+        content: {
+          videoLesson: { shots: [{ shot: '作者镜头' }] },
+          visualStory: { scenes: [{ scene: '作者场景' }] },
+        },
+      };
+      mockRepository.findOne.mockResolvedValue(stored);
+
+      const result: any = await service.findById(6);
+
+      expect(result.content.videoLesson).toEqual({ shots: [{ shot: '作者镜头' }] });
+      expect(result.content.visualStory).toEqual({ scenes: [{ scene: '作者场景' }] });
+    });
   });
 
   describe('create', () => {

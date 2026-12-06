@@ -25,7 +25,7 @@
  * 坐标系与 pose.ts 一致：y 向上、地面 y=0、单位 = 角色身高（1.67）。
  */
 
-import { ACTOR } from './pose';
+import { ACTOR, SLIDE_STAND_AHEAD } from './pose';
 import { slideBounds, slideLadderX } from './setpiece';
 import { BUILTIN_VENUES, DEFAULT_VENUE, VENUE_RECIPES, venueRecipe } from './venue-recipes';
 import {
@@ -417,4 +417,81 @@ export function ensembleStations(count: number, world: WorldView): number[] {
   const desired = ladder === null ? 0 : ladder - 1.15 - half;
   const center = Math.min(maxCenter, Math.max(minCenter, desired));
   return Array.from({ length: n }, (_, i) => center - half + i * step);
+}
+
+/**
+ * 配角站位（世界 x）：声明在演员表里、但没被动作舞台渲染的角色站哪儿。
+ *
+ * 与群像同源但语义不同：群像是"同一个形象的 N 个身体一起演"，配角是
+ * "这一幕的旁边有谁在看/排队/欢呼"。这决定了站位**贴着正在使用装置的人**：
+ * 有滑梯时站在爬梯外侧（排队的位置），没有装置时站在主角动作的侧面。
+ * 契约里不写坐标，布局只在渲染层算，同一份输入每次渲染都一样。
+ */
+const GUEST_STEP = 0.95;
+
+export function guestStations(
+  count: number,
+  world: WorldView,
+  anchorX = 0,
+  side?: 1 | -1,
+): number[] {
+  const n = Math.max(1, Math.min(4, Math.round(Number(count) || 1)));
+  const ladder = worldLadderX(world);
+  // 默认站到锚点的左侧/右侧（锚点靠右就往左站），调用方可指定方向：
+  // 三维幕的主角轨迹里可能有球等向右延伸的主体，配角站同一侧会与其重叠。
+  const dir = side ?? (anchorX <= 0 ? 1 : -1);
+  // 有滑梯：配角在爬梯外侧排队，不与立柱/爬梯重叠（这一组已按 `first` 居中，
+  // 沿 +x 依次排开）。没有装置时沿 `dir` 往外排——第二个配角也必须继续往
+  // 同一侧走，不能固定 +x：dir=-1 时第二个会落回锚点，和主角/球叠成一个
+  // "半个白兔半个棕熊"的拼接角色（实测拍球幕）。
+  const raw = ladder === null
+    ? Array.from({ length: n }, (_, i) => anchorX + dir * GUEST_STEP * (1.05 + i))
+    : Array.from(
+        { length: n },
+        (_, i) => ladder - 1.15 - ((n - 1) * GUEST_STEP) / 2 + i * GUEST_STEP,
+      );
+  const min = OPEN_VENUE_BOUNDS.minX + 0.35;
+  const max = OPEN_VENUE_BOUNDS.maxX - 0.35;
+  // dir 可以是 -1：首尾不再是"左小右大"，按整组的最小/最大 x 夹取
+  const lo = Math.min(...raw);
+  const hi = Math.max(...raw);
+  const shift = lo < min ? min - lo : hi > max ? max - hi : 0;
+  return raw.map((x) => x + shift);
+}
+
+/**
+ * 滑梯落地点的配角站位：站在出口外侧、沿下滑方向依次排开。
+ *
+ * 排队是"等上滑梯"的位置，落地是"等滑下来的人"的位置——同一节课里两者不能
+ * 混用：主角正在滑，同伴却被摆在爬梯队伍里，画面上就是"他在等谁？"。
+ *
+ * 这里**不夹到空地矩形**：出口本来就在空地右边界之外，按空地夹会把同伴又推回
+ * 滑道中间、和斜面相撞。取景用的是包含配角的 content 包围盒，相机平移会把
+ * 他们收进画面，世界矩形只负责算基准缩放。
+ */
+export function landingStations(
+  count: number,
+  landX: number,
+  dir: 1 | -1,
+): number[] {
+  const n = Math.max(1, Math.min(4, Math.round(Number(count) || 1)));
+  const first = landX + dir * (GUEST_STEP * 1.05);
+  return Array.from({ length: n }, (_, i) => first + i * dir * GUEST_STEP);
+}
+
+/**
+ * 滑梯排队位：从**滑下来的人最后站的地方**往外排，而不是从滑道末端。
+ *
+ * sliding 的落地点是 `末端 + SLIDE_STAND_AHEAD`（见 pose.slidePose）。等待位
+ * 如果从末端算，只比落地点远 0.2 个身位，滑完的人一站起来就贴/压在同伴身上
+ * （任务 90 scene-4 判 major：小兔压在小熊身上）。这里把同一个落地点交给
+ * landingStations 当锚点，两者之间至少隔一个 GUEST_STEP，动作与站位共用
+ * 一条间距律。
+ */
+export function slideWaitingStations(
+  count: number,
+  slideEndX: number,
+  travelDir: 1 | -1,
+): number[] {
+  return landingStations(count, slideEndX + travelDir * SLIDE_STAND_AHEAD, travelDir);
 }

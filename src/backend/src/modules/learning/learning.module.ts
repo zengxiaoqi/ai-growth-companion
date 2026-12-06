@@ -25,6 +25,8 @@ import { AssetGenService } from './asset-gen.service';
 import { VisualQaService } from './visual-qa.service';
 import { VideoParamRepairService } from './video-param-repair.service';
 import { AgentRemotionService } from './agent-remotion.service';
+import { AudioStackService } from './audio-stack.service';
+import { DeterministicGatesService } from './deterministic-gates.service';
 import { CourseGenerationAgentService } from './course-generation-agent.service';
 import { KnowledgeCardService } from './knowledge-card.service';
 import { LearningController } from './learning.controller';
@@ -78,6 +80,8 @@ import { AgentFrameworkModule } from '../../agent-framework/agent-framework.modu
     VisualQaService,
     VideoParamRepairService,
     AgentRemotionService,
+    AudioStackService,
+    DeterministicGatesService,
     CourseGenerationAgentService,
     KnowledgeCardService,
   ],

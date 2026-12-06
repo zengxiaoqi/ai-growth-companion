@@ -31,6 +31,7 @@ import {
   SPEC,
   clamp,
   dribblePose,
+  poseAt,
   slidePose,
   type Pose,
   type Tri,
@@ -47,7 +48,13 @@ import {
 } from "../character/stage-layout";
 import { LADDER, SLIDE, actorHeadTop, ladderRungYs, slideBounds, slideLadderX } from "../character/setpiece";
 import { WorldLayer } from "../character/WorldLayer";
-import { cameraForWorld, normalizeWorld } from "../character/world";
+import { cameraForWorld, guestStations, normalizeWorld, slideWaitingStations } from "../character/world";
+import {
+  TAG_HEIGHT,
+  estimateNameTagHalfWidth,
+  placeNameTag,
+  type OverlayRect,
+} from "../character/name-tag";
 
 export type ThreeRig = {
   fur: string;
@@ -71,6 +78,16 @@ export type ThreeStageScene = {
   durationFrames: number;
   accent: string;
   label?: string;
+  /** 声明在演员表里、但没被三维动作渲染的配角：站在动作旁边排队/欢呼 */
+  guests?: Array<{ rig: ThreeRig; label?: string; motion?: string }>;
+  /** 旁白原文：焦点判定只看"道具标签是否是旁白的子串"，与二维同一规则 */
+  narration?: string;
+  /** 动作道具的标签（"皮球"）。三维只演动作，标签与聚焦环要单独画 */
+  propLabel?: string;
+  /** 旁白显式情绪（三维只影响头部朝向，不新增表情网格） */
+  mood?: "sad" | "happy";
+  /** 情绪反转点（0..1 场景进度）：此点之后不再做难过的低头/歪头 */
+  moodFrom?: number;
 };
 
 
@@ -188,8 +205,105 @@ const Limb: React.FC<{
   );
 };
 
-const Ears: React.FC<{ rig: ThreeRig; headY: number; headR: number }> = ({ rig, headY, headR }) => {
-  const y = headY + headR * 0.72;
+/**
+ * 面部特征。耳形/尾形相同的物种（熊/猴/熊猫/虎/狮）只差毛色时，观众认不出
+ * 谁是谁：任务 94 scene-5 里小猴被当成第二只小熊，QA 判"缺少小猴"。三维
+ * 程序化角色必须把 registry 声明的 face 真的画出来。
+ */
+const FaceMark: React.FC<{ rig: ThreeRig; headY: number; headR: number }> = ({
+  rig,
+  headY,
+  headR,
+}) => {
+  const face = rig.face;
+  if (!face || face === "plain") return null;
+  if (face === "mask") {
+    // 猴：浅色脸罩盖住眼周与口鼻上缘
+    return (
+      <mesh position={[0, headY + 0.01, headR * 0.6]} scale={[0.88, 0.96, 0.42]}>
+        <sphereGeometry args={[headR * 0.94, 18, 18]} />
+        <meshStandardMaterial color={rig.belly} roughness={0.9} />
+      </mesh>
+    );
+  }
+  if (face === "eyepatch") {
+    // 熊猫：两只黑眼圈
+    return (
+      <group>
+        {[-1, 1].map((side) => (
+          <mesh
+            key={side}
+            position={[side * 0.108, headY + 0.075, headR * 0.9]}
+            scale={[0.9, 1.05, 0.35]}
+          >
+            <sphereGeometry args={[0.082, 12, 12]} />
+            <meshStandardMaterial color="#241812" roughness={0.75} />
+          </mesh>
+        ))}
+      </group>
+    );
+  }
+  if (face === "stripes") {
+    // 虎：额头三道深色条纹（贴着头球正面）
+    return (
+      <group>
+        {[-0.11, 0, 0.11].map((dx) => (
+          <mesh
+            key={dx}
+            position={[dx, headY + 0.16, headR * 0.86]}
+            rotation={[0.35, 0, dx * 2.6]}
+            scale={[0.5, 1, 0.5]}
+          >
+            <boxGeometry args={[0.045, 0.13, 0.03]} />
+            <meshStandardMaterial color="#3b2a20" roughness={0.8} />
+          </mesh>
+        ))}
+      </group>
+    );
+  }
+  if (face === "mane") {
+    // 狮：一圈鬃毛
+    return (
+      <group>
+        {Array.from({ length: 10 }).map((_, i) => {
+          const angle = (i / 10) * Math.PI * 2;
+          return (
+            <mesh
+              key={i}
+              position={[
+                Math.cos(angle) * headR * 1.02,
+                headY + Math.sin(angle) * headR * 1.02,
+                -0.05,
+              ]}
+              rotation={[0, 0, angle - Math.PI / 2]}
+            >
+              <coneGeometry args={[0.075, 0.2, 8]} />
+              <meshStandardMaterial color="#8a5a2a" roughness={0.9} />
+            </mesh>
+          );
+        })}
+      </group>
+    );
+  }
+  // 鹿角 / 牛角：头顶一对锥体
+  const antler = face === "antlers";
+  return (
+    <group>
+      {[-1, 1].map((side) => (
+        <mesh
+          key={side}
+          position={[side * headR * 0.45, headY + headR * 0.95, 0]}
+          rotation={[0, 0, side * (antler ? 0.55 : 0.3)]}
+        >
+          <coneGeometry args={[antler ? 0.035 : 0.06, antler ? 0.34 : 0.2, 8]} />
+          <meshStandardMaterial color={antler ? "#d9c7a8" : "#f0e6d2"} roughness={0.85} />
+        </mesh>
+      ))}
+    </group>
+  );
+};
+
+const Ears: React.FC<{ rig: ThreeRig; headY: number; headR: number }> = ({ rig, headY, headR }) => {  const y = headY + headR * 0.72;
   const x = headR * 0.62;
   const color = rig.fur;
   if (rig.ears === "none") return null;
@@ -306,6 +420,7 @@ const ProceduralChar: React.FC<{ rig: ThreeRig; pose: Pose }> = ({ rig, pose }) 
         </mesh>
       ))}
       <Ears rig={rig} headY={SPEC.headY} headR={SPEC.headR} />
+      <FaceMark rig={rig} headY={SPEC.headY} headR={SPEC.headR} />
       <Tail rig={rig} swing={pose.tailSwing} />
       {/* 四肢：肩/髋为共同枢轴，末端用目标点定向 */}
       <Limb
@@ -527,9 +642,43 @@ export const ThreeActionStage: React.FC<{
    * 其实是画面没按内容中心对齐。
    */
   const subjectHeight = actorHeadTop(SPEC.standHipY, Math.max(1, scale));
-  const content = isSlide
+  const baseContent = isSlide
     ? slideBounds(slideGeom.start, slideGeom.end, Math.max(1, scale))
     : actorBounds(scene, Math.max(1, scale));
+  /**
+   * 配角：与二维舞台同一套站位（world.guestStations）。三维幕最常见的是
+   * "主角在滑梯上、同伴在下面排队"，所以他们必须进焦点盒，否则会被裁掉。
+   */
+  const guestList = (scene.guests || []).slice(0, 2);
+  /**
+   * 配角锚点必须是主角**实际**站的地方，不是分镜声明的 start。
+   * 非滑梯动作（拍球等）的根节点固定在原点，start 只是分镜的旧坐标；
+   * 拿它当锚点会把配角摆进主角身体里（实测"半熊半兔"的拼接体）。
+   * 方向取主体的另一侧：球在右侧时配角站左边，避免与球/手臂重叠。
+   *
+   * 滑梯例外：主角沿滑道移动，同伴等的是"滑下来的人"，所以站在出口外侧，
+   * 不是爬梯队伍。摆在队伍里会变成"他在等谁"。
+   *
+   * 锚点必须是滑下来的人**最后站的地方**（末端 + SLIDE_STAND_AHEAD），不是
+   * 滑道末端本身：两者相差 0.8，等待位从末端算就只剩 0.2 个身位，主角一站
+   * 起来就和同伴叠在一起（任务 90 scene-4）。站位与滑梯动作共用同一条间距律。
+   */
+  const crowdedRight = baseContent.maxX + baseContent.minX > 0;
+  const travelDir: 1 | -1 = slideGeom.end[0] >= slideGeom.start[0] ? 1 : -1;
+  const guestWorld = world ?? { venue: "meadow" };
+  const guestXs = guestList.length
+    ? isSlide
+      ? slideWaitingStations(guestList.length, slideGeom.end[0], travelDir)
+      : guestStations(guestList.length, guestWorld, dribblePose(scene, frame).pose.root[0], crowdedRight ? -1 : 1)
+    : [];
+  const content = guestXs.length
+    ? {
+        minX: Math.min(baseContent.minX, ...guestXs.map((x) => x - (ACTOR.bodyWidth / 2) * 1.1)),
+        maxX: Math.max(baseContent.maxX, ...guestXs.map((x) => x + (ACTOR.bodyWidth / 2) * 1.1)),
+        minY: baseContent.minY,
+        maxY: Math.max(baseContent.maxY, actorHeadTop(SPEC.standHipY, 1.1)),
+      }
+    : baseContent;
   const shot = shotOverride ?? shotForMotion(scene.motion);
   /**
    * 有世界时用世界镜头：缩放固定、只按内容中心平移。三维幕因此与同一节课的
@@ -537,11 +686,134 @@ export const ThreeActionStage: React.FC<{
    * 内容装得下"算，同一个角色在两类幕里大小不同，切换时像换了个人。
    */
   const worldCamera = world ? cameraForWorld(world, shot, content) : null;
-  const view = worldCamera ? worldCamera.camera : framingFor({ bounds: content, subjectHeight }, shot).camera;
+  const fallbackFraming = worldCamera ? null : framingFor({ bounds: content, subjectHeight }, shot);
+  const view = worldCamera ? worldCamera.camera : fallbackFraming!.camera;
+  /** 名条定位用：与 2D 同一套"世界 → 屏幕"换算 */
+  const stagePpu = worldCamera ? worldCamera.ppu : fallbackFraming!.ppu;
+  const stageOriginX = worldCamera ? worldCamera.originX : fallbackFraming!.originX;
 
   const slide = isSlide ? slidePose(stageScene, frame) : null;
   const dribble = isSlide ? null : dribblePose(scene, frame);
   const pose = slide || dribble!.pose;
+  /**
+   * 名条挂在执行者头顶，和 2D 同一套换算（originX + x*ppu / groundY − y*ppu）。
+   * 3D 里画不了可读文字，只能 DOM 覆盖；固定左上角会让标签与被标注的角色
+   * 隔着整个画面，孩子不知道它指谁。
+   */
+  const headTopWorld = pose.root[1] + (SPEC.headY + SPEC.headR) * Math.cos(pose.rotZ);
+  const nameTag = scene.label
+    ? {
+        x: clamp(stageOriginX + pose.root[0] * stagePpu, 140, STAGE.width - 140),
+        // 名条用 translateY(-100%)，y 是它的底边，留出一行高避免顶进标题带
+        y: Math.max(STAGE.titleBandBottom + 64, STAGE.groundY - headTopWorld * stagePpu - 14),
+      }
+    : null;
+  const guestMood =
+    scene.mood === "sad" && typeof scene.moodFrom === "number"
+      ? frame / Math.max(1, scene.durationFrames) >= scene.moodFrom
+        ? "happy"
+        : "sad"
+      : scene.mood;
+  const guestPoses: Pose[] = guestList.map((guest, i) => {
+    const base = poseAt(
+      { motion: guest.motion || "idle", durationFrames: Math.max(1, scene.durationFrames) },
+      frame,
+    );
+    const x = guestXs[i];
+    return {
+      ...base,
+      root: [x, base.root[1], base.root[2]],
+      ...(guestMood === "sad" ? { headTilt: base.headTilt + 0.16 } : {}),
+    };
+  });
+
+  /**
+   * 配角名条。演员表声明了 label，画面却只有执行者一个名牌时，孩子无法
+   * 把"小猴"和两只长得像熊的身体对上（任务 94 scene-5 判缺角色）。位置与
+   * 二维共用 placeNameTag，互相避让；样式比执行者弱一级，不抢焦点。
+   */
+  const guestHeadRect = (guestPose: Pose, rig: ThreeRig): OverlayRect => {
+    const s = rig.scale || 1;
+    const x = stageOriginX + guestPose.root[0] * stagePpu;
+    const top =
+      STAGE.groundY -
+      (guestPose.root[1] + (SPEC.headY + SPEC.headR) * Math.cos(guestPose.rotZ)) * stagePpu * s;
+    const r = SPEC.headR * stagePpu * s;
+    return { x: x - r, y: top, width: r * 2, height: r * 2 };
+  };
+  const guestHeadRects = guestPoses.map((guestPose, i) => guestHeadRect(guestPose, guestList[i].rig));
+  const mainHeadRect: OverlayRect | null = nameTag
+    ? (() => {
+        const s = scene.rig.scale || 1;
+        const x = stageOriginX + pose.root[0] * stagePpu;
+        const top = STAGE.groundY - (pose.root[1] + (SPEC.headY + SPEC.headR)) * stagePpu * s;
+        const r = SPEC.headR * stagePpu * s;
+        return { x: x - r, y: top, width: r * 2, height: r * 2 };
+      })()
+    : null;
+  const mainTagRect: OverlayRect | null =
+    scene.label && nameTag
+      ? (() => {
+          const half = estimateNameTagHalfWidth(scene.label);
+          return {
+            x: nameTag.x - half,
+            y: nameTag.y - TAG_HEIGHT,
+            width: half * 2,
+            height: TAG_HEIGHT,
+          };
+        })()
+      : null;
+  const placedTagRects: OverlayRect[] = mainTagRect ? [mainTagRect] : [];
+  const guestTags = guestList
+    .map((guest, i) => {
+      const label = (guest.label || "").trim();
+      if (!label) return null;
+      const headX = stageOriginX + guestPoses[i].root[0] * stagePpu;
+      const headTop =
+        STAGE.groundY -
+        (guestPoses[i].root[1] + (SPEC.headY + SPEC.headR) * Math.cos(guestPoses[i].rotZ)) *
+          stagePpu *
+          (guest.rig.scale || 1);
+      const obstacles = [
+        ...(mainHeadRect ? [mainHeadRect] : []),
+        ...guestHeadRects.filter((_, j) => j !== i),
+        ...placedTagRects,
+      ];
+      const pos = placeNameTag({
+        label,
+        headX,
+        headTop,
+        headHalfWidth: SPEC.headR * (guest.rig.scale || 1) * stagePpu,
+        stageWidth: STAGE.width,
+        titleBandBottom: STAGE.titleBandBottom,
+        obstacles,
+      });
+      placedTagRects.push({
+        x: pos.x - estimateNameTagHalfWidth(label),
+        y: pos.y - TAG_HEIGHT,
+        width: estimateNameTagHalfWidth(label) * 2,
+        height: TAG_HEIGHT,
+      });
+      return { label, x: pos.x, y: pos.y };
+    })
+    .filter((tag): tag is { label: string; x: number; y: number } => !!tag);
+  /**
+   * 动作道具的标签与聚焦环。三维只演动作（球就是 dribblePose 的球），
+   * 分镜里的"皮球"标签以前在三维幕里完全没画——QA 反复判"被讲解的核心
+   * 元素没有焦点强调"（任务 94 scene-4）。焦点判定与二维同一条规则：
+   * 标签是旁白子串才算"这一屏在讲它"。
+   */
+  const propTag = scene.propLabel && dribble
+    ? (() => {
+        const label = scene.propLabel!.trim();
+        if (!label) return null;
+        const cx = stageOriginX + dribble.ball[0] * stagePpu;
+        const cy = STAGE.groundY - dribble.ball[1] * stagePpu;
+        const ringPx = BALL_RADIUS * stagePpu * 1.45 + 8;
+        const focus = (scene.narration || "").includes(label);
+        return { label, x: cx, y: cy, ringPx, focus };
+      })()
+    : null;
 
   return (
     <div style={{ position: "absolute", inset: 0 }}>
@@ -562,6 +834,12 @@ export const ThreeActionStage: React.FC<{
             STAGE.groundY、把内容中心对到画面中线。2D 用 originX 表达同一件事，
             两边算出的屏幕位置逐像素相同。 */}
         <group position={[-view.lookX, -view.lookY, 0]}>
+          {guestPoses.map((guestPose, i) => (
+            <group key={`guest-${i}`}>
+              <ProceduralChar rig={guestList[i].rig} pose={guestPose} />
+              <Blob x={guestPose.root[0]} z={guestPose.root[2]} r={0.46} opacity={0.18} />
+            </group>
+          ))}
           <ProceduralChar rig={scene.rig} pose={pose} />
 
           {isSlide ? <SlideRig start={slideGeom.start} end={slideGeom.end} /> : null}
@@ -586,15 +864,14 @@ export const ThreeActionStage: React.FC<{
         </group>
       </ThreeCanvas>
 
-      {/* 角色名条：3D 里画不了可读文字，用 DOM 覆盖。
-          贴在标题带下沿（不是写死 132）：角色名和标题是同一条信息带的
-          两级，摆在不同来源的坐标上，改标题字号就会撞。 */}
-      {scene.label ? (
+      {/* 角色名条：贴在执行者头顶（同一套投影），不再固定在左上角 */}
+      {scene.label && nameTag ? (
         <div
           style={{
             position: "absolute",
-            left: 64,
-            top: STAGE.titleBandBottom + 8,
+            left: nameTag.x,
+            top: nameTag.y,
+            transform: "translate(-50%, -100%)",
             padding: "8px 26px",
             borderRadius: 999,
             background: accent,
@@ -603,10 +880,72 @@ export const ThreeActionStage: React.FC<{
             fontWeight: 900,
             whiteSpace: "nowrap",
             boxShadow: "0 8px 18px rgba(0,0,0,0.16)",
+            pointerEvents: "none",
           }}
         >
           {scene.label}
         </div>
+      ) : null}
+      {guestTags.map((tag) => (
+        <div
+          key={`guest-tag-${tag.label}`}
+          style={{
+            position: "absolute",
+            left: tag.x,
+            top: tag.y,
+            transform: "translate(-50%, -100%)",
+            padding: "6px 18px",
+            borderRadius: 999,
+            background: "rgba(30,44,52,0.78)",
+            color: "#fff",
+            fontSize: 26,
+            fontWeight: 800,
+            whiteSpace: "nowrap",
+            pointerEvents: "none",
+          }}
+        >
+          {tag.label}
+        </div>
+      ))}
+      {propTag ? (
+        <>
+          {propTag.focus ? (
+            <div
+              style={{
+                position: "absolute",
+                left: propTag.x,
+                top: propTag.y,
+                width: propTag.ringPx * 2,
+                height: propTag.ringPx * 2,
+                transform: "translate(-50%, -50%)",
+                borderRadius: "50%",
+                border: `5px solid ${accent}`,
+                boxShadow: `0 0 26px ${accent}66`,
+                opacity: 0.85,
+                pointerEvents: "none",
+              }}
+            />
+          ) : null}
+          <div
+            style={{
+              position: "absolute",
+              left: propTag.x,
+              top: propTag.y - propTag.ringPx - 10,
+              transform: "translate(-50%, -100%)",
+              padding: "6px 18px",
+              borderRadius: 999,
+              background: "rgba(255,255,255,0.94)",
+              border: `2.5px solid ${accent}`,
+              color: accent,
+              fontSize: 28,
+              fontWeight: 900,
+              whiteSpace: "nowrap",
+              pointerEvents: "none",
+            }}
+          >
+            {propTag.label}
+          </div>
+        </>
       ) : null}
     </div>
   );

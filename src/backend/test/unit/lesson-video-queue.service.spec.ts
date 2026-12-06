@@ -10,6 +10,11 @@ import {
   isWorkerActive,
   markWorkerInactive,
 } from '../../src/common/instance-guard';
+import * as filmTiming from '../../src/modules/learning/video/film-timing';
+import {
+  RENDERED_VIDEO_LESSON_KEY,
+  RENDERED_VISUAL_STORY_KEY,
+} from '../../src/modules/learning/video/derived-content-view';
 
 describe('LessonVideoQueueService', () => {
   let service: LessonVideoQueueService;
@@ -61,7 +66,9 @@ describe('LessonVideoQueueService', () => {
     remotionRender = {
       resolveComposition: jest.fn(),
       renderComposition: jest.fn(),
-      renderGeneratedComposition: jest.fn(),
+      renderGeneratedComposition: jest
+        .fn()
+        .mockResolvedValue({ timeline: undefined, cueSheet: undefined }),
       cleanupNarrationFiles: jest.fn().mockResolvedValue(undefined),
     };
 
@@ -262,6 +269,119 @@ describe('LessonVideoQueueService', () => {
       status: 'processing',
     });
     expect(contentRepo.update).not.toHaveBeenCalled();
+  });
+
+  describe('派生写回不污染 cacheKey 种子', () => {
+    const authoredContent = () => ({
+      id: 111,
+      title: '小兔子讲故事',
+      topic: '小兔子讲故事',
+      domain: 'language',
+      subtitle: '一个故事',
+      ageRange: '5-6',
+      source: 'quick_generate',
+      contentType: 'video_lesson',
+      updatedAt: new Date('2026-12-05T00:00:00Z'),
+      content: {
+        title: '小兔子讲故事',
+        topic: '小兔子讲故事',
+        domain: 'language',
+        summary: '一个故事',
+        ageGroup: '5-6',
+        videoLesson: { title: '小兔子讲故事', shots: [{ shot: '开场', narration: '小兔子来了' }] },
+        visualStory: { scenes: [{ scene: '开场', narration: '小兔子来了' }] },
+      },
+    });
+
+    const renderPayload = () => ({
+      __contentSource: 'quick_generate',
+      __contentType: 'video_lesson',
+      topic: '小兔子讲故事',
+      title: '小兔子讲故事',
+      __storyboard: { scenes: [{ title: '开场' }] },
+      videoLesson: { title: '小兔子讲故事 视频讲解', shots: [{ shot: '开场', narration: '小兔子来了' }] },
+      visualStory: {
+        scenes: [{ scene: '开场', narration: '小兔子来了', beats: [{ type: 'enter' }] }],
+      },
+    });
+
+    const seedPayload = (content: any) =>
+      (service as any).ensureWhiteboardPayload(
+        (service as any).syncVideoPayloadFromWatchScene(
+          (service as any).buildPackPayloadFromContent(content),
+        ),
+      );
+
+    it('只写派生键，不覆盖作者字段与标题列，也不推进 updatedAt', async () => {
+      const content = authoredContent();
+      contentRepo.findOne.mockResolvedValue(content);
+      let patch: any = null;
+      contentRepo.update.mockImplementation(async (_id: number, value: any) => {
+        patch = value;
+      });
+
+      await (service as any).persistStoryboardToContent({ id: 43, contentId: 111 }, renderPayload());
+
+      expect(contentRepo.update).toHaveBeenCalledTimes(1);
+      expect(patch.content.videoLesson).toEqual(content.content.videoLesson);
+      expect(patch.content.visualStory).toEqual(content.content.visualStory);
+      expect(patch.content[RENDERED_VIDEO_LESSON_KEY]).toEqual(renderPayload().videoLesson);
+      expect(patch.content[RENDERED_VISUAL_STORY_KEY]).toEqual(renderPayload().visualStory);
+      expect(patch.content.generatedStoryboard).toEqual(renderPayload().__storyboard);
+      expect(patch.updatedAt).toBe(content.updatedAt);
+      expect(patch).not.toHaveProperty('title');
+      expect(patch).not.toHaveProperty('subtitle');
+      expect(patch).not.toHaveProperty('domain');
+    });
+
+    it('写回之后同一份作者内容算出的 cacheKey 不变（复用能命中自己）', async () => {
+      const content = authoredContent();
+      contentRepo.findOne.mockResolvedValue(content);
+      contentRepo.update.mockImplementation(async (_id: number, value: any) => {
+        content.content = value.content;
+        if (value.updatedAt !== undefined) content.updatedAt = value.updatedAt;
+      });
+
+      const before = await (service as any).computeCacheKey(content, seedPayload(content));
+      await (service as any).persistStoryboardToContent({ id: 43, contentId: 111 }, renderPayload());
+      const after = await (service as any).computeCacheKey(content, seedPayload(content));
+
+      expect(after).toBe(before);
+    });
+
+    it('把渲染产物写回作者字段并推进 updatedAt 时 cacheKey 会变（旧行为对照）', async () => {
+      const content = authoredContent();
+      const before = await (service as any).computeCacheKey(content, seedPayload(content));
+
+      const legacy = {
+        ...content,
+        updatedAt: new Date('2026-12-05T01:00:00Z'),
+        content: {
+          ...content.content,
+          videoLesson: renderPayload().videoLesson,
+          visualStory: renderPayload().visualStory,
+        },
+      };
+      const after = await (service as any).computeCacheKey(legacy, seedPayload(legacy));
+
+      expect(after).not.toBe(before);
+    });
+
+    it('作者修订仍然让 cacheKey 变化（修缓存不能放过真实改动）', async () => {
+      const content = authoredContent();
+      const before = await (service as any).computeCacheKey(content, seedPayload(content));
+
+      const edited = {
+        ...content,
+        content: {
+          ...content.content,
+          visualStory: { scenes: [{ scene: '开场', narration: '改过的旁白' }] },
+        },
+      };
+      const after = await (service as any).computeCacheKey(edited, seedPayload(edited));
+
+      expect(after).not.toBe(before);
+    });
   });
 
   it('forwards the attempt signal to native and HyperFrames renderers', async () => {
@@ -1402,7 +1522,10 @@ describe('LessonVideoQueueService', () => {
       dshBridge as any,
       videoAgent as any,
     );
-    remotionRender.renderGeneratedComposition.mockResolvedValue(undefined);
+    remotionRender.renderGeneratedComposition.mockResolvedValue({
+      timeline: undefined,
+      cueSheet: undefined,
+    });
     jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined as any);
     jest.spyOn(fs, 'readFile').mockResolvedValue(Buffer.from('video'));
     jest.spyOn(fs, 'unlink').mockResolvedValue(undefined);
@@ -1536,7 +1659,7 @@ describe('LessonVideoQueueService', () => {
     const agentService = createAgentBackedService(videoAgent);
     remotionRender.renderGeneratedComposition
       .mockRejectedValueOnce(new Error('Failed to compile GeneratedLesson.tsx: Unexpected token'))
-      .mockResolvedValueOnce(undefined);
+      .mockResolvedValueOnce({ timeline: undefined, cueSheet: undefined });
     jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined as any);
     jest.spyOn(fs, 'readFile').mockResolvedValue(Buffer.from('repaired-video'));
     jest.spyOn(fs, 'unlink').mockResolvedValue(undefined);
@@ -1749,9 +1872,9 @@ describe('LessonVideoQueueService', () => {
         call.map((value) => Number(value.toFixed(6))),
       ),
     ).toEqual([
-      [2.6, 8, 2],
-      [10.2, 6, 2],
-      [15.8, 8, 2],
+      [2.6, 8, 3],
+      [10.2, 6, 3],
+      [15.8, 8, 3],
     ]);
     expect(
       visualQa.extractFrames.mock.calls.map((call) =>
@@ -1906,8 +2029,8 @@ describe('LessonVideoQueueService', () => {
     );
 
     expect(visualQa.sceneSampleTimes.mock.calls).toEqual([
-      [0, 8, 2],
-      [8, 6, 2],
+      [0, 8, 3],
+      [8, 6, 3],
     ]);
   });
 
@@ -1998,7 +2121,10 @@ describe('LessonVideoQueueService', () => {
     it('skips the storyboard agent when course-pack scenes are topic-aligned', async () => {
       const videoAgent = createVideoAgent();
       const agentService = createAgentBackedService(videoAgent);
-      remotionRender.renderGeneratedComposition.mockResolvedValue(undefined);
+      remotionRender.renderGeneratedComposition.mockResolvedValue({
+      timeline: undefined,
+      cueSheet: undefined,
+    });
       jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined as any);
       jest.spyOn(fs, 'readFile').mockResolvedValue(Buffer.from('pack-video'));
       jest.spyOn(fs, 'unlink').mockResolvedValue(undefined);
@@ -2033,7 +2159,10 @@ describe('LessonVideoQueueService', () => {
     it('runs the storyboard agent when aligned pack scenes only have prose visuals', async () => {
       const videoAgent = createVideoAgent();
       const agentService = createAgentBackedService(videoAgent);
-      remotionRender.renderGeneratedComposition.mockResolvedValue(undefined);
+      remotionRender.renderGeneratedComposition.mockResolvedValue({
+      timeline: undefined,
+      cueSheet: undefined,
+    });
       jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined as any);
       jest.spyOn(fs, 'readFile').mockResolvedValue(Buffer.from('agent-video'));
       jest.spyOn(fs, 'unlink').mockResolvedValue(undefined);
@@ -2064,7 +2193,10 @@ describe('LessonVideoQueueService', () => {
     it('still runs the storyboard agent when pack scenes are off-topic', async () => {
       const videoAgent = createVideoAgent();
       const agentService = createAgentBackedService(videoAgent);
-      remotionRender.renderGeneratedComposition.mockResolvedValue(undefined);
+      remotionRender.renderGeneratedComposition.mockResolvedValue({
+      timeline: undefined,
+      cueSheet: undefined,
+    });
       jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined as any);
       jest.spyOn(fs, 'readFile').mockResolvedValue(Buffer.from('agent-video'));
       jest.spyOn(fs, 'unlink').mockResolvedValue(undefined);
@@ -2228,7 +2360,10 @@ describe('LessonVideoQueueService', () => {
     it('resumes from a persisted storyboard without rerunning the storyboard agent', async () => {
       const videoAgent = createVideoAgent();
       const agentService = createAgentBackedService(videoAgent);
-      remotionRender.renderGeneratedComposition.mockResolvedValue(undefined);
+      remotionRender.renderGeneratedComposition.mockResolvedValue({
+      timeline: undefined,
+      cueSheet: undefined,
+    });
       jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined as any);
       jest.spyOn(fs, 'readFile').mockResolvedValue(Buffer.from('resume-video'));
       jest.spyOn(fs, 'unlink').mockResolvedValue(undefined);
@@ -2266,7 +2401,10 @@ describe('LessonVideoQueueService', () => {
     it('persists the agent storyboard into requestPayload as a resume checkpoint', async () => {
       const videoAgent = createVideoAgent();
       const agentService = createAgentBackedService(videoAgent);
-      remotionRender.renderGeneratedComposition.mockResolvedValue(undefined);
+      remotionRender.renderGeneratedComposition.mockResolvedValue({
+      timeline: undefined,
+      cueSheet: undefined,
+    });
       jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined as any);
       jest.spyOn(fs, 'readFile').mockResolvedValue(Buffer.from('video'));
       jest.spyOn(fs, 'unlink').mockResolvedValue(undefined);
@@ -2287,7 +2425,7 @@ describe('LessonVideoQueueService', () => {
       );
     });
 
-    it('writes the rendered agent storyboard back into quick-generated course content', async () => {
+    it('writes the rendered agent storyboard into derived keys only', async () => {
       const videoAgent = createVideoAgent();
       const agentService = createAgentBackedService(videoAgent);
       contentRepo.findOne.mockResolvedValue({
@@ -2299,7 +2437,10 @@ describe('LessonVideoQueueService', () => {
         ageRange: '5-6',
         content: { content: null, finishReason: 'length' },
       });
-      remotionRender.renderGeneratedComposition.mockResolvedValue(undefined);
+      remotionRender.renderGeneratedComposition.mockResolvedValue({
+      timeline: undefined,
+      cueSheet: undefined,
+    });
       jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined as any);
       jest.spyOn(fs, 'readFile').mockResolvedValue(Buffer.from('video'));
       jest.spyOn(fs, 'unlink').mockResolvedValue(undefined);
@@ -2318,13 +2459,9 @@ describe('LessonVideoQueueService', () => {
       expect(contentRepo.update).toHaveBeenCalledWith(
         62,
         expect.objectContaining({
-          title: '认识动物老虎视频',
-          domain: 'science',
           content: expect.objectContaining({
-            topic: '认识动物老虎',
-            domain: 'science',
             generatedStoryboard: expect.objectContaining({ topic: '认识动物老虎' }),
-            visualStory: expect.objectContaining({
+            renderedVisualStory: expect.objectContaining({
               scenes: [
                 expect.objectContaining({
                   scene: '老虎登场',
@@ -2332,7 +2469,7 @@ describe('LessonVideoQueueService', () => {
                 }),
               ],
             }),
-            videoLesson: expect.objectContaining({
+            renderedVideoLesson: expect.objectContaining({
               title: '认识动物老虎视频',
               shots: [
                 expect.objectContaining({ narration: '老虎是大型猫科动物，身上有黑色条纹。' }),
@@ -2341,6 +2478,14 @@ describe('LessonVideoQueueService', () => {
           }),
         }),
       );
+
+      // 渲染产物不能改写作者字段与标题列：它们是 cacheKey 的种子。
+      const patch = contentRepo.update.mock.calls.at(-1)![1] as Record<string, any>;
+      expect(patch).not.toHaveProperty('title');
+      expect(patch).not.toHaveProperty('subtitle');
+      expect(patch).not.toHaveProperty('domain');
+      expect(patch.content).not.toHaveProperty('videoLesson');
+      expect(patch.content).not.toHaveProperty('visualStory');
     });
   });
 
@@ -2498,6 +2643,194 @@ describe('LessonVideoQueueService', () => {
 
       service.onModuleDestroy();
       expect(isWorkerActive()).toBe(false);
+    });
+  });
+
+  /**
+   * 只有 dynamic-remotion 会在自己的渲染路径里带着 cue 表跑声音栈；其余引擎没有 cue 表，
+   * 但母带、配乐铺底、响度与黑场只需要成片时长——必须照样跑，而不是"没 cue 表就整段跳过"。
+   */
+  describe('整片级声音栈与门禁（引擎没给 cue 表）', () => {
+    let tmpDir: string;
+    let audioStack: any;
+    let gates: any;
+    let audioService: LessonVideoQueueService;
+    let probe: jest.SpyInstance;
+
+    const task = { id: 77, cacheKey: 'audio-test', attemptToken: 'attempt-77' } as any;
+
+    beforeEach(async () => {
+      announcePortOwner(3001);
+      tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lingxi-audio-stack-'));
+      audioStack = {
+        isConfigured: true,
+        isWorkerConfigured: true,
+        stage: jest.fn(async (_filmPath: string, label: string) => ({
+          dir: path.join(tmpDir, label),
+          filmPath: path.join(tmpDir, label, 'film.mp4'),
+          filmRel: `staging/${label}/film.mp4`,
+          outputPath: path.join(tmpDir, label, 'mastered.mp4'),
+          outputRel: `staging/${label}/mastered.mp4`,
+        })),
+        release: jest.fn(async () => undefined),
+        mix: jest.fn(async ({ filmPath }: { filmPath: string }) => {
+          await fs.writeFile(filmPath, 'mastered-film');
+          return {
+            applied: true,
+            jobId: 'job-1',
+            result: { video: { unchanged: true }, cueSummary: { total: 0 } },
+          };
+        }),
+        runAsrCheck: jest.fn(),
+      };
+      gates = {
+        hasEnabledGates: jest.fn(() => true),
+        needsWorker: jest.fn(() => false),
+        run: jest.fn(async () => ({
+          version: 1,
+          failed: [],
+          skipped: ['readcheck', 'asr', 'cuecheck'],
+          blocking: [],
+        })),
+      };
+      audioService = new LessonVideoQueueService(
+        taskRepo as any,
+        contentRepo as any,
+        aiService as any,
+        remotionRender as any,
+        hyperframesRender as any,
+        dshBridge as any,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        audioStack,
+        gates,
+      );
+      (audioService as any).storageDir = tmpDir;
+      probe = jest
+        .spyOn(filmTiming, 'probeFilmTiming')
+        .mockResolvedValue({ fps: 30, durationFrames: 900 });
+    });
+
+    afterEach(async () => {
+      probe.mockRestore();
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    });
+
+    it('用探测到的成片时长补一次母带与门禁，并读回母带片', async () => {
+      const out = await (audioService as any).applyAudioStackAndGatesToBuffer(
+        task,
+        Buffer.from('rendered-film'),
+      );
+
+      expect(audioStack.mix).toHaveBeenCalledTimes(1);
+      const sheet = audioStack.mix.mock.calls[0][0].cueSheet;
+      expect(sheet).toMatchObject({ fps: 30, durationFrames: 900, cues: [] });
+      expect(sheet.scenes).toEqual([
+        expect.objectContaining({ sceneId: 'film', startFrame: 0, narration: '' }),
+      ]);
+      expect(gates.run).toHaveBeenCalledTimes(1);
+      expect(gates.run.mock.calls[0][0].cueSheet.durationFrames).toBe(900);
+      expect(out.toString()).toBe('mastered-film');
+      await expect(fs.readdir(tmpDir)).resolves.toEqual([]);
+    });
+
+    it('探测不到成片时长时整段跳过：不出声、不跑门禁、成片原样返回', async () => {
+      probe.mockResolvedValue(null);
+
+      const out = await (audioService as any).applyAudioStackAndGatesToBuffer(
+        task,
+        Buffer.from('rendered-film'),
+      );
+
+      expect(audioStack.stage).not.toHaveBeenCalled();
+      expect(audioStack.mix).not.toHaveBeenCalled();
+      expect(gates.run).not.toHaveBeenCalled();
+      expect(out.toString()).toBe('rendered-film');
+      await expect(fs.readdir(tmpDir)).resolves.toEqual([]);
+    });
+
+    it('声音栈与门禁都关着时不落临时成片', async () => {
+      audioStack.isConfigured = false;
+      gates.hasEnabledGates.mockReturnValue(false);
+      const input = Buffer.from('rendered-film');
+
+      const out = await (audioService as any).applyAudioStackAndGatesToBuffer(task, input);
+
+      expect(probe).not.toHaveBeenCalled();
+      expect(audioStack.mix).not.toHaveBeenCalled();
+      expect(gates.run).not.toHaveBeenCalled();
+      expect(out).toBe(input);
+      await expect(fs.readdir(tmpDir)).resolves.toEqual([]);
+    });
+
+    it('入缓存前补跑：引擎没跑过声音栈时，成片换成母带片再进缓存', async () => {
+      const claimed = {
+        id: 78,
+        contentId: 62,
+        childId: 3,
+        cacheKey: 'wiring',
+        renderEngine: 'remotion',
+        attemptCount: 1,
+        attemptToken: 'attempt-78',
+        requestPayload: {},
+      } as any;
+      taskRepo.findOne.mockResolvedValueOnce(claimed).mockResolvedValueOnce(claimed);
+      const chain: any = {
+        update: jest.fn().mockReturnThis(),
+        set: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        execute: jest.fn().mockResolvedValue({ affected: 1 }),
+      };
+      taskRepo.createQueryBuilder.mockReturnValue(chain);
+      jest
+        .spyOn(audioService as any, 'generateVideoBuffer')
+        .mockResolvedValue({ buffer: Buffer.from('rendered-film') });
+      const prepare = jest
+        .spyOn(audioService as any, 'prepareVideoToCache')
+        .mockResolvedValue({ tempPath: 'tmp.mp4', targetPath: 'final.mp4' });
+      jest.spyOn(fs, 'rename').mockResolvedValue(undefined);
+
+      await (audioService as any).processNextTask();
+
+      expect(audioStack.mix).toHaveBeenCalledTimes(1);
+      expect(prepare.mock.calls[0][1].toString()).toBe('mastered-film');
+    });
+
+    it('dynamic-remotion 已跑过声音栈时不重复混音', async () => {
+      const claimed = {
+        id: 79,
+        contentId: 62,
+        childId: 3,
+        cacheKey: 'wiring-dynamic',
+        renderEngine: 'dynamic-remotion',
+        attemptCount: 1,
+        attemptToken: 'attempt-79',
+        requestPayload: {},
+      } as any;
+      taskRepo.findOne.mockResolvedValueOnce(claimed).mockResolvedValueOnce(claimed);
+      const chain: any = {
+        update: jest.fn().mockReturnThis(),
+        set: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        execute: jest.fn().mockResolvedValue({ affected: 1 }),
+      };
+      taskRepo.createQueryBuilder.mockReturnValue(chain);
+      jest.spyOn(audioService as any, 'generateVideoBuffer').mockResolvedValue({
+        buffer: Buffer.from('mastered-film'),
+        audioStackApplied: true,
+      });
+      const prepare = jest
+        .spyOn(audioService as any, 'prepareVideoToCache')
+        .mockResolvedValue({ tempPath: 'tmp.mp4', targetPath: 'final.mp4' });
+      jest.spyOn(fs, 'rename').mockResolvedValue(undefined);
+
+      await (audioService as any).processNextTask();
+
+      expect(probe).not.toHaveBeenCalled();
+      expect(audioStack.mix).not.toHaveBeenCalled();
+      expect(prepare.mock.calls[0][1].toString()).toBe('mastered-film');
     });
   });
 });

@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Content } from '../../database/entities/content.entity';
 import { ParentControl } from '../../database/entities/parent-control.entity';
+import { withRenderedContentView } from '../learning/video/derived-content-view';
 
 @Injectable()
 export class ContentsService {
@@ -62,11 +63,12 @@ export class ContentsService {
       .orderBy('content.id', 'DESC')
       .getManyAndCount();
 
-    return { list, total, page, limit };
+    // 出片链路只把渲染出来的分镜写进派生键（作者字段保持原样），读者这里取派生优先的视图。
+    return { list: list.map((item) => withRenderedContentView(item)), total, page, limit };
   }
 
   async findById(id: number) {
-    return this.contentsRepository.findOne({ where: { id } });
+    return withRenderedContentView(await this.contentsRepository.findOne({ where: { id } }));
   }
 
   async create(data: Partial<Content>) {

@@ -13,7 +13,11 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { PROP_KEYWORDS, PROP_LABELS } from '../../src/modules/learning/video/prop-lexicon';
-import { HABITAT_TO_VENUE, INDOOR_KEYWORDS } from '../../src/modules/learning/video/scene-venue';
+import {
+  HABITAT_TO_VENUE,
+  INDOOR_KEYWORDS,
+  INSTITUTION_KEYWORDS,
+} from '../../src/modules/learning/video/scene-venue';
 import {
   ACTION_KEYWORDS,
   ENVIRONMENT_TAG_KEYWORDS,
@@ -68,7 +72,9 @@ describe('§0.4 历史词表冻结（条目增加必须显式确认）', () => {
 
   it('scene-venue 的场地与室内关键词表', () => {
     expect(Object.keys(HABITAT_TO_VENUE)).toHaveLength(4);
-    expect(INDOOR_KEYWORDS).toHaveLength(21);
+    // 20 = 21 里移出「幼儿园」：机构名室内外都有，归 INSTITUTION_KEYWORDS 兜底
+    expect(INDOOR_KEYWORDS).toHaveLength(20);
+    expect(INSTITUTION_KEYWORDS).toEqual(['幼儿园', 'kindergarten']);
   });
 
   it('visual-keywords.config 的动作/环境/场景关键词表', () => {
@@ -93,6 +99,7 @@ describe('§0.4 历史词表冻结（条目增加必须显式确认）', () => {
       source.indexOf('const SORTED_KEYS'),
     );
     const entries = block.match(/[\u4e00-\u9fa5]+:\s*"/g) || [];
-    expect(entries).toHaveLength(170);
+    // 174：2026-12-05 确认 +虎/兔/猴/狮 四个单字别名（与多字词指向同一 emoji）
+    expect(entries).toHaveLength(174);
   });
 });

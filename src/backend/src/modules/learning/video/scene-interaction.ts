@@ -100,28 +100,53 @@ export const ACTION3D_MOTIONS = ['slide', 'dribble'] as const;
 export type Action3DMotion = (typeof ACTION3D_MOTIONS)[number];
 
 /**
- * 三维动作与它必须配的布景道具（契约的一部分，提示词按此约定）。
+ * 三维动作与它使用的布景 mesh（契约的一部分，提示词按此约定）。
  *
- * 放在契约层而不是注册表：分镜校验要用它判断"这个动作声明是否自洽"，
- * 注册表（action3d-registry 的 MOTION_PROP）引用这里，两边不会漂移。
- * 违约（propId 写成别的东西，例如一个二维道具）时整个动作作废——
- * 注册表只拦"写成另一个 mesh"，拦不住"写成任意二维道具"，那会把
- * "切苹果"静默渲染成"滑滑梯"。
+ * 放在契约层而不是注册表：分镜校验要用它，注册表（action3d-registry 的
+ * MOTION_PROP）引用这里，两边不会漂移。
+ *
+ * propId 是**引用**，不是词表 id：它要么指向本幕 `props[]` 声明的一个道具
+ * （中文标签照抄即可），要么直接写布景 mesh 名。这两者是不同的命名空间，
+ * 校验只按"是否写了**另一个** mesh"判冲突；认不出的名字交给注册表按动词
+ * 取 mesh（它也拒绝"声明了另一个 mesh"）。早期版本把任何非 mesh 名字都当
+ * 违约、并把整个 interaction 作废——那是任务 95 整幕演员消失的根因。
  */
 export const ACTION3D_PROP: Record<Action3DMotion, string> = {
   slide: 'slide',
   dribble: 'ball',
 };
 
-/** 动作声明是否违反"三维动作必须配对应布景道具"：propId 不写视为默认道具 */
+/** 布景 mesh 命名空间：这几个名字是渲染器的几何体，不来自 props[] */
+const MESH_PROP_IDS = new Set<string>(Object.values(ACTION3D_PROP));
+
+/** propId 是否写成了另一个布景 mesh（dribble 写 slide 这类真冲突） */
 export function action3dPropViolation(verb: string, propId: string | undefined): boolean {
   if (!(ACTION3D_MOTIONS as readonly string[]).includes(verb)) return false;
-  return !!propId && propId !== ACTION3D_PROP[verb as Action3DMotion];
+  return !!propId && MESH_PROP_IDS.has(propId) && propId !== ACTION3D_PROP[verb as Action3DMotion];
+}
+
+/** 本幕声明的道具引用（id 与展示名都算）：解析 propId 的上下文 */
+function declaredPropRefs(scene: Record<string, unknown>): Set<string> {
+  const props = Array.isArray(scene.props) ? scene.props : [];
+  const refs = new Set<string>();
+  for (const prop of props) {
+    if (!prop || typeof prop !== 'object') continue;
+    const entry = prop as Record<string, unknown>;
+    for (const key of [entry.id, entry.name, entry.label]) {
+      const ref = clean(key).toLowerCase();
+      if (ref) refs.add(ref);
+    }
+  }
+  return refs;
 }
 
 /**
- * 一幕原始演出声明里违约的三维动作（`verb:propId`），给分镜生成回喂用。
- * normalizeSceneInteraction 会把它们作废；这里让作废可见，模型才知道该改什么。
+ * 一幕原始演出里值得回喂的三维道具问题（`verb:propId`）：
+ *  - 写成了另一个布景 mesh（`dribble:slide`）；
+ *  - 引用的名字既不是 mesh，也不在本幕 props[] 里（`slide:苹果` 且未声明）。
+ *
+ * 只是**反馈**，不让动作作废：作废会连同演员一起丢掉。渲染按动词取 mesh，
+ * 画面是否对得上由 QA 和下一轮修复判断。
  */
 export function action3dPropViolations(scene: unknown): string[] {
   const s = scene && typeof scene === 'object' ? (scene as Record<string, unknown>) : {};
@@ -131,13 +156,18 @@ export function action3dPropViolations(scene: unknown): string[] {
     : perf && Array.isArray((perf as Record<string, unknown>).actions)
       ? ((perf as Record<string, unknown>).actions as unknown[])
       : [];
+  const declared = declaredPropRefs(s);
   const out: string[] = [];
   for (const item of [...actions, s.interaction]) {
     if (!item || typeof item !== 'object') continue;
     const entry = item as Record<string, unknown>;
     const verb = normalizeVerb(entry.verb);
-    const propId = clean(entry.propId).toLowerCase() || undefined;
-    if (verb && action3dPropViolation(verb, propId)) out.push(`${verb}:${propId}`);
+    if (!verb || !(ACTION3D_MOTIONS as readonly string[]).includes(verb)) continue;
+    const propId = clean(entry.propId).toLowerCase();
+    if (!propId) continue;
+    // 引用必须在两个命名空间之一：布景 mesh，或本幕 props[] 声明
+    const dangling = !MESH_PROP_IDS.has(propId) && !declared.has(propId);
+    if (action3dPropViolation(verb, propId) || dangling) out.push(`${verb}:${propId}`);
   }
   return out;
 }
@@ -162,11 +192,17 @@ export const PUPPET_MOTIONS = [
   'cheer',
   'sit',
   /**
-   * 双手在身前托着东西。双人动词（递给 / 一起抬）的每个角色都用它：
-   * 手的位置就是道具的挂点，两个人各托一侧，东西才落在两只手中间，
-   * 而不是沿一条写死的屏幕弧线飞过去。
+   * 双手在身前托着东西（递给 / 单人手持）：手的位置就是道具的挂点，
+   * 两个人各托一侧，东西才落在两只手中间，而不是沿一条写死的屏幕弧线飞过去。
    */
   'hold',
+  /**
+   * 合抬：与 hold 同一挂点，但手从腰前举到肩上方。
+   *
+   * "一起抬"是一个在时间上成立的动作（东西从低处被举高）；复用静态 hold
+   * 时画面只有"两个人站着扶东西"，与旁白不符（任务 90 blocker）。
+   */
+  'lift',
   // 数据式动作（motion-clips.ts 的关键帧表）。加进这张表就能演，不需要写函数。
   'wave',
   'clap',
@@ -182,8 +218,9 @@ export type PuppetMotion = (typeof PUPPET_MOTIONS)[number];
  * 一份，两处一漂移就会出现"提示词允许 jump、渲染器不认识 jump"。
  * 这张表只覆盖"一个角色就能演"的动词。handover / lift-together 不在表里，
  * 但它们不再落到徽章分支：那两种动词的边界不是"骨架演不了"，而是"骨架只有一个人"。
- * 骨架扩成能演两个人之后（PuppetAction.partner），它们由一对 hold 演，
- * 人物语言与单人幕同一套。真正的降级（徽章）只留给未知动词与 3D 不可用时的滑梯。
+ * 骨架扩成能演两个人之后（PuppetAction.partner），它们由一对 hold（递给）
+ * 或一对 lift（合抬）演，人物语言与单人幕同一套。真正的降级（徽章）只留给
+ * 未知动词与 3D 不可用时的滑梯。
  */
 export const VERB_AS_MOTION: Partial<Record<InteractionVerb, PuppetMotion>> = {
   /**
@@ -485,8 +522,9 @@ export function normalizeSceneInteraction(raw: unknown): SceneInteraction | null
   if (actors.length === 0 || actors.length > 3) return null;
 
   const puppet = normalizePuppet(source.puppet);
+  // propId 原样保留为引用（中文标签合法）：三维动作的 mesh 由注册表按动词取，
+  // 这里不再用词表猜名字、也不因此作废整个动作（任务 95 演员消失的根因）。
   const propId = clean(source.propId).toLowerCase() || undefined;
-  if (action3dPropViolation(verb, propId)) return null;
   const speech = clean(source.speech).slice(0, 32) || undefined;
   const caption = clean(source.caption).slice(0, 20) || undefined;
   const action3d = normalizeAction3D(source.action3d);
@@ -528,7 +566,15 @@ export const PERFORMANCE_MAX_ACTIONS = 3;
  * 串演会撞上的"终态动作"：做完它，角色已经在高处或滑行终点，
  * 再接一个从地面站姿开始的动作就会瞬移。所以它必须是最后一个。
  */
-export const TERMINAL_MOTIONS: ReadonlySet<PuppetMotion> = new Set<PuppetMotion>(['climb']);
+export const TERMINAL_MOTIONS: ReadonlySet<PuppetMotion> = new Set<PuppetMotion>([
+  'climb',
+  /**
+   * 坐下是姿态终态：后续的 speak/hold 以站姿为基准，串演时只能平移根节点，
+   * 画面上会"坐着的人突然站直又陷进地面"。没有起身编排就不串演；
+   * 台词与手持道具仍从 performance 读取，不依赖播放表。
+   */
+  'sit',
+]);
 
 /**
  * 必须独占一幕的动词：三维动作和没有二维骨架原语的双人动词。

@@ -14,6 +14,7 @@ import {
 import { ensureArtWhiteboardDemo } from './art-whiteboard-demo';
 import { ensureTeachingWhiteboards } from './teaching-whiteboard';
 import { SCENE_CONTRACT_PROMPT } from './video/scene-contract-prompt';
+import { VENUE_IDS } from './video/stage-pure/venue-ids';
 
 @Injectable()
 export class QuickVideoService {
@@ -275,7 +276,7 @@ ${SCENE_CONTRACT_PROMPT}
         "visualDescription": "visual description for animation",
         "onScreenText": "屏幕文字",
         "durationSec": 8,
-        "setting": { "timeOfDay": "day" },
+        "setting": { "timeOfDay": "day | dusk | night", "venue": "${VENUE_IDS.filter((id) => id !== 'night').join(' | ')}" },
         "props": [{ "name": "洒水壶", "place": "hand", "heightRatio": 0.22 }],
         "animationTemplate": { "id": "dynamic.story-scene" },
         "performance": {

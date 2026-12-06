@@ -12,6 +12,9 @@ import { PALETTE } from "../../../theme/colors";
 import { FONT_FAMILY, FONT_SIZES } from "../../../theme/fonts";
 import { staggerDelay, resolveSvgItem } from "../../../utils/animation-helpers";
 import type { SvgItemDescriptor } from "../../../utils/animation-helpers";
+import { builtinPropGlyph } from "../../../character/prop-art";
+import { PropGlyph } from "../../../character/prop-glyph";
+import { builtinPropIdFor } from "../../../stage/art-manifest";
 import type { TeachingSlide } from "../../../data/topic-video";
 
 type AnimatedSceneProps = {
@@ -2386,7 +2389,9 @@ const CHARACTER_SHAPES = new Set([
 ]);
 
 export const renderCharacter = (name: string, size: number) => {
-  const descriptor = { ...resolveSvgItem(name), label: "" };
+  // 名称解析不到形象时会退到通用小朋友轮廓；保留 label，
+  // 至少让画面能看出「这是谁」，不再是无字灰圆。
+  const descriptor = resolveSvgItem(name);
   return CHARACTER_SHAPES.has(descriptor.shape) ? (
     <ItemSvg descriptor={descriptor} size={size} />
   ) : (
@@ -2402,6 +2407,41 @@ export const renderItem = (
   colorProgress?: Record<FlowerPart, number>,
   showLabel = true,
 ) => {
+  // 内置道具走 PropGlyph：与角色/道具舞台画同一份几何。否则「积木/滑梯/绘本」
+  // 只在后端 prop-art 里有素材，story-scene 却按自己的词表画成灰圆。
+  const propId = builtinPropIdFor(name);
+  if (propId) {
+    const glyph = builtinPropGlyph(propId, name, size);
+    if (glyph) {
+      const label = showLabel ? name.trim().slice(0, 4) : "";
+      const height = size + (label ? 20 : 0);
+      return (
+        <svg
+          width={size}
+          height={height}
+          viewBox={`0 0 ${size} ${height}`}
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <g transform={`translate(${size / 2} ${size})`}>
+            <PropGlyph glyph={glyph} height={size} />
+          </g>
+          {label && (
+            <text
+              x={size / 2}
+              y={height - 4}
+              textAnchor="middle"
+              fontSize="12"
+              fontFamily={FONT_FAMILY}
+              fontWeight="700"
+              fill="#333333"
+            >
+              {label}
+            </text>
+          )}
+        </svg>
+      );
+    }
+  }
   const resolved = resolveSvgItem(name);
   const descriptor = showLabel ? resolved : { ...resolved, label: "" };
   return (

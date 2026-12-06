@@ -10,6 +10,14 @@ const BEAR: ActorRig = {
   scale: 1,
 };
 
+const RABBIT: ActorRig = {
+  fur: "#f2efe9",
+  belly: "#ffffff",
+  ears: "long",
+  tail: "stub",
+  scale: 0.92,
+};
+
 /**
  * 2D 角色的验收样例。
  *
@@ -88,7 +96,89 @@ export const POINT_PREVIEW: Puppet2DScene = {
   durationFrames: 90,
   accent: "#4d96ff",
   label: "小熊",
+  // 旁白点名"滑梯"：预览同时验证被讲解道具的聚焦环（P14）
+  narration: "小熊指着滑梯说：我们一起玩吧。",
 };
 
 /** 与 SceneLayer 的 point 分支同源：右侧 1430/580，260 见方 */
 export const POINT_PROP_SLOT = { x: 1430, y: 690, size: 280, label: "滑梯" };
+
+/**
+ * 合抬：两人各托一侧，把积木从腰前举到肩上方。
+ *
+ * 验收看的是"挂点有没有真的上升"——静态截帧必须能区分合抬与递给
+ * （递给的手停在对方身前，合抬的手在高位）。道具节点由预览组件注入，
+ * 因为 defaultProps 会被 JSON 序列化（与 point 同一条限制）。
+ */
+export const LIFT_PREVIEW: Puppet2DScene = {
+  motion: "lift",
+  rig: BEAR,
+  durationFrames: 180,
+  accent: "#4d96ff",
+  label: "小熊 · 小兔",
+  narration: "小熊和小兔一起抬着大积木。",
+  coStar: { rig: RABBIT, motion: "lift", durationFrames: 180 },
+  carry: { node: null, size: 0.67, label: "积木", by: "shared" },
+};
+
+/**
+ * 焦点道具（P14）：旁白点名"皮球"，地上的球必须有一圈聚焦环。
+ * 道具节点由预览组件注入（defaultProps 会被 JSON 序列化），
+ * 世界坐标用"地面上 0.26 米高的球"，与线上 heightRatio 协议一致。
+ */
+export const FOCUS_PROP_PREVIEW: Puppet2DScene = {
+  motion: "speak",
+  rig: BEAR,
+  durationFrames: 90,
+  accent: "#4d96ff",
+  label: "小熊",
+  narration: "小熊指着皮球说：我们一起玩吧。",
+};
+
+/** 与 stageProps 同一条协议：x 是世界横坐标，y 是道具**中心**高度（= size/2 表示落地） */
+export const FOCUS_PROP_SLOT = { x: 0.95, y: 0.13, size: 0.26, label: "皮球" };
+
+/**
+ * 坐姿（P16）：验收"髋部落地、脚踩地面"——任务 96 scene-2 里小熊坐姿
+ * 整体悬空约半个身位，QA 判为渲染异常。抽帧看脚/臀与地面阴影的关系。
+ */
+export const SIT_PREVIEW: Puppet2DScene = {
+  motion: "sit",
+  rig: BEAR,
+  durationFrames: 120,
+  accent: "#4d96ff",
+  label: "小熊",
+  narration: "小熊独自坐在地上玩积木。",
+};
+
+/**
+ * 坐姿接缝（P16 的真实缺陷形态）：先站着说话，再坐下。
+ * 线上 scene-2 就是 [speak, sit] 序列；旧 carry 把坐姿髋高抬回站姿高度，
+ * 接缝帧呈现"腿已坐、人悬空"。验收看第 64 帧（接缝后 4 帧）脚是否还在地面。
+ */
+export const SIT_SEQUENCE_PREVIEW: Puppet2DScene = {
+  motion: "speak",
+  rig: BEAR,
+  durationFrames: 120,
+  accent: "#4d96ff",
+  label: "小熊",
+  sequence: [
+    { motion: "speak", durationFrames: 60 },
+    { motion: "sit", durationFrames: 60 },
+  ],
+};
+
+/**
+ * 情绪反转：旁白先难过、后开心。验收看两张静帧：反转点之前是难过脸
+ * （眉眼下垂、长耳耷拉），之后换开心脸；不能整幕一个表情。
+ */
+export const MOOD_ARC_PREVIEW: Puppet2DScene = {
+  motion: "speak",
+  rig: BEAR,
+  durationFrames: 120,
+  accent: "#4d96ff",
+  label: "小熊",
+  narration: "小熊很难过，后来两个人一起分享，真开心。",
+  mood: "sad",
+  moodFrom: 0.5,
+};

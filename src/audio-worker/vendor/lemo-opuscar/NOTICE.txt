@@ -1,0 +1,26 @@
+Lemo-Opuscar (vendored subset)
+================================
+
+Source      https://github.com/lemomo-ai/lemo-opuscar
+Commit      439b98af08b04400f8fd8a8dd19cd773c0c96532 (v2.0.0, read 2026-12-05)
+Copyright   2026 Lemomo (LemoLab). Since 23 November 2026 the copyright is held by
+            SecondFirst Pty Ltd (ACN 701 727 237), trading as LemoLab.
+Licence     MIT (see LICENSE-MIT.txt in this directory)
+
+Files copied verbatim, unmodified
+--------------------------------
+audio/sfx.py          core/audio/sfx.py
+audio/pluck.py        core/audio/pluck.py
+render/mux.sh         core/render/mux.sh
+tts/asr_check.py      core/tts/asr_check.py
+
+Scope note
+----------
+The upstream project licenses its code under MIT and its documentation (*.md) under
+CC BY-NC 4.0 with an additional permission that does not cover embedding the docs in a
+product or service run for commercial advantage. Only the MIT code files listed above
+were copied. No Markdown, no fonts, no sample libraries, no 3D assets, no demo films and
+no renderer code from the upstream project are included here or referenced by this
+worker.
+
+"Lemo-Opuscar by Lemomo (LemoLab)" - https://github.com/lemomo-ai/lemo-opuscar

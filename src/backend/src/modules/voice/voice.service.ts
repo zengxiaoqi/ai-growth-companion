@@ -56,6 +56,14 @@ export class VoiceService {
   }
 
   /**
+   * 对外暴露"送进 TTS 的文本"：ASR 回环的期望文本必须与真正被念的内容一致，
+   * 否则门禁会把清洗规则（去 markdown/emoji）误判成旁白缺字。
+   */
+  sanitizeForSpeech(text: string): string {
+    return this.sanitizeForTTS(text);
+  }
+
+  /**
    * 文字转语音 - 使用 Edge-TTS
    * 返回 MP3 音频 Buffer
    *

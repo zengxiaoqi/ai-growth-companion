@@ -1,9 +1,11 @@
-# Blender / Forma 高质量 3D 视频生成方案
+# 高质量课程视频生成方案（Blender / Forma / Lemo-Opuscar）
 
-> 状态：方案稿，尚未实施
+> 状态：P0-A（声音栈与确定性门禁）已实施并验收；P0 / P0-F / P1–P3 仍为方案稿，尚未实施
 > 日期：2026-11-28
 > 修订：2026-11-30 — 中间片改为 PNG 序列帧；引擎接入按 6 处同步点重估；P0 增加美术成本与视觉增益决策门槛。
 > 修订：2026-12-05 — 增加 Forma 能力评估与快速资产编译路线，明确其不能直接替代 Blender 动画视频渲染。
+> 修订：2026-12-05 — 增加 Lemo-Opuscar 评估：只引入其 MIT 代码（声音栈与确定性门禁），不引入其渲染器替换 Remotion，其文档进入产品自动生成管道需商业授权。文档范围由“3D 渲染”扩展为“画面 + 声音 + 门禁 + 风格”。
+> 修订：2026-12-05 — P0-A 已实施并验收：范围只做声音栈 + 确定性门禁，真实重放证据与未覆盖路径见 `docs/design/video-audio-stack-p0a.md` §9 / §10；Blender / Forma 路线仍未实施。
 > 适用代码：当前工作区。文中“现有”均对应已读取代码，“拟新增”均为后续改造建议。
 
 ## 1. 结论
@@ -18,16 +20,21 @@
 4. 未注册的模型、动作和主题不自动建模，而是明确拒绝或按既有规则走 Remotion，不静默伪造 3D 效果。
 5. 第一版先做 A/B 对照与成本实测：Blender 版相对现有 Three.js 舞台的视觉增益、以及单模板美术投入达不到 P0 门槛时，退回 Three.js 强化路线，不进入 P1。
 6. Forma 作为快速资产编译与静态预览层接入，不新增 Forma 视频引擎，也不把它的静态棚拍 PNG 当作动画成片。
+7. Lemo-Opuscar 只引入其**代码**（MIT）：时间轴驱动的配乐与拟音、旁白闪避、−14 LUFS 母带，以及字幕停留、cue 对齐、旁白 ASR 回环、响度与黑帧等确定性门禁。这些与渲染引擎无关，可与 Blender P0 并行推进。
+8. 不引入 Lemo-Opuscar 的渲染器替换 Remotion：它是 `playwright-core` 逐帧截 JPEG + ffmpeg 合成，能力上是 Remotion 的子集，而引擎降级、`sync-three-stage` 契约同步和现有 QA 全部挂在 Remotion 上。
+9. 不把它的 `DIRECTOR.md` / `STYLE.md` 原文或改编版嵌入后端自动生成管道：其文档为 CC BY-NC 4.0，附加许可只覆盖“为自己或客户做片并随交付工程文件提供”，明确不覆盖“放进为商业利益运行的产品或服务”。产品内使用需商业授权；未授权前只能自写风格规格。
 
 Forma 在其覆盖的参数化建模、拓扑校验、GLB 导出和静态棚拍预览上，仓库自报基准明显快于 Blender，但截至 v0.4.5 不提供骨骼动画、相机时间轴、逐帧动画渲染或视频输出。其 roadmap 明确把 headless PBR/EEVEE 渲染器、角色绑骨和动画列入 core scope 之外的 companion app。因此“比 Blender 快”适用于资产生产和静态校验，不能直接推导为“生成动画视频更快”。
 
 第一版优先验证“小熊滑滑梯”和“小熊拍球”两个已有动作，复用当前 `action3d` 语义与角色注册表，避免另建一套与课程计划脱节的 DSL。刚体、几何和科学道具类场景则并行验证 Forma → GLB → Three.js 的快速路线；角色动画和高质量成片仍由 Blender 负责。
 
+Lemo-Opuscar 的高质量不来自渲染器，而来自“每部片由强模型现写专属绘制代码 + 约 110 行风格规格 + 导演方法 + 完整声音栈 + 确定性自检 + 30–60 分钟人工迭代”。我们的形态是“声明式场景 DSL + 固定场景词汇表 + 无人值守批量 + 视觉模型门禁与自动修复”。因此可移植的是**声音栈、校验工具和方法论**，不可移植的是“逐片自由绘制 + 人工审片”的生产方式；后者与我们的队列批量、分钟级出片和“永远能出片 + 降级可追溯”的不变量冲突。
+
 ## 2. 现状与依据
 
 ### 2.1 已实现的能力
 
-| 能力 | 当前实现 | 对 Blender 方案的意义 |
+| 能力 | 当前实现 | 对本方案的意义 |
 | --- | --- | --- |
 | 异步视频任务 | `LessonVideoQueueService` 负责任务认领、重试、缓存、引擎降级和发布 | 新引擎应接入现有任务生命周期，不另建前端入口 |
 | 多渲染引擎 | `VideoRenderEngine` 当前包含 `auto / hyperframes / remotion / dynamic-remotion / dsh / agent-remotion` | 可新增显式 `blender-3d`，但不应改变 `auto` 的既有默认顺序 |
@@ -37,6 +44,13 @@ Forma 在其覆盖的参数化建模、拓扑校验、GLB 导出和静态棚拍�
 | 旁白与字幕 | `RemotionRenderService.prepareGeneratedPropsWithAudio()` 生成 TTS，并由 `subtitle-timing.ts` 对齐逐字字幕 | Blender 不生成音频和字幕，避免出现第二套时间轴 |
 | 视觉 QA | `VisualQaService` 支持抽帧、分镜评审、分数和 blocker 门禁 | Blender 成片继续进入同一 QA 流程，并补充 3D 专项检查 |
 | 状态与预算 | 当前工作区已有 `VideoBudget`、阶段状态、`attemptToken`、取消信号和最终输出预留 | Blender 必须复用预算、取消和过期写回保护 |
+| 旁白与音频 | `voice.service.ts` 用 `@andresaya/edge-tts`（默认 `zh-CN-XiaoyiNeural`）返回音频与 `wordBoundaries`；背景音乐由 `REMOTION_BG_MUSIC=on` 显式开启（`TopicVideo.tsx:49`），默认关闭 | Lemo 路线的声音层是新增能力，不改动现有 TTS 与字幕时间轴 |
+| 字幕时间轴 | `subtitle-timing.ts` 把 WordBoundary 映射为逐字高亮帧，`splitSubtitlePages` 限制每页 ≤15 字 × 2 行；覆盖率 <60% 时返回 null 并回退均分 | `readcheck` 的中文停留规则可复用同一时间轴做客观校验 |
+| 镜头与景别 | `character/world.ts` 的 `SHOT_ZOOM {wide:1, medium:1.18, close:1.5}`、`stage/camera.ts` 的 6 种运镜（推拉 ≤12%、平移 ≤6%，为 3–6 岁刻意克制） | 已有景别与运镜原语；缺的是“一部片多种运镜 + 签名镜头 + 媒介内转场”的导演语法 |
+| 场景契约 DSL | `generate-video-content.ts` 输出 `StoryboardScene`：24 个模板 id、14 个闭集动词、props / sceneGraph / figure / beats / performance / ensemble、6 个 venue、逐场 `voiceRole` | 这是我们相对 Lemo-Opuscar 的优势（可批量、可回归、可门禁），不作为改造对象 |
+| 素材生成 | `asset-gen.service.ts` 两层（LLM 画 SVG ≤32KB / ≤60 元素 / 两轮绘制 / 视觉验收 + 文生图），按 `subject+style` 哈希缓存，带 `STYLE_VERSION` | 风格维度已有落点，不需要新建风格系统 |
+| 质量门禁 | 分镜文本门禁（5 项 × 20，≥70）与成片视觉门禁（5 维，≥70 且无 blocker，`RENDERED_QA_VERSION=4`）；`VIDEO_QA_GATE` 默认 `block` | 新增确定性门禁与视觉门禁并存，不改变现有 blocker 语义 |
+| ffmpeg | 后端使用 `ffmpeg-static` / `@ffmpeg-installer/ffmpeg`，`visual-qa.service.ts` 支持 `FFMPEG_PATH`；渲染端由 Remotion 自带 | 两遍 loudnorm 需要 ffmpeg 7+，实施前必须核对实际版本 |
 
 主要代码位置：
 
@@ -48,6 +62,13 @@ Forma 在其覆盖的参数化建模、拓扑校验、GLB 导出和静态棚拍�
 - `src/backend/src/modules/learning/video-reliability.ts`
 - `src/backend/src/database/entities/video-generation-task.entity.ts`
 - `src/video-remotion/src/three/ThreeActionStage.tsx`
+- `src/backend/src/modules/voice/voice.service.ts`
+- `src/backend/src/modules/learning/subtitle-timing.ts`
+- `src/backend/src/modules/learning/visual-qa.service.ts`
+- `src/backend/src/modules/learning/asset-gen.service.ts`
+- `src/video-remotion/src/components/BackgroundMusic.tsx`
+- `src/video-remotion/src/stage/camera.ts`
+- `src/video-remotion/src/character/world.ts`
 
 ### 2.2 当前缺口
 
@@ -57,6 +78,11 @@ Forma 在其覆盖的参数化建模、拓扑校验、GLB 导出和静态棚拍�
 4. 当前生产 Compose 中后端容器只有 1 GB 内存限制，不适合把 Blender 塞进后端容器。
 5. 当前队列是单 worker 串行处理，Blender 渲染可能明显长于 Remotion，必须先验证耗时，不能直接放大全局超时。
 6. 仓库没有接入 Forma。Forma 当前是建模与静态预览引擎，不是动画或视频渲染器，不能因为其建模速度快就直接新增为视频引擎。
+7. 默认成片没有配乐、拟音、旁白闪避和响度母带：背景音乐由 `REMOTION_BG_MUSIC=on` 显式开启且默认关闭，旁白以固定音量挂载。
+8. 没有客观门禁：运动平滑度、响度、黑帧、字幕可读性和音画漂移均无确定性检查，只有视觉模型打分与 blocker 判定。
+9. 没有面向整片的风格维度：全站一种观感；`asset-gen.service.ts` 虽有 style 哈希，但没有风格规格。
+10. 后端容器只有 1 GB 内存，Python 声音栈与中文 ASR 模型（Whisper 约 480 MB）不能放进后端进程，必须走独立 worker 或离线环节。
+11. 待核对：`ffmpeg-static` 实际捆绑的 ffmpeg 版本；两遍 loudnorm 在 6.x 上会误报音频长度。
 
 ## 3. 目标与非目标
 
@@ -68,6 +94,9 @@ Forma 在其覆盖的参数化建模、拓扑校验、GLB 导出和静态棚拍�
 - 3D 渲染失败、超时或资源不足时，任务状态真实可查，不把失败标成成功。
 - 控制 GPU、磁盘和任务预算，避免一个 Blender 任务长期阻塞所有课程。
 - 支持“3D 场景 + 2D 课程卡片”的混合成片，逐步替换重点场景，而不是一次性重做全部内容。
+- 为课程视频补齐可自动化的声音层（配乐、拟音、旁白闪避、响度母带），且不改动现有 TTS 与字幕时间轴。
+- 为成片增加确定性门禁（字幕与标题停留、视觉命中与音乐 cue 对齐、旁白 ASR 回环、响度、黑帧），与现有视觉门禁并存。
+- 让风格成为可声明维度（自写风格规格），而不是全站单一观感。
 
 ### 3.2 非目标
 
@@ -78,6 +107,11 @@ Forma 在其覆盖的参数化建模、拓扑校验、GLB 导出和静态棚拍�
 - 不在第一版承诺 4K、电影级毛发、流体或大规模人群模拟。
 - 不把 Forma 的静态 4-view PNG 或 SVG 当作动画视频；它不是当前可用的视频渲染后端。
 - 不为了“看起来更高级”而牺牲教学内容准确性和儿童界面可读性。
+- 不用 Lemo-Opuscar 的逐帧渲染器替换 Remotion。
+- 不把 `DIRECTOR.md` / `STYLE.md` 原文或改编版放进后端提示词、生成管道或产物（未获商业授权前）。
+- 不把“LLM 逐片自由写绘制代码 + 人工审片”变成默认路径；`agent-remotion` 保持显式开关。
+- 不引入必须靠人工看片才能保证质量的环节；不破坏“永远能出片 + 降级可追溯”的不变量。
+- 不为追求电影感提高 3–6 岁画面的镜头幅度或声音密度。
 
 ## 4. 方案选型
 
@@ -90,6 +124,11 @@ Forma 在其覆盖的参数化建模、拓扑校验、GLB 导出和静态棚拍�
 | Forma 生成 GLB，Three.js 按现有舞台演出 | 资产生产快、零 GPU、可复用现有 Remotion/Three.js 链路 | 仍受无头 WebGL、程序化动画和灯光上限约束 | 刚体/科学道具**快速路线** |
 | Forma 生成 GLB，Blender 做动画和高质量渲染 | 资产迭代快，保留 Blender 的动画、材质和光影上限 | 最终视频耗时仍由 Blender 决定 | 角色/复杂场景**混合路线** |
 | 在 NestJS 进程内直接启动 Blender | 初期链路最短 | 内存争用、容器部署困难、取消和故障隔离差 | 仅允许本机 POC，不作为生产形态 |
+| 只引入 Lemo-Opuscar 的 `core/` 代码（配乐 / 拟音 / 混音 / 母带 + 校验工具） | 授权干净（MIT），与渲染引擎无关，可与 Blender P0 并行 | 需要 Python 依赖、独立 worker 和采样库署名 | **推荐（P0-A）** |
+| 用 Lemo-Opuscar 渲染器替换 Remotion | 无 | 能力是 Remotion 子集；引擎降级、契约同步和 QA 全部回归 | **不推荐** |
+| 把 `DIRECTOR.md` / `STYLE.md` 嵌入后端生成管道 | 直接获得成熟导演方法与 99 种风格规格 | 文档为 CC BY-NC 4.0，产品内使用需商业授权 | **未授权前不可行** |
+| 自写风格规格（参考其方法，不复制文本） | 无授权风险，可贴合 3–6 岁教学约束 | 需要自己积累风格与媒介陷阱知识 | **推荐（P2-A）** |
+| 把 `agent-remotion`（LLM 逐片写 TSX）设为默认 | 单片画面上限最高 | 约 15 分钟/片且不稳定，依赖人工审片 | **保持显式开关** |
 
 ### 4.1 渲染器选择
 
@@ -148,6 +187,49 @@ Forma 在其覆盖的参数化建模、拓扑校验、GLB 导出和静态棚拍�
 2. 若后续需要按课程实时生成，必须使用独立 worker、固定二进制版本和资源配额，并重新评估 GPL 义务。
 3. 任何 LLM 生成 `.forma` 文本的尝试都必须经过语法白名单、尺寸约束、路径禁用和产物校验，不能直接执行任意导入或文件操作。
 
+### 4.4 Lemo-Opuscar 能力快照
+
+以下事实基于 `lemomo-ai/lemo-opuscar` v2.0.0、main `439b98af08b04400f8fd8a8dd19cd773c0c96532`（2026-12-05 读取，151 次提交）及其 `LICENSE`、`DIRECTOR.md`、`TECHNIQUE.md`、`core/README.md`：
+
+| 维度 | 事实 | 对本项目的影响 |
+| --- | --- | --- |
+| 定位 | 面向 coding agent 的风格工具箱：99 种风格 / 15 类，每种 = 一份 `STYLE.md` + 一支纯代码 demo 片 | 可借鉴的是方法与工具，不是可直接调用的渲染服务 |
+| 渲染方式 | 页面暴露 `window.render(t) / DUR / READY / EV / TEXTS(t)`，`playwright-core` 逐帧截 JPEG，ffmpeg 合成 | 能力上是 Remotion 的子集；不替换现有渲染链路 |
+| 依赖 | Node 20+、ffmpeg 7+、Python 3.11+；3D 与着色器风格需要 GPU，虚拟化环境需 `LEMO_ANGLE=swiftshader` | 声音栈与校验工具需要独立 worker；1 GB 后端容器放不下 |
+| 声音栈 | `sampler.py`（CC0 / CC BY 采样库）、`pluck.py`（Karplus-Strong 拨弦）、`sfx.py`（程序化拟音）、`mux.sh`（两遍 loudnorm −14 LUFS、真峰值 ≤ −1 dBTP） | 这是我们最空的一块，且与渲染引擎无关 |
+| 校验工具 | `readcheck.mjs`（中文按 字数 ÷ 4.5 + 1.5 s）、`cuecheck.py`（视觉命中 vs 音乐 cue）、`asr_check.py`（faster-whisper 回环）、`sheet.py`（contact sheet） | 可直接补齐我们缺失的客观门禁 |
+| 方法 | 先找 benchmark、先写 `TREATMENT.md`（三种结构 + 镜头表 + 节拍表 + cue map + 声音设计表）；评判顺序为声音 → 节奏 → 镜头 → 导演；≥4 种运镜、1 个签名镜头、≥2 处静默、声音当转场 ≥2 次；只做一轮修复 | 可转化为分镜提示词与门禁规则，但必须裁剪到无人值守形态 |
+| 成本 | 一部片 30–60 分钟 + 大量 token，默认需要人工看片；默认 1920×1080 @ 24 fps | 与队列批量、分钟级出片冲突；只能挑可自动化的部分 |
+| 许可证 | 代码 MIT；文档 CC BY-NC 4.0 + 附加许可；demo 片与图片 CC BY 4.0；第三方采样库各自授权；6 条旁白、Clawd 形象与第三方商标被排除 | 代码可引入；文档进产品需商业授权；采样库需逐片署名 |
+
+结论：Lemo-Opuscar 的质量来自“逐片现写绘制代码 + 风格规格 + 导演方法 + 完整声音栈 + 确定性自检 + 人工迭代”，不是渲染器。可移植的是声音栈、校验工具与方法论；不可移植的是生产方式。
+
+### 4.5 Lemo-Opuscar 推荐路线
+
+#### L1：声音栈（对应 P0-A）
+
+- 复用现有 TTS 与 `subtitle-timing.ts` 时间轴，不新建第二套时间轴。
+- 配乐由分镜 cue 派生（模板化配乐，不让 LLM 自由作曲）；拟音由场景事件（`performance.actions` / `beats`）派生。
+- 旁白闪避 + 两遍 loudnorm；采样库优先只用 CC0，使用 CC BY 必须逐片生成 CREDITS。
+- 声音失败必须确定性降级（无配乐仍出片），并记录 `degradedTo` 与原因。
+
+#### L2：确定性门禁（对应 P0-A）
+
+- `readcheck` 规则落到字幕分页与标题停留；`cuecheck` 落到 beats 与音乐 cue；`asr_check` 落到旁白；`ebur128` / `blackdetect` 落到成片。
+- 新增门禁先 `warn` 后 `block`；不复用 `RENDERED_QA_VERSION` 语义，另立独立版本号。
+
+#### L3：风格维度（对应 P2-A）
+
+- 自写 2–3 个儿童向风格规格（不复制其文本），落到 `asset-gen.service.ts` 的 style 哈希与场景契约的 `styleId`。
+- 风格不得改变安全区、字幕可读性和 3–6 岁镜头幅度约束。
+
+集成原则：
+
+1. 只引入 MIT 代码；其文档仅作开发期参考，不进入后端提示词、生成管道或产物。
+2. 声音与门禁在独立 worker 中运行，不放入 1 GB 后端容器；Python 依赖与 ASR 模型单独配额。
+3. 所有新增能力默认关闭（见 §15），开启后必须进入缓存 key 或触发缓存失效。
+4. 任何新增门禁都不得把“能出片”变成“不能出片”：先 `warn`，`block` 需单独决策。
+
 ## 5. 目标架构
 
 ```text
@@ -155,6 +237,9 @@ Forma 在其覆盖的参数化建模、拓扑校验、GLB 导出和静态棚拍�
   └─ LessonVideoQueueService
       ├─ 复用分镜、scenePlan、action3d 和现有预检
       ├─ 生成 TTS 与字幕时间轴
+      ├─ (可选) AudioMixWorker
+      │    ├─ 分镜事件 + 字幕时间轴 → 配乐 / 拟音 / 闪避 / 母带
+      │    └─ 返回混音、CREDITS、确定性检查报告与降级记录
       ├─ (可选) FormaAssetCompiler
       │    ├─ 受控 .forma → GLB / 静态 4-view PNG
       │    └─ 版本化产物供 Three.js 或 Blender 使用
@@ -186,6 +271,8 @@ Forma 在其覆盖的参数化建模、拓扑校验、GLB 导出和静态棚拍�
 P1 建议采用“同机独立服务 + 共享产物目录”的最小部署；P2 再按规模决定是否改为对象存储和异步任务队列。
 
 Forma 不进入上面的视频渲染 worker 协议。F1 路线在构建期或独立资产 worker 中生成 GLB，现有 Three.js 舞台直接消费；F2 路线把 GLB 交给 Blender 模板。两条路线都不把 Forma 的静态 PNG 当作最终视频。
+
+声音 worker 与 Blender worker 是两条独立链路：前者只产出混音、CREDITS 和检查报告，不产出画面；两者都不进入后端进程，也不共用 token 或产物目录。
 
 ## 6. Blender 场景与资产生成
 
@@ -472,6 +559,15 @@ src/blender-renderer/
 - 失败任务真实展示原因，重试不会复用过期产物。
 - 未启用 Blender 的课程输出与改造前一致。
 
+### 13.5 声音与确定性门禁检查
+
+- 字幕与标题停留：按中文字数 ÷ 4.5 + 1.5 s 校验，且不短于语音时长 + 0.6 s；不达标先 `warn`。
+- cue 对齐：beats 的视觉命中与配乐 cue 的偏差可测量，目标为 0 帧。
+- 旁白回环：每条 TTS 经 ASR 转写与脚本比对，数字按数值比较；不匹配则重生成，不静默放行。
+- 响度与黑帧：成片 `ebur128` 实测响度与目标一致，`blackdetect` 无空白帧；音频缺失、截断或损坏必须判失败。
+- 声音降级：无配乐或无拟音时任务仍出片，`degradedTo` 与原因写入任务证据。
+- 采样库与字体：逐片 CREDITS 记录来源与许可证，缺失即判失败。
+
 ## 14. 分阶段实施
 
 ### P0：单场景样片，不改生产链路
@@ -525,6 +621,57 @@ src/blender-renderer/
 - 达标则采用 F1 或 F2；不达标只保留 Forma 作为内部静态预览工具，不进入课程链路。
 
 估算：1–2 个工作日，不含正式美术资产。
+
+### P0-A：声音栈与确定性门禁（与 Blender P0 并行、互不依赖）
+
+实施结果（2026-12-05）：已实施并验收，范围只含声音栈与确定性门禁，不含 Blender / Forma。改动清单、on / off 两条路径的真实重放证据、声音栈降级根因与未覆盖路径见 `docs/design/video-audio-stack-p0a.md` §9（验收）与 §10（实施记录）。下文的工作项、退出条件与决策门槛保留为原始方案口径。
+
+决策门槛结论（2026-12-06）：
+
+- **采样库授权与逐片 CREDITS 方案可执行**：P0-A 实际未引入任何采样库（配乐 / 拟音均为渲染时合成，见 §1.2），
+  因此不存在 CC BY 署名义务；逐片 CREDITS 仍已落地——worker 只声明这一片真的合成过的东西，后端在发布时写成片旁挂
+  `<cacheKey>.CREDITS.txt`，维护节拍补齐缺失、过期回收时与成片一起删除（`docs/design/video-audio-stack-p0a.md` §10.7）。
+- **门禁 warn 模式下的失败率阈值**：本次重放里 readcheck 已由 §10.6 修复为真实通过（12 / 13 / 14 页 0 violation），
+  五个门禁的 `failed` / `blocking` 均为空；warn 阈值仍需在批量重放上统计后再定，本次未记录数值。
+- **声音版盲评**：未做（需人工盲评），也没有同内容"无声版 vs 声音版"的对照重放，因此"视觉 QA 分数不下降"
+  这一条**尚未验证**。重放里声音栈生效的任务分数为 84 / 86 / 86 / 82，另有 107 / 108 在声音栈之前就因视觉 QA 未达标失败。
+
+工作：
+
+1. 核对后端实际 ffmpeg 版本；若低于 7，固定升级路径或改用独立 worker 自带的 ffmpeg。
+2. 在独立 worker 中落地配乐 / 拟音 / 旁白闪避 / 两遍 loudnorm；输入为现有分镜事件与字幕时间轴，输出混音与 CREDITS。
+3. 落地 `readcheck`（字幕与标题停留）、`cuecheck`（beats 与 cue 对齐）、`asr_check`（旁白回环）、`ebur128` / `blackdetect`（成片）。
+4. 与现有 `VisualQaService` 并存：视觉门禁语义不变，新增门禁先 `warn`。
+5. 用同一节现有课程做 A/B：无声版 vs 声音版，比较 QA 分数、人工观感与失败率。
+
+退出条件：
+
+- 声音失败时任务仍能出片，降级原因写入任务证据。
+- 字幕停留、cue 对齐、响度、黑帧和旁白回环均有可复现的检查输出。
+- 现有 2D / Three.js 课程与未开启声音的任务无回归。
+
+决策门槛（全部满足才进入 P1-A）：
+
+- 声音版在盲评中不被认为干扰 3–6 岁注意力，且视觉 QA 分数不下降。
+- 新增门禁在 `warn` 模式下不使队列失败率上升超过可接受阈值（阈值在 P0-A 结束时记录）。
+- 采样库授权与逐片 CREDITS 方案可执行。
+- 任一不达标：声音保持默认关闭，门禁保持 `warn`，结论记录到本文档。
+
+估算：3–5 个工作日，不含配乐模板美术与采样库选型。
+
+### P1-A / P2-A：时间轴单一真源与风格维度（依赖 P0-A 结论）
+
+工作：
+
+1. P1-A：把 beats、字幕页和动作命中收敛为单一时间轴，镜头与节奏从它派生；镜头语法按现有 beat focus 的做法做成声明式 + 纯函数 + 回归测试，保留 3–6 岁的幅度上限。
+2. P2-A：自写 2–3 个儿童向风格规格，落到 `asset-gen.service.ts` 的 style 哈希与场景契约的 `styleId`，并进入缓存 key。
+
+退出条件：
+
+- 时间轴是节奏与镜头的唯一来源，场景契约变更仍通过 `sync-three-stage` 同步，不出现第二套时间轴。
+- 风格切换不改变安全区、字幕可读性和镜头幅度约束；未声明风格时输出与改造前一致。
+
+估算：P1-A 约 3–5 个工作日；P2-A 取决于风格数量，按每风格 1–2 人日估算。
 
 ### P1：最小可用引擎
 
@@ -597,6 +744,27 @@ BLENDER_FALLBACK=off
 - 配置变更必须体现在缓存 key 或触发缓存失效。
 - 第一阶段不新增 Forma 后端运行配置；采用构建期资产生成。若未来改为运行时生成，必须新增独立 worker、固定版本、资源配额和许可证审查，不能复用 Blender 的 secret 或产物目录。
 
+Lemo-Opuscar 路线拟新增环境变量：
+
+```dotenv
+VIDEO_AUDIO_STACK=off
+VIDEO_AUDIO_WORKER_URL=http://127.0.0.1:3102
+VIDEO_AUDIO_WORKER_TOKEN=
+VIDEO_MASTER_LUFS=-14
+VIDEO_FOLEY=off
+VIDEO_READCHECK=off
+VIDEO_CUECHECK=off
+VIDEO_ASR_CHECK=off
+VIDEO_LOUDNESS_CHECK=off
+```
+
+说明：
+
+- 全部默认关闭；新增门禁一律先 `warn`，`block` 需单独决策并记录独立版本号。
+- `VIDEO_MASTER_LUFS` 的目标值需按儿童端实际播放设备实测确认，不直接沿用 −14 LUFS。
+- 声音 worker 只允许内网或本机地址，不复用 Blender worker 的 token 或产物目录。
+- 任何配置变更必须进入缓存 key 或触发缓存失效。
+
 ## 16. 主要风险与对策
 
 | 风险 | 影响 | 对策 |
@@ -617,6 +785,15 @@ BLENDER_FALLBACK=off
 | PNG 序列磁盘占用大 | 渲染盘写满，任务产出缺帧 | 单任务配额、合成后立即清理、磁盘水位告警 |
 | 后端容器内存不足 | API 与渲染互相拖垮 | Blender 独立 worker，不放入 1 GB 后端容器 |
 | 静默回退 | 用户误以为得到高质量 3D | 默认不回退，记录降级来源和原因 |
+| 把 Lemo-Opuscar 文档嵌入后端管道 | CC BY-NC 4.0 合规风险 | 只引入 MIT 代码；文档仅作开发期参考，产品内使用前取得商业授权 |
+| 误把“人工审片流程”当批量方案 | 出片时长与成本失控 | 只挑可自动化部分；`agent-remotion` 保持显式开关 |
+| ffmpeg 低于 7 | 两遍 loudnorm 误报音频长度，母带结果不可信 | 实施前核对版本；必要时由独立 worker 固定 ffmpeg 7+ |
+| 声音层破坏“永远能出片” | 任务因配乐或拟音失败而整体失败 | 声音失败确定性降级并记录 `degradedTo`，默认关闭 |
+| 采样库署名遗漏 | CC BY 素材未署名 | 优先只用 CC0；使用 CC BY 时逐片生成 CREDITS 并入库 |
+| 配乐与拟音抢占 3–6 岁注意力 | 教学信息被声音掩盖 | 旁白优先、闪避、限制拟音密度；A/B 盲评门槛 |
+| 新增门禁直接 `block` | 队列失败率上升 | 先 `warn`；`block` 单独决策并使用独立版本号 |
+| Python 声音栈与 ASR 模型进后端容器 | 1 GB 内存不足，API 被拖垮 | 独立 worker + 配额，不放入后端容器 |
+| 引入风格降低可读性 | 字幕与主体可读性下降 | 风格不得改变安全区、字幕与镜头幅度约束 |
 
 ## 17. 待 P0 决策项
 
@@ -630,6 +807,12 @@ BLENDER_FALLBACK=off
 8. Forma 采用 F1（GLB → Three.js）、F2（GLB → Blender）还是仅 F3（内部静态预览）。
 9. Forma 采用构建期生成还是独立运行时 worker。
 10. Forma 版本固定、产物复现和 GPL-3.0-or-later 合规结论。
+11. 是否向 Lemo-Opuscar 申请商业授权，还是自写风格规格。
+12. 后端实际 ffmpeg 版本与升级路径。
+13. 儿童端响度目标是否采用 −14 LUFS（需按实际播放设备实测）。
+14. 新增确定性门禁的默认模式（`warn` / `block`）与独立版本号。
+15. 配乐与拟音的生成方式（模板化 vs 由分镜事件派生）与采样库选型。
+16. 声音 worker 的部署形态（同机共享目录 vs 独立主机）。
 
 ## 18. 最终验收清单
 
@@ -649,6 +832,12 @@ BLENDER_FALLBACK=off
 - [ ] Forma 路线的 `.forma` 源、工具版本和 GLB 可复现，且没有把 4-view PNG 当作动画视频验收。
 - [ ] Forma 的使用方式已完成 GPL-3.0-or-later 合规审查。
 - [ ] 上线开关可立即关闭 Blender，已有视频仍可播放。
+- [ ] 声音栈与确定性门禁默认关闭，开启后未启用的任务无回归。
+- [ ] 声音失败时任务仍能出片，降级原因可查。
+- [ ] 字幕停留、cue 对齐、响度、黑帧与旁白回环均有可复现的检查输出。
+- [ ] 采样库授权与逐片 CREDITS 齐备。
+- [ ] 未把 Lemo-Opuscar 文档原文或改编版放入后端提示词、生成管道或产物。
+- [ ] 渲染器仍为 Remotion，`agent-remotion` 仍为显式开关。
 
 ## 19. 外部方案依据
 
@@ -658,3 +847,13 @@ BLENDER_FALLBACK=off
 - `ROADMAP.md` 明确 core scope 之外的 companion app 包含 headless PBR/EEVEE 渲染器，以及角色绑骨、蒙皮、shape keys 和动画重定向。
 - README 的 15.3 ms 冷启动建模与 GLB 导出、约 2.8 ms 静态 4-view PNG 是仓库自报基准，覆盖建模/导出/静态预览，不代表动画视频渲染速度。
 - 许可证：GPL-3.0-or-later。
+
+Lemo-Opuscar：
+
+- 仓库：<https://github.com/lemomo-ai/lemo-opuscar>
+- 读取版本：v2.0.0，main `439b98af08b04400f8fd8a8dd19cd773c0c96532`（2026-12-05 读取，151 次提交）
+- 关键文件：`DIRECTOR.md`（导演方法与自检）、`TECHNIQUE.md`（页面契约、逐帧渲染、配音、配乐、混音）、`core/README.md`（工具命令与退出码）、`styles/<slug>/STYLE.md`（单风格规格）、`LICENSE`（分层授权）
+- 依赖：`playwright-core ^1.63.0`、`three ^0.170.0`；Node 20+、ffmpeg 7+、Python 3.11+
+- 许可证：代码 MIT；文档 CC BY-NC 4.0 + 附加许可；demo 片与图片 CC BY 4.0；第三方素材各自授权；6 条旁白、Clawd 与第三方商标被排除
+- 附加许可边界：允许为自己或客户做片（含商用）并随交付工程文件提供，不覆盖把文档整体、部分或改编后放进为商业利益运行的产品或服务
+- 商业授权联系：lemomo.studio@gmail.com

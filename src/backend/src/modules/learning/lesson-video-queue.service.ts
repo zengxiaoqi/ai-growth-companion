@@ -36,6 +36,26 @@ import {
 import { VideoParamRepairService } from './video-param-repair.service';
 import { AgentRemotionService } from './agent-remotion.service';
 import {
+  AudioJobError,
+  AudioStackService,
+  type AudioMixOutcome,
+  type AudioStaging,
+} from './audio-stack.service';
+import {
+  DETERMINISTIC_QA_VERSION,
+  DeterministicGatesService,
+  VideoDeterministicGateError,
+  type DeterministicGatesEvidence,
+} from './deterministic-gates.service';
+import { buildFilmLevelCueSheet, type AudioCueSheet } from './video/audio-cue-sheet';
+import { probeFilmTiming } from './video/film-timing';
+import { filmCreditsPath, normalizeFilmCredits } from './video/film-credits';
+import {
+  buildRenderedContentView,
+  RENDERED_VISUAL_STORY_KEY,
+} from './video/derived-content-view';
+import { SUBTITLE_HOLD_VERSION } from './video/subtitle-hold';
+import {
   FINAL_OUTPUT_RESERVE_MS,
   VideoBudget,
   VideoDeadlineError,
@@ -136,6 +156,15 @@ type PreparedVideoCacheFile = {
 const RENDERER_SCHEMA_VERSION = String(
   process.env.VIDEO_RENDERER_SCHEMA_VERSION ?? 'prop-v7',
 ).trim();
+
+/**
+ * 声音栈版本，参与缓存 key 计算。
+ *
+ * 与渲染器版本同理：配乐/拟音映射、闪避参数、母带目标任何一项变了，同一份分镜
+ * 出来的声音就不一样了，旧缓存必须失效。worker 的版本不进 key——它由产物根那台
+ * 机器的运维状态决定，缓存命中与否不该取决于一次网络探测。
+ */
+const AUDIO_STACK_VERSION = 'audio-stack-v1';
 
 /**
  * auto 模式下的默认引擎链：只走确定性的内置模板路径。
@@ -285,6 +314,10 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     private readonly paramRepair?: VideoParamRepairService,
     @Optional()
     private readonly agentRemotion?: AgentRemotionService,
+    @Optional()
+    private readonly audioStack?: AudioStackService,
+    @Optional()
+    private readonly deterministicGates?: DeterministicGatesService,
   ) {}
 
   onModuleInit() {
@@ -531,7 +564,26 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     }
 
     const existingPayload = task.requestPayload;
-    const hasPersistedStoryboard = Boolean(
+    /**
+     * QA 判定"素材/代码层"缺陷（主体缺失、模板错误、版面问题）时，分镜本身
+     * 就是错的：resume 同一份 storyboard 只会确定性复现同一个失败。这类重试
+     * 必须重新创作分镜；其余失败（渲染超时、编码等）仍走断点续跑。
+     */
+    const verdict = (task.qaEvidence as any)?.verdict;
+    const authoringBlockers = (Array.isArray(verdict?.issues) ? verdict.issues : []).filter(
+      (issue: any) =>
+        issue?.severity === 'blocker' &&
+        (issue?.fixTarget === 'asset' || issue?.fixTarget === 'code'),
+    );
+    const canResume = task.errorCode !== 'qa_failed' || authoringBlockers.length === 0;
+    if (!canResume && existingPayload && typeof existingPayload === 'object') {
+      delete (existingPayload as Record<string, any>).__storyboard;
+      delete (existingPayload as Record<string, any>).__storyboardQuality;
+      this.logger.log(
+        `Video task retry re-authors storyboard: taskId=${taskId}, authoringBlockers=${authoringBlockers.length}`,
+      );
+    }
+    const hasPersistedStoryboard = canResume && Boolean(
       existingPayload?.__storyboard?.scenes?.length ||
       existingPayload?.visualStory?.scenes?.length ||
       existingPayload?.videoLesson?.shots?.length,
@@ -635,7 +687,11 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
   private videoErrorCode(error: any): string {
     if (isDeadlineError(error)) return 'deadline_exceeded';
     if (error instanceof VideoStageError) return error.code;
-    if (error instanceof VideoQaGateError || error instanceof ScienceFactGateError) {
+    if (
+      error instanceof VideoQaGateError ||
+      error instanceof ScienceFactGateError ||
+      error instanceof VideoDeterministicGateError
+    ) {
       return 'qa_failed';
     }
     if (error instanceof VideoPreflightError) {
@@ -664,7 +720,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       await this.processNextTask();
       this.cleanupTick += 1;
       if (this.cleanupTick % 120 === 0) {
-        await this.cleanupExpiredCache();
+        await this.maintainVideoCache();
       }
     } catch (error: any) {
       this.logger.warn(`Queue tick failed: ${error?.message || 'unknown'}`);
@@ -739,12 +795,14 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       this.logger.debug(
         `[processQueue] taskId=${task.id} payload: topic="${payload.topic || ''}", visualStory.scenes=${Array.isArray(payload?.visualStory?.scenes) ? payload.visualStory.scenes.length : 0}, videoLesson.shots=${Array.isArray(payload?.videoLesson?.shots) ? payload.videoLesson.shots.length : 0}`,
       );
-      const { buffer, providerTaskId, sourceVideoUrl } = await this.withTaskDeadline(
-        this.generateVideoBuffer(task, payload),
-        task,
-        controller,
-      );
+      const { buffer: renderedBuffer, providerTaskId, sourceVideoUrl, audioStackApplied } =
+        await this.withTaskDeadline(this.generateVideoBuffer(task, payload), task, controller);
       this.throwIfAborted(task);
+      // dynamic-remotion 已在自己的渲染路径里带着 cue 表跑过；其余引擎在这里补一次
+      // 整片级声音栈与门禁，保证"任何引擎出的片"口径一致。
+      const buffer = audioStackApplied
+        ? renderedBuffer
+        : await this.applyAudioStackAndGatesToBuffer(task, renderedBuffer);
       const stillOwnsAttempt = await this.updateTaskAttempt(task, {
         stage: 'finalizing',
         progress: 99,
@@ -844,6 +902,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     buffer: Buffer;
     providerTaskId?: string | null;
     sourceVideoUrl?: string | null;
+    audioStackApplied?: boolean;
   }> {
     // --- DSH fast path: skip the backend agent pipeline. The DSH headless
     // agent authors its own topic-specific storyboard, so running the backend
@@ -1231,25 +1290,24 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Keep quick-generated course details aligned with the storyboard that actually
-   * reached the renderer. Structured course packs retain their original module
-   * layout; only video_lesson records are replaced with the normalized storyboard.
+   * 把"真正到达渲染器的分镜"记回内容行，供课程详情展示。
+   *
+   * 只写派生键，且不推进 updatedAt：作者字段（videoLesson / visualStory / 标题等）与作者版本
+   * 正是 cacheKey 的种子，出片链路自己的产物不能反过来改写它——否则每次生成都会让下一次入队
+   * 算出新 key，已完成的任务永远复用不到自己。读者侧由 withRenderedContentView 取派生视图。
    */
   private async persistStoryboardToContent(
     task: VideoGenerationTask,
     payload: Record<string, any>,
   ): Promise<void> {
     const contentId = Number(task.contentId);
-    const storyboard = payload?.__storyboard;
-    const scenes = payload?.visualStory?.scenes;
+    const view = buildRenderedContentView(payload);
     if (
       !Number.isFinite(contentId) ||
       contentId <= 0 ||
       payload?.__contentSource !== 'quick_generate' ||
       payload?.__contentType !== 'video_lesson' ||
-      !storyboard ||
-      !Array.isArray(scenes) ||
-      scenes.length === 0
+      !view
     ) {
       return;
     }
@@ -1261,40 +1319,10 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       const raw =
         typeof content.content === 'string' ? this.tryParseJson(content.content) : content.content;
       const previous = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-      const title =
-        this.toText(payload?.videoLesson?.title) ||
-        this.toText(payload?.title) ||
-        this.toText(previous.title, content.title);
-      const lessonContent = {
-        ...previous,
-        title,
-        topic: this.toText(payload?.topic, previous.topic || content.topic),
-        domain: this.toText(payload?.domain, previous.domain || content.domain),
-        summary: this.toText(payload?.summary, previous.summary || content.subtitle),
-        ageGroup: this.toText(payload?.ageGroup, previous.ageGroup || content.ageRange),
-        videoLesson: {
-          ...(previous.videoLesson && typeof previous.videoLesson === 'object'
-            ? previous.videoLesson
-            : {}),
-          ...(payload.videoLesson || {}),
-          title,
-          shots: payload.videoLesson?.shots || previous.videoLesson?.shots || [],
-        },
-        visualStory: {
-          ...(previous.visualStory && typeof previous.visualStory === 'object'
-            ? previous.visualStory
-            : {}),
-          ...(payload.visualStory || {}),
-          scenes,
-        },
-        generatedStoryboard: storyboard,
-      };
-
       const patch = {
-        content: lessonContent,
-        title,
-        subtitle: lessonContent.summary,
-        domain: lessonContent.domain,
+        content: { ...previous, ...view },
+        // 派生写回不是作者修订：显式带上原值，TypeORM 就不会自动把 updatedAt 推到当前时间。
+        updatedAt: content.updatedAt,
       };
       if (task.attemptToken) {
         await this.contentRepo
@@ -1313,7 +1341,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         await this.contentRepo.update(contentId, patch);
       }
       this.logger.log(
-        `[persistStoryboardToContent] contentId=${contentId}, scenes=${scenes.length}`,
+        `[persistStoryboardToContent] contentId=${contentId}, scenes=${view[RENDERED_VISUAL_STORY_KEY]?.scenes?.length ?? 0}`,
       );
     } catch (error: any) {
       // A render checkpoint is still usable when course persistence fails. Keep
@@ -1331,6 +1359,8 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     buffer: Buffer;
     providerTaskId?: string | null;
     sourceVideoUrl?: string | null;
+    /** 该引擎是否已经在自己的渲染路径里跑过声音栈与门禁（只有 dynamic-remotion） */
+    audioStackApplied?: boolean;
   }> {
     payload = this.ensureWhiteboardPayload(this.ensureTopicAlignedVideoPayload(payload));
     await this.updateTaskAttempt(task, {
@@ -1390,7 +1420,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
             this.logger.log(
               `[generateVideoBuffer] taskId=${task.id} engine=${engine} succeeded in ${Date.now() - engineStart}ms, size=${buffer.length}, dynamicRemotion=true`,
             );
-            return { buffer, providerTaskId: null, sourceVideoUrl: null };
+            return { buffer, providerTaskId: null, sourceVideoUrl: null, audioStackApplied: true };
           }
           errors.push('dynamic-remotion returned empty buffer');
           this.logger.warn(
@@ -1882,14 +1912,17 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     };
 
     let sceneTimeline: SceneTimelineEntry[] | undefined;
+    let cueSheet: AudioCueSheet | undefined;
     try {
-      sceneTimeline = await this.remotionRender.renderGeneratedComposition(
+      const rendered = await this.remotionRender.renderGeneratedComposition(
         task,
         manifest,
         outputPath,
         onProgress,
         this.attemptSignals.get(task)?.signal,
       );
+      sceneTimeline = rendered.timeline;
+      cueSheet = rendered.cueSheet;
     } catch (error: any) {
       const failureKind = this.classifyRemotionFailure(error);
       this.logger.warn(
@@ -1911,13 +1944,15 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         storyboard,
         payload,
       );
-      sceneTimeline = await this.remotionRender.renderGeneratedComposition(
+      const rebuilt = await this.remotionRender.renderGeneratedComposition(
         task,
         rebuiltManifest,
         outputPath,
         onProgress,
         this.attemptSignals.get(task)?.signal,
       );
+      sceneTimeline = rebuilt.timeline;
+      cueSheet = rebuilt.cueSheet;
       this.logger.log(`[generateByDynamicRemotion] taskId=${task.id} rebuild retry succeeded`);
     }
 
@@ -1943,63 +1978,79 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         );
         if (verdict && !verdict.passed && this.paramRepair) {
           this.assertRemainingBudget(task);
-          await this.updateTaskAttempt(task, { stage: 'repair' });
-          const repaired = await this.paramRepair.repair(activeStoryboard, verdict, ageGroup);
-          if (repaired) {
-            qaRounds = 1;
-            const repairedStoryboard = { ...activeStoryboard, scenes: repaired.scenes };
-            const repairedPayload = this.enrichPayloadWithStoryboard(payload, repairedStoryboard, {
-              passed: false,
-              score: verdict.score,
-            });
-            this.logger.log(
-              `[generateByDynamicRemotion] taskId=${task.id} QA score=${verdict.score} not passed, param-repair round 1 re-render`,
-            );
-            const repairedManifest = await this.videoGenerationAgent.generateRemotionComposition(
-              repairedStoryboard,
-              repairedPayload,
-              agentFiles,
-            );
-            const repairedOutputPath = this.attemptOutputPath(
-              task,
-              'dynamic-remotion-repaired.mp4',
-            );
-            const repairedTimeline = await this.remotionRender.renderGeneratedComposition(
-              task,
-              repairedManifest,
-              repairedOutputPath,
-              onProgress,
-              this.attemptSignals.get(task)?.signal,
-            );
-            const repairedVerdict = await this.reviewRenderedVideo(
-              task,
-              repairedPayload,
-              repairedStoryboard,
-              repairedOutputPath,
-              1,
-              repairedTimeline,
-            );
-            if (repairedVerdict && this.shouldAdoptRepair(verdict, repairedVerdict)) {
-              await fs.rm(outputPath, { force: true });
-              await fs.rename(repairedOutputPath, outputPath);
-              activeStoryboard = repairedStoryboard;
-              activeManifest = repairedManifest;
-              sceneTimeline = repairedTimeline;
-              verdict = repairedVerdict;
-              await this.updateTaskAttempt(task, { requestPayload: repairedPayload } as any);
-              await this.persistStoryboardToContent(task, repairedPayload);
+          try {
+            await this.updateTaskAttempt(task, { stage: 'repair' });
+            const repaired = await this.paramRepair.repair(activeStoryboard, verdict, ageGroup);
+            if (repaired) {
+              qaRounds = 1;
+              const repairedStoryboard = { ...activeStoryboard, scenes: repaired.scenes };
+              const repairedPayload = this.enrichPayloadWithStoryboard(payload, repairedStoryboard, {
+                passed: false,
+                score: verdict.score,
+              });
               this.logger.log(
-                `[generateByDynamicRemotion] taskId=${task.id} adopted repaired QA score=${verdict.score}`,
+                `[generateByDynamicRemotion] taskId=${task.id} QA score=${verdict.score} not passed, param-repair round 1 re-render`,
               );
-            } else {
-              await fs.rm(repairedOutputPath, { force: true });
-              const gained = repairedVerdict
-                ? this.blockerGainedScenes(verdict, repairedVerdict)
-                : [];
-              this.logger.warn(
-                `[generateByDynamicRemotion] taskId=${task.id} discarded repaired candidate score=${repairedVerdict?.score ?? 'unknown'} original=${verdict.score} blockersGained=[${gained.join(', ') || '-'}]`,
+              const repairedManifest = await this.videoGenerationAgent.generateRemotionComposition(
+                repairedStoryboard,
+                repairedPayload,
+                agentFiles,
               );
+              const repairedOutputPath = this.attemptOutputPath(
+                task,
+                'dynamic-remotion-repaired.mp4',
+              );
+              const repairedRender = await this.remotionRender.renderGeneratedComposition(
+                task,
+                repairedManifest,
+                repairedOutputPath,
+                onProgress,
+                this.attemptSignals.get(task)?.signal,
+              );
+              const repairedTimeline = repairedRender.timeline;
+              const repairedVerdict = await this.reviewRenderedVideo(
+                task,
+                repairedPayload,
+                repairedStoryboard,
+                repairedOutputPath,
+                1,
+                repairedTimeline,
+              );
+              if (repairedVerdict && this.shouldAdoptRepair(verdict, repairedVerdict)) {
+                await fs.rm(outputPath, { force: true });
+                await fs.rename(repairedOutputPath, outputPath);
+                activeStoryboard = repairedStoryboard;
+                activeManifest = repairedManifest;
+                sceneTimeline = repairedTimeline;
+                // cue 表必须跟着被采纳的那份成片走：修复轮重定时过拍与锚点。
+                cueSheet = repairedRender.cueSheet;
+                verdict = repairedVerdict;
+                await this.updateTaskAttempt(task, { requestPayload: repairedPayload } as any);
+                await this.persistStoryboardToContent(task, repairedPayload);
+                this.logger.log(
+                  `[generateByDynamicRemotion] taskId=${task.id} adopted repaired QA score=${verdict.score}`,
+                );
+              } else {
+                await fs.rm(repairedOutputPath, { force: true });
+                const gained = repairedVerdict
+                  ? this.blockerGainedScenes(verdict, repairedVerdict)
+                  : [];
+                this.logger.warn(
+                  `[generateByDynamicRemotion] taskId=${task.id} discarded repaired candidate score=${repairedVerdict?.score ?? 'unknown'} original=${verdict.score} blockersGained=[${gained.join(', ') || '-'}]`,
+                );
+              }
             }
+          } catch (repairError: any) {
+            // 取消/超时不是"修复失败"，必须原样上抛让任务停下
+            if (isDeadlineError(repairError) || repairError instanceof VideoStageError) {
+              throw repairError;
+            }
+            // 修复候选的失败不能连累原片：re-enrich 的科学事实闸门、重渲、复审
+            // 任何一步出错，都退回"原片 + 原 verdict"由门禁裁决。
+            await fs.rm(this.attemptOutputPath(task, 'dynamic-remotion-repaired.mp4'), { force: true });
+            this.logger.warn(
+              `[generateByDynamicRemotion] taskId=${task.id} repair round skipped (original verdict stands): ${repairError?.message || repairError}`,
+            );
           }
         }
         if (verdict) {
@@ -2033,6 +2084,10 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
+    // 声音栈 + 确定性门禁：只读成片、不改画面（视频流逐字节不变），因此放在视觉 QA 之后，
+    // 只对最终会被采纳的那份成片做一次。
+    await this.applyAudioStackAndGates(task, outputPath, cueSheet);
+
     // Render finished — bump progress to 98 to reduce the window where frontend sees 95%
     try {
       await this.updateTaskAttempt(task, { progress: 98 });
@@ -2044,6 +2099,154 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       await fs.unlink(outputPath);
     } catch {}
     return buffer;
+  }
+
+  /**
+   * 声音栈与确定性门禁。
+   *
+   * 顺序有讲究：ASR 回环必须跑在**混音之前**那份旁白-only 成片上——配乐与拟音会干扰
+   * Whisper，也会把"旁白有没有念错"变成"混音听不听得清"。所以先暂存成片，混音只替换
+   * outputPath 的音频，暂存的那份仍是纯旁白。
+   *
+   * 失败一律降级：声音栈出错保留原片并写 degradedTo/reason；只有 block 模式的门禁才让任务失败。
+   */
+  private async applyAudioStackAndGates(
+    task: VideoGenerationTask,
+    filmPath: string,
+    cueSheet: AudioCueSheet | undefined,
+  ): Promise<void> {
+    const stack = this.audioStack;
+    const gates = this.deterministicGates;
+    if (!stack || !gates) return;
+
+    const audioOn = stack.isConfigured;
+    if (!audioOn && !gates.hasEnabledGates()) return;
+
+    const signal = this.attemptSignals.get(task)?.signal;
+    let sheet = cueSheet;
+    if (!sheet) {
+      // 引擎没给 cue 表（固定 remotion / agent-remotion / hyperframes / dsh / 第三方）：
+      // 母带、配乐铺底、响度与黑场只需要成片时长，探测得到就照跑；需要 cue 或旁白
+      // 时间轴的门禁由门禁服务记 skipped。探测不到就整段跳过——不拿猜的时长去铺底。
+      let timing: Awaited<ReturnType<typeof probeFilmTiming>> = null;
+      try {
+        timing = await probeFilmTiming(filmPath, signal);
+      } catch (error: any) {
+        if (isDeadlineError(error)) throw error;
+        this.logger.warn(
+          `[audioStack] taskId=${task.id} film timing probe failed: ${error?.message || error}`,
+        );
+      }
+      if (!timing) {
+        this.logger.warn(
+          `[audioStack] taskId=${task.id} skipped: no cue sheet and film timing unavailable`,
+        );
+        return;
+      }
+      sheet = buildFilmLevelCueSheet(timing);
+      this.logger.log(
+        `[audioStack] taskId=${task.id} no cue sheet from engine: film-level audio stack/gates (fps=${timing.fps}, frames=${timing.durationFrames})`,
+      );
+    }
+
+    const label = `task-${task.id}`;
+    const staging = audioOn || gates.needsWorker() ? await stack.stage(filmPath, label) : null;
+    const audio: AudioMixOutcome = { applied: false, reason: audioOn ? 'not-run' : 'disabled' };
+
+    try {
+      if (audioOn && staging) {
+        try {
+          Object.assign(audio, await stack.mix({ staging, cueSheet: sheet, filmPath, label, signal }));
+        } catch (error: any) {
+          // 取消/超时不是"声音栈失败"，必须让任务停下。
+          if (isDeadlineError(error)) throw error;
+          audio.reason = String(error?.message || error);
+          audio.degradedTo = 'no-audio-stack';
+          if (error instanceof AudioJobError) audio.jobId = error.jobId;
+          this.logger.warn(
+            `[audioStack] taskId=${task.id} degraded to no-audio-stack: ${audio.reason}`,
+          );
+        }
+      }
+
+      try {
+        const evidence = await gates.run({ cueSheet: sheet, staging, filmPath, audio, signal });
+        await this.persistAudioGateEvidence(task, audio, evidence);
+      } catch (error: any) {
+        if (error instanceof VideoDeterministicGateError) {
+          await this.persistAudioGateEvidence(task, audio, error.evidence);
+        }
+        throw error;
+      }
+    } finally {
+      await stack.release(staging);
+    }
+  }
+
+  /**
+   * 给"引擎自己在渲染路径里没跑过声音栈"的成片补上声音栈与门禁。
+   *
+   * dynamic-remotion 在自己的生成方法里带着 cue 表跑过一次；其余引擎（固定 remotion /
+   * agent-remotion / hyperframes / dsh / 第三方 / 本地兜底）没有 cue 表，走这里：
+   * 落一份临时成片 → 整片级声音栈与门禁 → 读回。成片字节数不大，多一次读写换
+   * "所有引擎同一条口径"，比在六个引擎分支里各接一次更不容易漏。
+   */
+  private async applyAudioStackAndGatesToBuffer(
+    task: VideoGenerationTask,
+    buffer: Buffer,
+  ): Promise<Buffer> {
+    const stack = this.audioStack;
+    const gates = this.deterministicGates;
+    if (!stack || !gates) return buffer;
+    if (!stack.isConfigured && !gates.hasEnabledGates()) return buffer;
+
+    const filmPath = this.attemptOutputPath(task, 'audio-stack.mp4');
+    await fs.mkdir(this.storageDir, { recursive: true });
+    await fs.writeFile(filmPath, buffer);
+    try {
+      await this.applyAudioStackAndGates(task, filmPath, undefined);
+      return await fs.readFile(filmPath);
+    } finally {
+      await fs.rm(filmPath, { force: true }).catch(() => {});
+    }
+  }
+
+  private async persistAudioGateEvidence(
+    task: VideoGenerationTask,
+    audio: AudioMixOutcome,
+    evidence?: DeterministicGatesEvidence | null,
+  ): Promise<void> {
+    const result = audio.result;
+    try {
+      await this.updateTaskAttempt(task, {
+        qaEvidence: {
+          ...((task.qaEvidence as any) || {}),
+          audio: {
+            applied: audio.applied,
+            ...(audio.degradedTo ? { degradedTo: audio.degradedTo } : {}),
+            ...(audio.reason ? { reason: audio.reason } : {}),
+            ...(audio.jobId ? { jobId: audio.jobId } : {}),
+            ...(result
+              ? {
+                  videoStreamUnchanged: result.video?.unchanged === true,
+                  mastering: result.mastering,
+                  cueSummary: result.cueSummary,
+                  music: result.music,
+                  foley: result.foley,
+                  // 素材出处随证据留档：配乐/拟音是渲染时合成的，没有第三方录音。
+                  credits: result.credits,
+                  warnings: result.warnings,
+                }
+              : {}),
+          },
+          ...(evidence ? { deterministicGates: evidence } : {}),
+        },
+      } as any);
+    } catch (error: any) {
+      this.logger.warn(
+        `[audioStack] taskId=${task.id} failed to persist audio evidence: ${error?.message || error}`,
+      );
+    }
   }
 
   /** agent-remotion 引擎：创作闭环 + 全量渲染 + 终检 QA（按真实时间轴抽帧）。 */
@@ -2206,7 +2409,9 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         : Math.max(4, Math.min(18, Number(scene.durationSec) || 6));
       const agentRemotion = task.actualEngine === 'agent-remotion' || task.renderEngine === 'agent-remotion';
       const scienceSummary = payload?.domain === 'science' && i === scenes.length - 1;
-      const sampleCount = agentRemotion ? 3 : 2;
+      // 每场至少 3 帧：2 帧会把"字幕分页"误判成"后半句缺失"，也会让只出现一瞬的主体
+      // 被判缺席。多一帧的视觉调用成本远低于一次 14 分钟的错误重渲。
+      const sampleCount = 3;
       const baseTimes = this.visualQa!.sceneSampleTimes(cursorSec, durationSec, sampleCount);
       // 分镜短拍（如 1 秒的"果汁"）落在均匀抽帧之间就会被判成"没被强调"：
       // 按 plan 的每拍中点补采，focus 去重后最多 4 个。
@@ -2883,6 +3088,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
           .execute();
         if (!result.affected) throw new VideoAttemptSupersededError(task.id);
         await fs.rename(prepared.tempPath, prepared.targetPath);
+        await this.writeFilmCredits(task, prepared.targetPath);
       });
       return prepared.targetPath;
     } catch (error) {
@@ -2891,23 +3097,76 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async cleanupExpiredCache(): Promise<void> {
+  /**
+   * 逐片 CREDITS 跟着成片落盘。写失败只告警：出处文本已经在任务证据里（qaEvidence.audio.credits），
+   * 不能因为一个旁挂文件写不进去就让已经渲染好的成片发布失败。
+   */
+  private async writeFilmCredits(task: VideoGenerationTask, filmPath: string): Promise<void> {
+    const creditsPath = filmCreditsPath(filmPath);
+    const credits = normalizeFilmCredits((task.qaEvidence as any)?.audio?.credits);
+    try {
+      if (!credits) {
+        // 这一版成片没走声音栈：同 cacheKey 路径上若留着上一版的 CREDITS，就是一份与成片不符的署名。
+        await fs.rm(creditsPath, { force: true });
+        return;
+      }
+      await fs.writeFile(creditsPath, credits, 'utf8');
+    } catch (error: any) {
+      this.logger.warn(
+        `[audioStack] taskId=${task.id} failed to write film credits: ${error?.message || error}`,
+      );
+    }
+  }
+
+  /**
+   * 补齐缺失的 CREDITS：这份成片可能是在旁挂文件落地之前发布的，但它的证据里有出处在。
+   * 已存在就什么都不做；补写失败只告警，不能因此影响缓存维护节拍。
+   */
+  private async ensureFilmCredits(task: VideoGenerationTask): Promise<void> {
+    const credits = normalizeFilmCredits((task.qaEvidence as any)?.audio?.credits);
+    if (!credits || !task.localVideoPath) return;
+    const creditsPath = filmCreditsPath(path.resolve(task.localVideoPath));
+    try {
+      await fs.access(creditsPath);
+      return;
+    } catch {}
+    try {
+      await fs.writeFile(creditsPath, credits, 'utf8');
+    } catch (error: any) {
+      this.logger.warn(
+        `[audioStack] taskId=${task.id} failed to backfill film credits: ${error?.message || error}`,
+      );
+    }
+  }
+
+  /** 缓存维护节拍：回收过期成片（含旁挂 CREDITS），并给仍在有效期内的成片补齐 CREDITS。 */
+  private async maintainVideoCache(): Promise<void> {
     const now = new Date();
-    const expired = await this.taskRepo.find({
+    const completed = await this.taskRepo.find({
       where: { status: 'completed' },
     });
-    for (const task of expired) {
-      if (!task.expiresAt || task.expiresAt > now) continue;
+    for (const task of completed) {
+      if (!task.expiresAt || task.expiresAt > now) {
+        await this.ensureFilmCredits(task);
+        continue;
+      }
       if (task.localVideoPath) {
         const resolved = path.resolve(task.localVideoPath);
         try {
           await fs.unlink(resolved);
         } catch {}
+        try {
+          await fs.unlink(filmCreditsPath(resolved));
+        } catch {}
         // 历史任务把 .compat.mp4 存进 localVideoPath，对应的原始渲染文件
         // （<cacheKey>.mp4）已无人引用、也不会被上面的删除覆盖，这里一并回收。
         if (/\.compat\.mp4$/i.test(resolved)) {
+          const original = resolved.replace(/\.compat\.mp4$/i, '.mp4');
           try {
-            await fs.unlink(resolved.replace(/\.compat\.mp4$/i, '.mp4'));
+            await fs.unlink(original);
+          } catch {}
+          try {
+            await fs.unlink(filmCreditsPath(original));
           } catch {}
         }
       }
@@ -2926,6 +3185,9 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       order: { createdAt: 'DESC' },
     });
     if (!task) return null;
+
+    // 降级产物不能当缓存复用：cacheKey 声称"声音栈已生效"，这份成片却可能根本没有母带。
+    if ((task.qaEvidence as any)?.audio?.degradedTo) return null;
 
     if (task.status === 'completed') {
       const isExpired = !task.expiresAt || task.expiresAt <= new Date();
@@ -3366,6 +3628,23 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       rendererVersion: hasWhiteboard
         ? `${RENDERER_SCHEMA_VERSION}+${WHITEBOARD_RENDERER_VERSION}+${ART_WHITEBOARD_RENDERER_VERSION}+${TEACHING_WHITEBOARD_RENDERER_VERSION}`
         : RENDERER_SCHEMA_VERSION,
+      // 声音栈与确定性门禁同样改产物：开关、版本、门禁模式任何一项变化都重新出片。
+      audioStack: {
+        version: AUDIO_STACK_VERSION,
+        enabled: this.audioStack?.isConfigured === true,
+        music: String(process.env.VIDEO_MUSIC || 'on').trim().toLowerCase() !== 'off',
+        foley: String(process.env.VIDEO_FOLEY || 'on').trim().toLowerCase() !== 'off',
+      },
+      deterministicGates: {
+        version: DETERMINISTIC_QA_VERSION,
+        modes: this.deterministicGates?.modes() ?? null,
+      },
+      // 字幕停留改的是配音本身（页间插静音）与场景时长：开关或算法一变，
+      // 同一份分镜的成片就不同，必须重新出片。
+      subtitleHold: {
+        version: SUBTITLE_HOLD_VERSION,
+        enabled: String(process.env.SUBTITLE_HOLD ?? 'on').trim().toLowerCase() !== 'off',
+      },
     });
     return createHash('sha1').update(seed).digest('hex');
   }

@@ -3,7 +3,7 @@ import { VisualAssetService } from '../../src/modules/learning/visual-asset.serv
 import { MOTION_DEFAULTS } from '../../src/modules/learning/video/action3d-registry';
 import { readFileSync } from 'fs';
 import { join, posix } from 'path';
-import { transpileModule, ModuleKind, ScriptTarget } from 'typescript';
+import { transpileModule, ModuleKind, ScriptTarget, JsxEmit } from 'typescript';
 
 describe('VideoGenerationAgentService', () => {
   const originalPropGen = process.env.PROP_GEN;
@@ -1016,6 +1016,55 @@ describe('VideoGenerationAgentService', () => {
   });
 
   /**
+   * 动作优先让位后，旁白里没上台的主角不能从画面消失：
+   * 装配层必须把"旁白点名但不在演出列表"的可画角色放进 interaction.bystanders。
+   */
+  it('旁白点名但未参与动作的主角作为旁观者下发', async () => {
+    const service = createService(new VisualAssetService());
+    const manifest = await service.generateRemotionComposition({
+      title: '小兔滑滑梯',
+      topic: '小兔滑滑梯',
+      domain: 'social',
+      totalDurationSec: 6,
+      sceneCount: 1,
+      scenes: [
+        {
+          id: 'scene-1',
+          sequence: 1,
+          title: '小兔滑滑梯',
+          concept: '排队轮流',
+          narration: '小兔爬上滑梯，小猴在下面看着，小兔从滑梯上滑下来。',
+          onScreenText: '滑下来',
+          visualDescription: '小兔坐在滑梯顶端，小猴在草地上看',
+          durationSec: 6,
+          transitionToNext: 'fade',
+          emphasis: 'core-concept',
+        },
+      ],
+    } as any);
+
+    const built = manifest.props.scenes[0] as any;
+    expect(built.interaction?.action3d?.actorId).toBe('rabbit');
+    expect(built.interaction?.bystanders).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'monkey', label: '小猴' })]),
+    );
+    // 旁观者界面写在生成的 TSX 字符串里，语法错误不会被后端 tsc 发现
+    const generatedCode = manifest.files.find(
+      (file) => file.path === 'GeneratedLesson.tsx',
+    )!.content;
+    expect(generatedCode).toContain('interaction.bystanders');
+    const output = transpileModule(generatedCode, {
+      compilerOptions: {
+        jsx: JsxEmit.ReactJSX,
+        module: ModuleKind.CommonJS,
+        target: ScriptTarget.ES2020,
+      },
+      reportDiagnostics: true,
+    });
+    expect(output.diagnostics).toEqual([]);
+  });
+
+  /**
    * 群像装配：count 必须从 performance.actors 一路带到渲染输入。
    * 两条渲染路径各自读自己的字段（puppet.ensemble / vectorPerformance.ensembleCount），
    * 漏接任何一条，声明了"三只小兔"的画面仍只有一只——契约写了但渲染器没读。
@@ -1106,6 +1155,298 @@ describe('VideoGenerationAgentService', () => {
     expect(built.interaction?.actors[0]?.count).toBeUndefined();
     expect(built.interaction?.puppet?.ensemble).toBeUndefined();
     expect(built.interaction?.vectorPerformance).toBeUndefined();
+  });
+
+  /**
+   * 多演员幕：动作只在一个人身上，但演员表里还有第二个人。
+   * 人数不能成为"这一幕没有舞台"的理由（scene-5 因此只剩背景）；
+   * 未上台的声明演员也不能消失，要以 guests 下发站到动作旁边。
+   */
+  it('多人幕的单动作仍下发 puppet，未上台的声明演员作为 guests 下发', async () => {
+    const service = createService(new VisualAssetService());
+    const manifest = await service.generateRemotionComposition({
+      title: '一起玩滑梯',
+      topic: '一起玩滑梯',
+      domain: 'social',
+      totalDurationSec: 6,
+      sceneCount: 1,
+      scenes: [
+        {
+          id: 'scene-1',
+          sequence: 1,
+          title: '排队爬滑梯',
+          concept: '排队轮流',
+          narration: '小兔爬上滑梯，小熊在下面排队。',
+          onScreenText: '排队',
+          visualDescription: '小兔在滑梯上爬，小熊在下面排队',
+          durationSec: 6,
+          emphasis: 'core-concept',
+          performance: {
+            actors: [
+              { id: 'rabbit', label: '小兔', role: 'actor' },
+              { id: 'bear', label: '小熊', role: 'helper' },
+            ],
+            actions: [{ verb: 'climb', propId: 'slide' }],
+          },
+        },
+      ],
+    } as any);
+
+    const built = manifest.props.scenes[0] as any;
+    expect(built.interaction?.puppet?.motion).toBe('climb');
+    expect(built.interaction?.guests).toEqual(
+      expect.arrayContaining([expect.objectContaining({ actorId: 'bear', label: '小熊' })]),
+    );
+    // 已经作为全身角色上台的演员不能再以角落名条出现
+    expect((built.interaction?.bystanders || []).map((member: any) => member.id)).not.toContain('bear');
+  });
+
+  /**
+   * 说话幕的演员表可能是"老师 + 小熊 + 小兔"：老师没有骨架。主角选择必须
+   * 优先挑画得出来的演员，否则整幕只剩老师的矢量头像，同场的小熊小兔消失。
+   * 没上台的无骨架演员以名条出现，信息不丢。
+   */
+  it('无骨架主角的说话幕改由有骨架演员上台，其余演员进 guests/旁观者', async () => {
+    const service = createService(new VisualAssetService());
+    const manifest = await service.generateRemotionComposition({
+      title: '分享真快乐',
+      topic: '学会分享',
+      domain: 'social',
+      totalDurationSec: 6,
+      sceneCount: 1,
+      scenes: [
+        {
+          id: 'scene-1',
+          sequence: 1,
+          title: '老师夸奖',
+          concept: '分享',
+          narration: '小熊和小兔一起搭积木，老师夸奖他们。',
+          onScreenText: '分享真快乐',
+          visualDescription: '小熊和小兔搭积木，老师在旁边',
+          durationSec: 6,
+          emphasis: 'core-concept',
+          performance: {
+            actors: [
+              { id: 'teacher', label: '老师', role: 'speaker' },
+              { id: 'bear', label: '小熊', role: 'helper' },
+              { id: 'rabbit', label: '小兔', role: 'helper' },
+            ],
+            actions: [{ verb: 'speak', speech: '会分享的孩子，会有好多好朋友！' }],
+          },
+        },
+      ],
+    } as any);
+
+    const built = manifest.props.scenes[0] as any;
+    expect(built.interaction?.puppet?.actorId).toBe('bear');
+    expect(built.interaction?.guests).toEqual(
+      expect.arrayContaining([expect.objectContaining({ actorId: 'rabbit' })]),
+    );
+    expect((built.interaction?.bystanders || []).map((member: any) => member.label)).toContain('老师');
+    expect((built.interaction?.bystanders || []).map((member: any) => member.id)).not.toContain('bear');
+  });
+
+  /**
+   * 双人幕的画外音属于主角色（左），气泡不能落在右侧配角头上；
+   * 名条同时点名两个人。
+   */
+  it('双人幕的气泡挂在主角色一侧，名条同时包含两人', async () => {
+    const service = createService(new VisualAssetService());
+    const manifest = await service.generateRemotionComposition({
+      title: '分享是什么',
+      topic: '分享',
+      domain: 'social',
+      totalDurationSec: 6,
+      sceneCount: 1,
+      scenes: [
+        {
+          id: 'scene-1',
+          sequence: 1,
+          title: '递积木',
+          concept: '分享',
+          narration: '小熊把积木递给小兔。',
+          onScreenText: '分享',
+          visualDescription: '小熊把积木递给小兔',
+          durationSec: 6,
+          emphasis: 'core-concept',
+          performance: {
+            actors: [
+              { id: 'bear', label: '小熊', role: 'giver' },
+              { id: 'rabbit', label: '小兔', role: 'receiver' },
+            ],
+            actions: [{ verb: 'handover', propId: '积木', speech: '我们一起搭吧！' }],
+          },
+        },
+      ],
+    } as any);
+
+    const code = manifest.files.find((file) => file.path === 'GeneratedLesson.tsx')!.content;
+    expect(code).toContain('puppet.motion === "point" || puppet.partner ? "left" : "right"');
+    expect(code).toContain('puppet.partner?.label');
+  });
+
+  /**
+   * 承载语义来自动词，不来自 place。分镜把"抱着的积木"写成 floor 是常态；
+   * 按 place 走就会把积木留在地上，手里什么都没有。
+   */
+  it('承载动作让声明为 floor 的道具跟着手走，并带上数量', async () => {
+    const saved = { p: process.env.PROP_GEN, v: process.env.SCENE_CONTRACT_V2 };
+    process.env.PROP_GEN = 'on';
+    process.env.SCENE_CONTRACT_V2 = 'on';
+    try {
+      const service = createService(new VisualAssetService());
+      const manifest = await service.generateRemotionComposition({
+        title: '分享苹果',
+        topic: '分享苹果',
+        domain: 'social',
+        totalDurationSec: 6,
+        sceneCount: 1,
+        scenes: [
+          {
+            id: 'scene-1',
+            sequence: 1,
+            title: '抱着苹果',
+            concept: '分享',
+            narration: '小熊抱着三个红苹果。',
+            onScreenText: '三个苹果',
+            visualDescription: '小熊抱着三个苹果',
+            durationSec: 6,
+            emphasis: 'core-concept',
+            props: [{ name: '苹果', place: 'floor', count: 3 }],
+            performance: {
+              actors: [{ id: 'bear', label: '小熊', role: 'giver' }],
+              actions: [{ verb: 'hold', propId: '苹果' }],
+            },
+          },
+        ],
+      } as any);
+
+      const built = manifest.props.scenes[0] as any;
+      expect(built.interaction?.carriedPropId).toBe('苹果');
+      expect(built.interaction?.carriedCount).toBe(3);
+    } finally {
+      for (const [key, value] of [['PROP_GEN', saved.p], ['SCENE_CONTRACT_V2', saved.v]] as const) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
+  /**
+   * 旁白说"不说话"时动作里残留的 speak 不能再冒泡；情绪词要下发到表情通道，
+   * 否则"耳朵耷拉下来"永远配一张标准笑脸。
+   */
+  it('沉默旁白抑制台词气泡，并把情绪下发到表情通道', async () => {
+    const service = createService(new VisualAssetService());
+    const manifest = await service.generateRemotionComposition({
+      title: '一个人抱着积木',
+      topic: '一个人抱着积木',
+      domain: 'social',
+      totalDurationSec: 6,
+      sceneCount: 1,
+      scenes: [
+        {
+          id: 'scene-1',
+          sequence: 1,
+          title: '低着头',
+          concept: '情绪',
+          narration: '小兔一个人抱着积木，低着头不说话，耳朵耷拉下来。',
+          onScreenText: '不开心',
+          visualDescription: '小兔抱着积木，低着头',
+          durationSec: 6,
+          emphasis: 'core-concept',
+          props: [{ name: '积木', place: 'floor' }],
+          performance: {
+            actors: [{ id: 'rabbit', label: '小兔', role: 'actor' }],
+            actions: [
+              { verb: 'hold', propId: '积木' },
+              { verb: 'speak', speech: '我想和小熊一起玩' },
+            ],
+          },
+        },
+      ],
+    } as any);
+
+    const built = manifest.props.scenes[0] as any;
+    expect(built.interaction?.speech).toBeUndefined();
+    expect(built.interaction?.mood).toBe('sad');
+  });
+
+  it('先难过后开心的旁白带反转点，表情不会整幕哭到底', async () => {
+    const service = createService(new VisualAssetService());
+    const manifest = await service.generateRemotionComposition({
+      title: '分享以后真开心',
+      topic: '分享以后真开心',
+      domain: 'social',
+      totalDurationSec: 8,
+      sceneCount: 1,
+      scenes: [
+        {
+          id: 'scene-1',
+          sequence: 1,
+          title: '分享',
+          concept: '情绪',
+          narration: '小兔一个人抱着积木，很难过。后来小熊走过来，两个人一起玩，开心地笑了。',
+          onScreenText: '一起玩',
+          visualDescription: '小兔把积木分给小熊',
+          durationSec: 8,
+          emphasis: 'core-concept',
+          props: [{ name: '积木', place: 'floor' }],
+          performance: {
+            actors: [
+              { id: 'rabbit', label: '小兔', role: 'actor' },
+              { id: 'bear', label: '小熊', role: 'actor' },
+            ],
+            actions: [{ verb: 'hold', propId: '积木' }],
+          },
+        },
+      ],
+    } as any);
+
+    const built = manifest.props.scenes[0] as any;
+    expect(built.interaction?.mood).toBe('sad');
+    expect(built.interaction?.moodFrom).toBeGreaterThan(0);
+    expect(built.interaction?.moodFrom).toBeLessThan(1);
+  });
+
+  /**
+   * sit 是终态姿态：坐下之后接 speak/hold 时，后续姿态不能以站姿为基准
+   * 再平移根节点（画面会是"坐着的人突然站直又陷进地面"）。
+   */
+  it('sit 之后的动作不再串演，台词仍按 performance 下发', async () => {
+    const service = createService(new VisualAssetService());
+    const manifest = await service.generateRemotionComposition({
+      title: '坐下来听',
+      topic: '坐下来听',
+      domain: 'social',
+      totalDurationSec: 6,
+      sceneCount: 1,
+      scenes: [
+        {
+          id: 'scene-1',
+          sequence: 1,
+          title: '坐下',
+          concept: '倾听',
+          narration: '小兔坐下来听故事。',
+          onScreenText: '坐下来',
+          visualDescription: '小兔坐在地上听故事',
+          durationSec: 6,
+          emphasis: 'core-concept',
+          performance: {
+            actors: [{ id: 'rabbit', label: '小兔', role: 'actor' }],
+            actions: [
+              { verb: 'sit' },
+              { verb: 'speak', speech: '故事真好听' },
+            ],
+          },
+        },
+      ],
+    } as any);
+
+    const built = manifest.props.scenes[0] as any;
+    expect(built.interaction?.puppet?.motion).toBe('sit');
+    expect(built.interaction?.puppet?.sequence || []).toHaveLength(0);
+    expect(built.interaction?.speech).toBe('故事真好听');
   });
 
   /**
@@ -1244,7 +1585,7 @@ describe('VideoGenerationAgentService', () => {
    * 双人动词的两个落点都要钉住，缺一不可：
    *  1. **路由**：handover / lift-together 必须交给木偶（两个人），而不是徽章分支。
    *     只钉住"有 partner"不够——如果路由退回徽章，partner 字段永远不会出现，
-   *     测试要靠"puppet.motion === 'hold'"来判断它到底走的是哪条路。
+   *     测试要靠"puppet.motion === 'hold' / 'lift'"来判断它到底走的是哪条路。
    *  2. **道具归属**：递给是"从一个人的手移到另一个人的手"，一起抬是"两人合托"，
    *     两者用同一个字段（carryBy）区分。写错这个字，画面上就是"一起抬"变成
    *     "一个人把东西递给另一个人"，孩子的理解完全不同。
@@ -1269,13 +1610,15 @@ describe('VideoGenerationAgentService', () => {
     expect(handover.puppet.partner.rig).toBeTruthy();
     expect(handover.puppet.carryBy).toBe('handover');
 
-    // 一起抬：同一套骨架，但道具停在两人手之间
+    // 一起抬：同一套挂点几何，但姿态是 lift（俯身托住 → 举高），
+    // 不再是 hold 的静态"站在东西旁边"。两个表演者必须用同一条姿态时间线。
     const lift = JSON.parse(JSON.stringify(fixture));
     lift.scenes[1].interaction.verb = 'lift-together';
     lift.scenes[1].interaction.propId = 'block';
     const liftManifest = await service.generateRemotionComposition(lift, {} as any);
     const liftInteraction = (liftManifest.props.scenes as any[])[1].interaction;
-    expect(liftInteraction.puppet.motion).toBe('hold');
+    expect(liftInteraction.puppet.motion).toBe('lift');
+    expect(liftInteraction.puppet.partner.motion).toBe('lift');
     expect(liftInteraction.puppet.partner.actorId).toBe('rabbit');
     expect(liftInteraction.puppet.carryBy).toBe('shared');
 
@@ -1545,7 +1888,7 @@ describe('VideoGenerationAgentService', () => {
     expect(generatedCode).toContain('const validSubtitleTimeline');
     expect(generatedCode).toContain('const subtitleTokenLines');
     expect(generatedCode).toContain('rgba(5, 15, 23, 0.92)');
-    expect(generatedCode).toContain('color: isSpoken ? "#fff" : "rgba(255,255,255,0.68)"');
+    expect(generatedCode).toContain('color: isSpoken ? "#fff" : "rgba(255,255,255,0.86)"');
   });
 
   it('repairs missing acting subjects in the real garden and retraction scene shapes', async () => {
@@ -1827,7 +2170,13 @@ describe('VideoGenerationAgentService', () => {
     });
 
     const generated = manifest.files.map((file) => file.content).join('\n');
-    expect(generated).toContain('!!vp.speech && (vp.speechAt === undefined');
+    // 气泡按旁白那一句的起止显示；没有时间轴时仍保留 speechAt 的旧回退
+    expect(generated).toContain('speechBubbleVisibleAt(bubbleWindow, frame)');
+    expect(generated).toContain('vp.speechAt === undefined || scaled >= total * vp.speechAt');
+    // 幕内逐句焦点：表演舞台按分镜 beats 强调"这一句在讲谁"，名条合并串不参与匹配
+    expect(generated).toContain('beatFocusAt(scene.choreography?.beats, stageFrame)');
+    expect(generated).toContain('beatFocusAt(scene.choreography?.beats, frame)');
+    expect(generated).toContain('mainLabel: actorLabelOf(scene.interaction!.actors, puppet.actorId)');
     expect(generated).not.toContain('vp.speech || scene.onScreenText || "我来说一说"');
     expect(generated).toContain('!["speak", "point", "hold", "wave", "cheer", "idle", "sit"]');
   });

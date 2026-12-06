@@ -8,6 +8,7 @@
  */
 
 import {
+  action3dPropViolation,
   action3dPropViolations,
   composePerformance,
   deriveInteractionFromText,
@@ -168,6 +169,30 @@ describe('normalizeSceneInteraction', () => {
     expect(r?.actors).toHaveLength(2);
     expect(r?.propId).toBe('ball');
     expect(r?.speech).toBe('给你');
+  });
+
+  it('propId 是引用：照抄中文标签合法，三维动作不因写法被整份作废', () => {
+    const r = normalizeSceneInteraction({
+      verb: 'dribble',
+      actors: [{ id: 'rabbit', label: '小兔', role: 'performer' }],
+      propId: '皮球',
+      action3d: { motion: 'dribble', actorId: 'rabbit', propId: '皮球' },
+    });
+    // 不为猜词表把引用改写成 'ball'：mesh 由注册表按动词取，标签留给本幕 props 解析
+    expect(r?.propId).toBe('皮球');
+    expect(r?.action3d).toMatchObject({ motion: 'dribble', propId: '皮球' });
+  });
+
+  it('三维动作引用未声明的道具：动作保留（不再丢演员），由回喂指出', () => {
+    const r = normalizeSceneInteraction({
+      verb: 'dribble',
+      actors: [{ id: 'rabbit', label: '小兔', role: 'performer' }],
+      propId: '苹果',
+    });
+    expect(r?.verb).toBe('dribble');
+    expect(action3dPropViolations({ props: [{ name: '皮球' }], interaction: { verb: 'dribble', propId: '苹果' } })).toEqual(
+      ['dribble:苹果'],
+    );
   });
 
   it('非法动词 / 空演员直接返回 null', () => {
@@ -476,21 +501,46 @@ describe('composePerformance', () => {
     const walkThenClimb = composePerformance(perf(['walk', 'climb']));
     expect(walkThenClimb.motions).toEqual(['walk', 'climb']);
   });
+
+  /**
+   * sit 也是终态：坐下后接 speak/hold 时，后续姿态若继续按站姿根节点平移，
+   * 画面会是"坐着的人站直又陷进地面"。台词由装配层从 performance 单独取。
+   */
+  it('坐下是终态：之后的地面动作不再串演', () => {
+    const composed = composePerformance(perf(['sit', 'speak']));
+    expect(composed.primary.verb).toBe('sit');
+    expect(composed.motions).toEqual(['sit']);
+    expect(composed.dropped).toEqual(['speak']);
+
+    const holdThenSit = composePerformance(perf(['hold', 'sit'], [{ propId: '积木' }]));
+    expect(holdThenSit.motions).toEqual(['hold', 'sit']);
+  });
 });
 
 /**
- * 三维动作的布景契约：slide 只能配 slide、dribble 只能配 ball（或不写）。
- * 实测：回修模型把"切苹果"写成 slide+苹果，注册表只拦"写成另一个 mesh"，
- * 于是二维道具名一路放行，整幕静默渲染成滑滑梯。
+ * 三维动作的道具引用：propId 要么指向本幕 props[]，要么是布景 mesh 名。
+ * 只有"写成另一个 mesh"才冲突；认不出的名字交给注册表按动词取 mesh。
+ * 早期把任何非 mesh 名字都当违约并作废整份 interaction，任务 95 因此
+ * 整幕演员消失。
  */
-describe('三维动作布景契约', () => {
+describe('三维动作道具引用（命名空间而非词表）', () => {
   const cast = [{ id: 'bear', label: '小熊', role: 'helper' }];
 
-  it('三维动作配二维道具：动作作废；配对应 mesh 或不写 propId：保留', () => {
-    expect(normalizeSceneInteraction({ verb: 'slide', actors: cast, propId: 'apple' })).toBeNull();
-    expect(normalizeSceneInteraction({ verb: 'dribble', actors: cast, propId: 'slide' })).toBeNull();
+  it('冲突只发生在 mesh 之间：slide↔ball 冲突，场景道具名与未知名都不冲突', () => {
+    expect(action3dPropViolation('dribble', 'slide')).toBe(true);
+    expect(action3dPropViolation('slide', 'ball')).toBe(true);
+    expect(action3dPropViolation('dribble', 'ball')).toBe(false);
+    expect(action3dPropViolation('dribble', '皮球')).toBe(false);
+    expect(action3dPropViolation('dribble', '苹果')).toBe(false);
+    expect(action3dPropViolation('hold', 'slide')).toBe(false);
+  });
+
+  it('不因 propId 写法作废 interaction：演员与动作都保留', () => {
+    const meshConflict = normalizeSceneInteraction({ verb: 'dribble', actors: cast, propId: 'slide' });
+    expect(meshConflict?.verb).toBe('dribble');
+    expect(meshConflict?.actors).toHaveLength(1);
+    expect(meshConflict?.propId).toBe('slide');
     expect(normalizeSceneInteraction({ verb: 'slide', actors: cast, propId: 'slide' })?.verb).toBe('slide');
-    expect(normalizeSceneInteraction({ verb: 'slide', actors: cast })?.verb).toBe('slide');
     expect(normalizeSceneInteraction({ verb: 'dribble', actors: cast, propId: 'BALL' })?.propId).toBe('ball');
   });
 
@@ -498,21 +548,29 @@ describe('三维动作布景契约', () => {
     expect(normalizeSceneInteraction({ verb: 'hold', actors: cast, propId: 'apple' })?.propId).toBe('apple');
   });
 
-  it('演出序列里只丢违约的那个动作，其余动作保留', () => {
+  it('演出序列不再丢动作：道具问题只出现在回喂里', () => {
     const perf = normalizeScenePerformance({
       actors: cast,
       actions: [{ verb: 'slide', propId: 'apple' }, { verb: 'cheer' }],
     });
-    expect(perf?.actions.map((a) => a.verb)).toEqual(['cheer']);
+    expect(perf?.actions.map((a) => a.verb)).toEqual(['slide', 'cheer']);
   });
 
-  it('违约可见：列出 performance 与 interaction 里所有违约动作', () => {
+  it('回喂按本幕声明解析：已声明道具放行；mesh 冲突与未声明引用都被列出', () => {
+    const declared = [{ name: '皮球' }];
     expect(
       action3dPropViolations({
-        performance: { actions: [{ verb: 'slide', propId: 'apple' }, { verb: 'hold', propId: 'apple' }] },
+        props: declared,
+        performance: { actions: [{ verb: 'dribble', propId: '皮球' }, { verb: 'cheer' }] },
+      }),
+    ).toEqual([]);
+    expect(
+      action3dPropViolations({
+        props: declared,
+        performance: { actions: [{ verb: 'slide', propId: '苹果' }, { verb: 'hold', propId: '苹果' }] },
         interaction: { verb: 'dribble', propId: 'slide' },
       }),
-    ).toEqual(['slide:apple', 'dribble:slide']);
+    ).toEqual(['slide:苹果', 'dribble:slide']);
     expect(action3dPropViolations({ performance: [{ verb: 'slide' }] })).toEqual([]);
     expect(action3dPropViolations(null)).toEqual([]);
   });
@@ -523,9 +581,9 @@ describe('三维动作布景契约', () => {
  * 旧提示词写"slide 放最后即可"，渲染端 composePerformance 却把 slide 前的 walk 整个丢掉。
  */
 describe('演出组合规则（提示词与渲染同源）', () => {
-  it('独占动词 = 三维动作 + 没有二维原语的双人动词；终态动词 = climb', () => {
+  it('独占动词 = 三维动作 + 没有二维原语的双人动词；终态动词 = climb / sit', () => {
     expect([...SOLO_VERBS].sort()).toEqual(['dribble', 'handover', 'lift-together', 'slide']);
-    expect(TERMINAL_VERBS).toEqual(['climb']);
+    expect(TERMINAL_VERBS).toEqual(['climb', 'sit']);
   });
 
   it('独占动词与其它动作同幕时，其它动作会被丢弃（生成期可见）', () => {

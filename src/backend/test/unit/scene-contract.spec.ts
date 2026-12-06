@@ -28,6 +28,17 @@ describe('scene contract 归一化', () => {
     expect(codes(bad.problems)).toContain('setting-missing');
   });
 
+  it('setting 声明 venue 时保留，非法场地记问题但不丢时段', () => {
+    const ok = normalizeSceneContract({ setting: { timeOfDay: 'day', venue: 'meadow' } });
+    expect(ok.setting).toEqual({ timeOfDay: 'day', venue: 'meadow' });
+    expect(codes(ok.problems)).not.toContain('setting-invalid-venue');
+
+    const bad = normalizeSceneContract({ setting: { timeOfDay: 'day', venue: 'garden' } });
+    expect(bad.setting).toEqual({ timeOfDay: 'day' });
+    expect(codes(bad.problems)).toContain('setting-invalid-venue');
+    expect(codes(bad.problems)).not.toContain('setting-missing');
+  });
+
   it('props 保留 count/parts/quote/anchor/affords，未知值被记录', () => {
     const { props, problems } = normalizeDeclaredPropsWithProblems([
       { name: '苹果树', affords: 'canopy' },

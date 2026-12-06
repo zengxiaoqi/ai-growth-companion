@@ -1,0 +1,4 @@
+# 独立 Python 环境（numpy/scipy/numba/faster-whisper/pypinyin），按 requirements.txt 重建
+.venv/
+__pycache__/
+*.pyc

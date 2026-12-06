@@ -31,6 +31,8 @@ const PURE_STAGE_FILES = [
   // 场景契约的渲染端能力表与模板标签：后端仲裁/校验必须与渲染端读同一份数据
   'scene-labels.ts',
   'contract-capabilities.ts',
+  // 素材清单：名字 → 内置道具 id。后端仲裁/预检与渲染端共用，不许各写一份
+  'art-manifest.ts',
   // 时段变换与数量布局：纯函数，后端测试直接 import，渲染端也使用
   'time-of-day.ts',
   'count-layout.ts',
@@ -55,6 +57,14 @@ const SOURCES = [
   ['character/prop-art.ts', path.join(remotionSrc, 'character', 'prop-art.ts')],
   ['character/prop-glyph.tsx', path.join(remotionSrc, 'character', 'prop-glyph.tsx')],
   ['character/Puppet2D.tsx', path.join(remotionSrc, 'character', 'Puppet2D.tsx')],
+  // 名条布局仲裁：Puppet2D 直接 import，漏同步会在出片时才炸
+  ['character/name-tag.ts', path.join(remotionSrc, 'character', 'name-tag.ts')],
+  // 气泡时间窗：模板里的各个舞台直接 import（旁白字幕时间轴 → 可见窗口）
+  ['character/speech-window.ts', path.join(remotionSrc, 'character', 'speech-window.ts')],
+  // 幕内逐句焦点：表演舞台按分镜 beats 强调"这一句在讲谁"，模板直接 import
+  ['character/beat-focus.ts', path.join(remotionSrc, 'character', 'beat-focus.ts')],
+  // 配色描边规则：肢体可读性依赖它，同样由 Puppet2D 直接 import
+  ['character/contrast.ts', path.join(remotionSrc, 'character', 'contrast.ts')],
   ['three/ThreeActionStage.tsx', path.join(remotionSrc, 'three', 'ThreeActionStage.tsx')],
   ['theme/animations.ts', path.join(remotionSrc, 'theme', 'animations.ts')],
   ['theme/colors.ts', path.join(remotionSrc, 'theme', 'colors.ts')],
@@ -121,6 +131,34 @@ for (const [taskPath, sourcePath] of SOURCES) {
 
 if (files.length === 0) {
   console.error('[sync-stage] no source files found');
+  process.exit(1);
+}
+
+/**
+ * 相对 import 必须能在同一批文件里解析到。
+ *
+ * 生成目录只有这里列出的文件：某个组件 import 了一个没进清单的模块时，本地
+ * typecheck 一切正常（工程里有这个文件），只有线上出片才在 tsc 阶段炸——任务
+ * 86 的 `./name-tag` 就是这么漏的。这里按任务目录的路径解析，缺一个就停。
+ */
+const syncedPaths = new Set(files.map((file) => file.path));
+const missingImports = [];
+for (const file of files) {
+  const dir = path.posix.dirname(file.path);
+  const specs = [
+    ...file.content.matchAll(/from\s+['"](\.[^'"]+)['"]/g),
+    ...file.content.matchAll(/import\s+['"](\.[^'"]+)['"]/g),
+  ].map((match) => match[1]);
+  for (const spec of specs) {
+    const base = path.posix.normalize(path.posix.join(dir, spec));
+    const candidates = [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`];
+    if (candidates.some((candidate) => syncedPaths.has(candidate))) continue;
+    missingImports.push(`${file.path} → ${spec}`);
+  }
+}
+if (missingImports.length) {
+  console.error('[sync-stage] relative imports not in the synced file set:');
+  for (const item of [...new Set(missingImports)]) console.error(`  - ${item}`);
   process.exit(1);
 }
 
@@ -220,6 +258,52 @@ function extractBuiltinPropArt(propArtPath) {
 }
 
 const builtinArt = extractBuiltinPropArt(path.join(remotionSrc, 'character', 'prop-art.ts'));
+
+/**
+ * 素材清单与 prop-art 必须描述同一批道具：清单里的 id 多一个（画不出）或少一个
+ * （后端误判不可画）都会让仲裁与实际渲染脱节。放在同步时核对而不是运行期，
+ * 是因为它是"两份数据是否同源"的问题，出一次就应该在提交前炸掉。
+ */
+function extractArtManifestIds(manifestPath) {
+  const ts = require('typescript');
+  const source = ts.createSourceFile(
+    manifestPath,
+    fs.readFileSync(manifestPath, 'utf-8'),
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  let ids = null;
+  const visit = (node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === 'BUILTIN_PROP_IDS' &&
+      node.initializer
+    ) {
+      // `[...] as const` 的 initializer 是 AsExpression，先剥掉断言
+      const init = ts.isAsExpression(node.initializer) ? node.initializer.expression : node.initializer;
+      if (ts.isArrayLiteralExpression(init)) {
+        ids = init.elements.filter((el) => ts.isStringLiteral(el)).map((el) => el.text);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  if (!ids) throw new Error('[sync-stage] BUILTIN_PROP_IDS not found in art-manifest.ts');
+  return ids;
+}
+
+const manifestIds = extractArtManifestIds(path.join(remotionSrc, 'stage', 'art-manifest.ts'));
+const markupIds = Object.keys(builtinArt.markup);
+const missingInManifest = markupIds.filter((id) => !manifestIds.includes(id));
+const missingInArt = manifestIds.filter((id) => !markupIds.includes(id));
+if (missingInManifest.length || missingInArt.length) {
+  throw new Error(
+    '[sync-stage] art-manifest BUILTIN_PROP_IDS drifted from prop-art PROP_BUILTIN_MARKUP: ' +
+      `missingInManifest=[${missingInManifest.join(',')}] missingInArt=[${missingInArt.join(',')}]`,
+  );
+}
+
 const builtinPath = path.join(purePath, 'prop-builtin-markup.ts');
 fs.writeFileSync(
   builtinPath,
@@ -235,4 +319,113 @@ fs.writeFileSync(
 );
 console.log(
   `[sync-stage] wrote ${path.relative(repoRoot, builtinPath)} — ${Object.keys(builtinArt.markup).length} builtin props`,
+);
+
+/**
+ * SVG 物品词表的标签同步给后端。
+ *
+ * 后端判断"story-scene 画不画得出这个词"必须用渲染端同一份词表，
+ * 否则会出现"后端以为能画、实际画灰圆"（任务 75 的积木/滑梯）或反向误让位。
+ */
+function extractSvgItemLabels(filePath) {
+  const ts = require('typescript');
+  const source = ts.createSourceFile(
+    filePath,
+    fs.readFileSync(filePath, 'utf-8'),
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  const labels = [];
+  const visit = (node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === 'SVG_ITEM_MAP' &&
+      node.initializer &&
+      ts.isObjectLiteralExpression(node.initializer)
+    ) {
+      for (const prop of node.initializer.properties) {
+        if (!ts.isPropertyAssignment(prop) || !ts.isObjectLiteralExpression(prop.initializer)) continue;
+        const labelProp = prop.initializer.properties.find(
+          (p) => ts.isPropertyAssignment(p) && p.name.getText(source).replace(/^['"]|['"]$/g, '') === 'label',
+        );
+        if (labelProp && ts.isStringLiteral(labelProp.initializer) && labelProp.initializer.text) {
+          labels.push(labelProp.initializer.text);
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  if (!labels.length) throw new Error('[sync-stage] SVG_ITEM_MAP labels not found in animation-helpers.ts');
+  return [...new Set(labels)];
+}
+
+/**
+ * 场地 id 同步给后端。
+ *
+ * 契约现在允许分镜声明 `setting.venue`；后端必须在生成期拒绝未注册的场地，
+ * 而"注册了哪些场地"只有渲染端配方表知道。与道具/SVG 词表同一原则：
+ * 两份清单各自维护，迟早一份多一个、一份少一个。
+ */
+function extractVenueIds(filePath) {
+  const ts = require('typescript');
+  const source = ts.createSourceFile(
+    filePath,
+    fs.readFileSync(filePath, 'utf-8'),
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  let ids = null;
+  const visit = (node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === 'BUILTIN_VENUES' &&
+      node.initializer
+    ) {
+      const init = ts.isAsExpression(node.initializer) ? node.initializer.expression : node.initializer;
+      if (ts.isArrayLiteralExpression(init)) {
+        ids = init.elements.filter((el) => ts.isStringLiteral(el)).map((el) => el.text);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  if (!ids || !ids.length) throw new Error('[sync-stage] BUILTIN_VENUES not found in venue-recipes.ts');
+  return ids;
+}
+
+const venueIds = extractVenueIds(path.join(remotionSrc, 'character', 'venue-recipes.ts'));
+const venueIdsPath = path.join(purePath, 'venue-ids.ts');
+fs.writeFileSync(
+  venueIdsPath,
+  [
+    '/* eslint-disable */',
+    '// 自动生成，请勿手改。来源：src/video-remotion/src/character/venue-recipes.ts',
+    '// 重生成：cd src/backend && npm run sync:three-stage',
+    `export const VENUE_IDS: readonly string[] = ${JSON.stringify(venueIds, null, 2)};`,
+    '',
+  ].join('\n'),
+  'utf-8',
+);
+console.log(
+  `[sync-stage] wrote ${path.relative(repoRoot, venueIdsPath)} — ${venueIds.length} venues`,
+);
+
+const svgLabels = extractSvgItemLabels(path.join(remotionSrc, 'utils', 'animation-helpers.ts'));
+const svgLabelsPath = path.join(purePath, 'svg-item-labels.ts');
+fs.writeFileSync(
+  svgLabelsPath,
+  [
+    '/* eslint-disable */',
+    '// 自动生成，请勿手改。来源：src/video-remotion/src/utils/animation-helpers.ts',
+    '// 重生成：cd src/backend && npm run sync:three-stage',
+    `export const SVG_ITEM_LABELS: readonly string[] = ${JSON.stringify(svgLabels, null, 2)};`,
+    '',
+  ].join('\n'),
+  'utf-8',
+);
+console.log(
+  `[sync-stage] wrote ${path.relative(repoRoot, svgLabelsPath)} — ${svgLabels.length} svg item labels`,
 );

@@ -7,6 +7,11 @@
  *
  * 这里只写**声明方式**和组合规则，不写任何物品、场景、主题的词表。
  */
+import { VENUE_IDS } from './stage-pure/venue-ids';
+import { INTERACTION_VERBS } from './scene-interaction';
+
+/** 场地 id 来自渲染层配方表（sync 生成），不在提示词里手抄一份 */
+const VENUE_PROMPT = VENUE_IDS.filter((id) => id !== 'night').join(' | ');
 
 export const SCENE_CONTRACT_PROMPT = [
   '## Scene contract (MANDATORY: declare, do not leave it to the renderer to guess)',
@@ -14,8 +19,13 @@ export const SCENE_CONTRACT_PROMPT = [
   'declaration is complete and that quoted numbers exist in the narration — it does not',
   'guess objects, places or times from Chinese text.',
   '',
-  '- setting: { "timeOfDay": "day | dusk | night" } — required in v2. Use the time the',
-  '  narration actually describes. A science topic that is abstract can still be "day".',
+  `- setting: { "timeOfDay": "day | dusk | night", "venue": "${VENUE_PROMPT}" } —`,
+  '  timeOfDay is required in v2; use the time the narration actually describes. A science',
+  '  topic that is abstract can still be "day". venue declares where this scene happens and',
+  '  the renderer treats it as fact instead of guessing from keywords — a sliding board in a',
+  '  schoolyard is still "playground" when the text also says 草地. Pick the venue the',
+  '  narration actually describes; use "classroom" for indoor scenes. Do not use "night" as a',
+  '  venue: darkness is timeOfDay, not a place.',
   '- props: 0-3 independent physical objects that must be visible in this scene.',
   '  * name: a concrete noun a child understands (<=12 chars), free-form; never a category',
   '    word or a pronoun. The same name means the same object across scenes.',
@@ -57,11 +67,58 @@ export const SCENE_CONTRACT_PROMPT = [
   '',
   'A declaration the renderer cannot honor is a failure, not a hint: do not declare',
   'state/place/count/parts you cannot support with narration text and props.',
+  `- Renderer verbs are a closed set: ${INTERACTION_VERBS.join(' / ')}. Nothing else`,
+  '  exists — holding hands, hugging, catching, reaching with open arms, feeding or',
+  '  sharing are not drawable relations. Do not narrate such a beat as something this',
+  '  scene must show; express the feeling with a supported verb (hold, sit, cheer,',
+  '  wave) or move the beat to another scene.',
+  '- Only declared characters are drawn: the main actor performs, the other entries of',
+  '  performance.actors stand beside it. A name that appears only in narration is text,',
+  '  not picture.',
+  '- One performer per scene: the renderer plays the whole action list on ONE character',
+  '  — the first declared actor that has a body rig. Every other declared actor is a',
+  '  static companion: it can idle or clap, not walk/sit/hold/slide, and it never gets',
+  '  its own action. Write one character\'s consecutive actions per scene; when two',
+  '  characters do different things at the same time, use two scenes. A companion that',
+  '  only watches is fine — say so in narration (站在旁边/看着) instead of giving it a verb.',
+  '- Cast and narration must agree: 一个人/独自/孤单 requires exactly one declared actor;',
+  '  朋友们/伙伴们/大家…一起(玩/搭/做/笑/唱/跳/分享) requires at least two. Every declared',
+  '  actor is drawn full-body next to the performer, so a crowd sentence with a single-',
+  '  actor cast is a mismatch.',
+  '- At most ONE hand-held prop per scene: only that prop is drawn in the hands. Declare',
+  '  any other object as place "floor"/"on", or move it to another scene. Never narrate',
+  '  holding two things at once.',
+  '- A hand-held prop belongs to the scene performer: place "hand" (and every',
+  '  hold/handover/lift-together action) puts it in the performer\'s hands.',
+  '  If the narration says a companion holds something (小兔捧着苹果), that companion',
+  '  must be this scene\'s performer — list it first with the carry action — otherwise',
+  '  move the beat to a scene where it performs; the picture cannot show a companion',
+  '  holding while someone else performs.',
+  '- A summary/recap scene is still a picture: name the characters (and the object they',
+  '  talk about) in visualDescription or declare them, so the closing card has figures.',
+  '  A text-only checklist with no character or object is not a valid scene.',
+  '- Narration may only name what this scene declares: an animal in the narration must be',
+  '  an actor entry, and 拿着/抱着 a prop requires this scene to carry it (hold/handover/',
+  '  lift-together or place "hand"). An undeclared character or an empty hand is an',
+  '  unshowable claim.',
+  '- One speech bubble per scene: only the last "speak" action line is rendered. When two',
+  '  characters talk, put the second line in narration as reported speech (小兔说："谢谢")',
+  '  and keep one speak action for the sentence that should appear in the bubble.',
+  '- A bubble quotes the narration: its text must be the words this scene narration',
+  '  actually speaks (punctuation aside). The renderer shows the bubble exactly while',
+  '  those words are being read and fades it out when the line ends, so an invented line',
+  '  has no place in time and will not be drawn. Write the dialog into the narration',
+  '  (小兔说："谢谢") and copy the quoted words into the speak action.',
+  '- Narration–visual closure: every beat the narration describes must be declared —',
+  '  an action in performance.actions, a prop state change with "from", or a template',
+  '  that actually draws it. If a beat cannot be declared in THIS scene, remove it from',
+  '  this narration and move it to another scene. A sentence the picture cannot show is',
+  '  a defect, not decoration.',
 ].join('\n');
 
 /** JSON schema fragment for `setting` and the extended `props` fields */
 export const SCENE_CONTRACT_SCHEMA = [
-  '"setting": { "timeOfDay": "day | dusk | night" },',
+  `"setting": { "timeOfDay": "day | dusk | night", "venue": "${VENUE_PROMPT}" },`,
   '"props": "[{ name, heightRatio, place, holder, anchor, affords, count, quote, state: { kind, pieces | shows | contents, from }, parts }]",',
   '"performance.actors": "[{ id, label, role, count?, quote? }] — count/quote only for one counted character",',
   '"animationTemplate.templateReason": "string (exact narration fragment, >=4 chars)"',

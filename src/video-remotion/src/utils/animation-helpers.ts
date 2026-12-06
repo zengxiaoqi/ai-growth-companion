@@ -759,14 +759,28 @@ export function resolveSvgItem(name: string): SvgItemDescriptor {
     .filter((key) => key.length >= 2 && /[^\x00-\x7F]/.test(key) && core.includes(key))
     .sort((a, b) => b.length - a.length)[0];
   if (longest) return SVG_ITEM_MAP[longest];
+  // 单字别名（兔/猴/狮）：词表按语义收了「兔子/猴子/狮子」，
+  // 分镜却常写「小兔」——去掉「小」后只剩一个汉字，前面的包含匹配整条落空。
+  if (core.length === 1 && /[^\x00-\x7F]/.test(core)) {
+    const byChar = Object.entries(SVG_ITEM_MAP)
+      .filter(([, descriptor]) => !!descriptor.label && descriptor.label.includes(core))
+      .sort((a, b) => a[1].label.length - b[1].label.length)[0];
+    if (byChar) return byChar[1];
+  }
+  // 词表以英文 id 为键、中文名放在 descriptor.label 里。按 label 再做一次最长匹配，
+  // 「苹果」「兔子」「小兔」这类分镜常用写法才不用在键里各抄一份。
+  const byLabel = Object.entries(SVG_ITEM_MAP)
+    .filter(([, descriptor]) => !!descriptor.label && core.includes(descriptor.label))
+    .sort((a, b) => b[1].label.length - a[1].label.length)[0];
+  if (byLabel) return byLabel[1];
   if (/[^\x00-\x7F]/.test(core) && SVG_ITEM_MAP[core.charAt(0)]) return SVG_ITEM_MAP[core.charAt(0)];
-  // If the name is an emoji, return generic
+  // 画不出来时保留名字：无字灰圆既看不出缺了什么，也无法让 QA/人眼归因。
   if (/[^\x00-\x7F]/.test(name)) {
     return {
       shape: "generic",
       primaryColor: "#B0BEC5",
       secondaryColor: "#78909C",
-      label: "",
+      label: name.trim().slice(0, 4),
     };
   }
   return {

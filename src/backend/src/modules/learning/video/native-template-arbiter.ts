@@ -26,6 +26,8 @@ import {
 import { lookupEmoji } from './stage-pure/emoji-lexicon';
 import type { DeclaredSemantics } from './stage-pure/contract-capabilities';
 import { checkTemplateFit } from './native-template-fit';
+import { undrawableCharacters, undrawableItems } from './render-drawability';
+import { CARRY_VERBS } from './scene-interaction';
 
 /** 让位后使用的模板 ID：不在渲染路由表里，所以不会被当作原生模板 */
 export const YIELDED_TEMPLATE_ID = 'dynamic.story-scene';
@@ -57,6 +59,11 @@ export type ArbitrationInput = {
    */
   hasActionPerformance?: boolean;
   /**
+   * 推导舞台的主动作（`composePerformance(...).primary.verb`）。
+   * story-scene 画不出滑梯/拍球/递接/攀爬这类舞台动作，声明了就必须让位。
+   */
+  coreActionVerb?: string;
+  /**
    * 本幕旁白。action.* 的步骤/主体文字必须与它有交集，知识模板的
    * templateReason 也按它核对（必须是旁白原文片段）。不提供时只做能力核对
    * （TopicVideo 等没有本幕旁白的调用方）。
@@ -80,6 +87,22 @@ export type ArbitrationResult = {
 };
 
 const MAX_CAST = 3;
+
+/**
+ * story-scene 演不出来的动作：舞台动作（3D 滑梯/拍球）、双人递接、攀爬。
+ * 这些动作的语义是"身体在做什么"，静态人物 + 物品摆一排画不出来；
+ * 声明了舞台动作就必须把这一幕交给推导舞台。
+ */
+const STORY_SCENE_ACTION_BLOCKERS = new Set<string>([
+  'slide',
+  'dribble',
+  ...CARRY_VERBS,
+  'climb',
+]);
+
+function isStageActionVerb(verb: string | undefined): boolean {
+  return !!verb && STORY_SCENE_ACTION_BLOCKERS.has(verb);
+}
 
 /** 角色的 emoji：先按动物 id 查，再按中文名查 */
 export function castEmoji(member: CastMember): string {
@@ -202,6 +225,16 @@ const uniqueStrings = (values: unknown[], limit: number): string[] => {
 };
 
 function arbitrateStoryScene(input: ArbitrationInput): ArbitrationResult {
+  // 本幕的核心动作是舞台动作：story-scene 画不出"滑下来/递过去/爬上去"，
+  // 保留它等于把动作整段删掉。动作优先于"角色是否齐全"——少一个背景角色
+  // 仍能看到旁白讲的动作，反过来则两个都丢。
+  if (input.hasActionPerformance && isStageActionVerb(input.coreActionVerb)) {
+    return {
+      template: YIELDED_TEMPLATE_ID,
+      decision: 'yield',
+      reason: `core action ${input.coreActionVerb} needs the derived stage; story-scene cannot draw it`,
+    };
+  }
   const stageCast = input.derivedStageCast || [];
   if (stageCast.length > 0 && input.cast.length > 0) {
     const uncoveredByStage = input.cast.filter(
@@ -218,7 +251,6 @@ function arbitrateStoryScene(input: ArbitrationInput): ArbitrationResult {
   const params = { ...(input.templateParams || {}) };
   const original = JSON.stringify(params);
   const characters = uniqueStrings(Array.isArray(params.characters) ? params.characters : [], 4);
-  const castLabels = input.cast.map((member) => member.label);
   // 主角没在 characters 里就补进去：旁白讲小熊，画面里就得有小熊
   for (const member of input.cast) {
     if (characters.length >= 4) break;
@@ -240,6 +272,28 @@ function arbitrateStoryScene(input: ArbitrationInput): ArbitrationResult {
       template: YIELDED_TEMPLATE_ID,
       decision: 'yield',
       reason: 'story-scene has no characters or items; default boy+tree+house would be off-topic',
+    };
+  }
+  // 可画性：模板补得进名字不等于画得出来。items/角色落在词表外时，story-scene
+  // 只会画无字灰圆——这正是任务 75 的 blocker。画不出就让位给推导结构。
+  const missingItems = undrawableItems(items);
+  if (missingItems.length > 0) {
+    return {
+      template: YIELDED_TEMPLATE_ID,
+      decision: 'yield',
+      reason: `story-scene cannot draw items: ${missingItems.join('/')}`,
+    };
+  }
+  // 只核对旁白点名的动物主角：params.characters 里的普通人名（小明/小雨）
+  // 由 story-scene 画成通用小朋友，属于可接受的"人"形象，不因此整幕让位。
+  const missingCast = undrawableCharacters(input.cast);
+  if (missingCast.length > 0) {
+    return {
+      template: YIELDED_TEMPLATE_ID,
+      decision: 'yield',
+      reason: `story-scene cannot depict cast: ${missingCast
+        .map((member) => member.label || member.id)
+        .join('/')}`,
     };
   }
   if (characters.length) params.characters = characters;

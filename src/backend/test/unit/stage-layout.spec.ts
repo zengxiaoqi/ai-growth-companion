@@ -7,16 +7,22 @@
  * 是算得出来的，必须自动守住——上一次就是靠人眼看出来才发现的。
  */
 import {
+  FOCUS_PROP_GAIN,
+  FOCUS_PROP_MIN_PX,
   SAFE_X,
   STAGE,
   SUBJECT_BAND,
   SUBJECT_TOP,
   boundsCenterX,
   boundsWidth,
+  focusGlyphPx,
+  focusRingRadius,
   framingFor,
+  groundPropLayer,
   portraitFraming,
   propBounds,
   propSlotForSize,
+  propTagWidth,
   shotForMotion,
   unionAll,
   type Bounds,
@@ -135,6 +141,37 @@ describe('stage-layout / 道具承载', () => {
     expect(box.minY).toBeCloseTo(0.64, 9);
     expect(box.maxY).toBeCloseTo(1.2, 9);
     expect(box.maxY).toBeGreaterThan(snail.size);
+  });
+});
+
+describe('stage-layout / 地面道具的可见性与合成层', () => {
+  it('小道具画在角色之后，高道具留在角色之前', () => {
+    const actorH = ACTOR.standHeight;
+    // 球 0.3、饼干 0.15：够不到脸，放前景解决"腿挡住被讲解物"
+    expect(groundPropLayer(actorH * 0.3, actorH)).toBe('front');
+    expect(groundPropLayer(actorH * 0.15, actorH)).toBe('front');
+    // 桌子 0.55、滑梯 0.9：留在背景层，指认时不盖脸
+    expect(groundPropLayer(actorH * 0.55, actorH)).toBe('back');
+    expect(groundPropLayer(actorH * 0.9, actorH)).toBe('back');
+  });
+
+  it('被旁白点名的道具放大到可读体量；没点名的保持物理尺寸', () => {
+    expect(FOCUS_PROP_MIN_PX).toBe(128);
+    expect(focusGlyphPx(75, true)).toBe(128);
+    expect(focusGlyphPx(75, false)).toBe(75);
+    // 本来就够大的焦点道具轻度放大，不超过角色体量
+    expect(focusGlyphPx(165, true)).toBeCloseTo(165 * FOCUS_PROP_GAIN);
+    expect(focusGlyphPx(165, false)).toBe(165);
+    // 聚焦环贴着道具外缘，不与标签牌/道具本体重叠
+    expect(focusRingRadius(128)).toBeGreaterThan(128 / 2);
+    expect(focusRingRadius(128)).toBeLessThan(128);
+  });
+
+  it('标签牌宽度随汉字数量增长，且不会窄到截字', () => {
+    expect(propTagWidth('')).toBeGreaterThanOrEqual(56);
+    expect(propTagWidth('球')).toBeGreaterThanOrEqual(56);
+    expect(propTagWidth('皮球')).toBeGreaterThan(propTagWidth('球'));
+    expect(propTagWidth('饼干和皮球')).toBeGreaterThan(propTagWidth('皮球'));
   });
 });
 

@@ -7,6 +7,7 @@ import {
 import { checkActionTemplate } from '../../../learning/video/action-scene-dsl';
 import { checkTemplateFit } from '../../../learning/video/native-template-fit';
 import { SCENE_CONTRACT_PROMPT } from '../../../learning/video/scene-contract-prompt';
+import { VENUE_IDS } from '../../../learning/video/stage-pure/venue-ids';
 import { normalizeVoiceRole } from '../../../learning/video/voice-roles';
 
 type AgeGroup = '3-4' | '5-6';
@@ -170,7 +171,7 @@ export class GenerateVideoDataTool {
         {"emoji": "string (emoji)", "label": "string (2-8 Chinese characters)"}
       ],
       "narration": "string (TTS narration in Chinese, 2-3 sentences, 30-80 characters, engaging and specific)",
-      "setting": { "timeOfDay": "day | dusk | night" },
+      "setting": { "timeOfDay": "day | dusk | night", "venue": "string (optional: ${VENUE_IDS.filter((id) => id !== 'night').join(' | ')}; the place the narration describes, the renderer uses it as fact)" },
       "visual": {
         "bgType": "string (day | night | indoor | spring | summer | autumn | winter)",
         "caption": "string (key phrase shown on screen, 4-12 Chinese characters)",

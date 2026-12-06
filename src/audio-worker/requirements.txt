@@ -1,0 +1,15 @@
+# Audio worker Python deps (isolated venv; never installed into the backend container).
+# Core tier: procedural foley / mixing / ASR decode.
+numpy
+scipy
+soundfile
+soxr
+# Music tier: pluck.py (Karplus-Strong + modal synthesis) is numba-jitted.
+numba
+# Voice tier: vendored asr_check.py (faster-whisper). av<19: faster-whisper 1.2 passes an
+# option that av 19 removed.
+faster-whisper
+av<19
+# zh loopback gate: homophone second opinion (audio/pinyin_check.py). Without it the gate
+# fails the job instead of silently treating homophones as narration defects.
+pypinyin

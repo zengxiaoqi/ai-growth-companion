@@ -9,6 +9,7 @@
 
 import { GenerateVideoContentTool } from '../../src/agent-framework/tools/impl/generate-video-content';
 import type { VideoStoryboard } from '../../src/agent-framework/tools/impl/generate-video-content';
+import { TERMINAL_VERBS } from '../../src/modules/learning/video/scene-interaction';
 
 type SceneSpec = { narration: string; nodes: string[] };
 
@@ -332,7 +333,8 @@ describe('generateVideoContent · 契约覆盖反馈', () => {
     await tool.execute({ topic: '测试' } as any, {} as any);
     const prompt = String((llm.generateStreaming as jest.Mock).mock.calls[0][0]);
     expect(prompt).toContain('handover / lift-together / slide / dribble must be the ONLY action');
-    expect(prompt).toContain('climb must be the LAST action');
+    // 终态动词清单来自 scene-interaction 的能力表，不在提示词里手抄一份
+    expect(prompt).toContain(`${TERMINAL_VERBS.join(' / ')} must be the LAST action`);
     expect(prompt).not.toContain('climb / slide / dribble must be the LAST action');
   });
 

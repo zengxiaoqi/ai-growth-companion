@@ -92,7 +92,7 @@ describe('RemotionRenderService', () => {
     });
 
     try {
-      const props = await (service as any).prepareGeneratedPropsWithAudio(
+      const { props, cueSheet } = await (service as any).prepareGeneratedPropsWithAudio(
         43,
         {
           props: {
@@ -110,6 +110,7 @@ describe('RemotionRenderService', () => {
 
       expect(maxActive).toBe(2);
       expect(props.scenes.every((scene: any) => Boolean(scene.audioSrc))).toBe(true);
+      expect(cueSheet.scenes).toHaveLength(3);
       expect(writeFile).toHaveBeenCalledTimes(3);
     } finally {
       writeFile.mockRestore();
@@ -940,7 +941,8 @@ describe('RemotionRenderService', () => {
     const slide = result.inputProps.slides[0];
     try {
       expect(voiceService.textToSpeech).not.toHaveBeenCalled();
-      expect(voiceService.textToSpeechWithTiming).toHaveBeenCalledWith(narration);
+      // 只断言送进合成的文本：音色等可选参数由 resolveVoiceForRole 决定，不属于本用例契约
+      expect(voiceService.textToSpeechWithTiming.mock.calls[0][0]).toBe(narration);
       expect(slide.subtitlePages?.length).toBeGreaterThan(0);
       expect(slide.whiteboardAsset).toMatch(/^whiteboard\/whiteboard-/);
       expect(slide.whiteboard).toMatchObject({
@@ -1173,7 +1175,8 @@ describe('RemotionRenderService', () => {
     const slide = result.inputProps.slides[0];
     try {
       expect(voiceService.textToSpeech).not.toHaveBeenCalled();
-      expect(voiceService.textToSpeechWithTiming).toHaveBeenCalledWith(narration);
+      // 只断言送进合成的文本：音色等可选参数由 resolveVoiceForRole 决定，不属于本用例契约
+      expect(voiceService.textToSpeechWithTiming.mock.calls[0][0]).toBe(narration);
       expect(slide.animationTemplate?.id).toBe('art.whiteboard-demo');
       expect(slide.subtitlePages?.length).toBeGreaterThan(0);
       expect(slide.whiteboard).toBeUndefined();
@@ -1242,7 +1245,8 @@ describe('RemotionRenderService', () => {
     const slide = result.inputProps.slides[0];
     try {
       expect(voiceService.textToSpeech).not.toHaveBeenCalled();
-      expect(voiceService.textToSpeechWithTiming).toHaveBeenCalledWith(fixture.narration);
+      // 只断言送进合成的文本：音色等可选参数由 resolveVoiceForRole 决定，不属于本用例契约
+      expect(voiceService.textToSpeechWithTiming.mock.calls[0][0]).toBe(fixture.narration);
       expect(slide.animationTemplate).toEqual({ id: fixture.templateId, params });
       expect(slide.subtitlePages?.length).toBeGreaterThan(0);
       expect(slide.subtitlePages?.flatMap((page: any) => page.tokens).join('')).toBe(

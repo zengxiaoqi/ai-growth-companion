@@ -180,6 +180,27 @@ export function localToWorld(root: Tri, pose: Pose, local: Tri, facing: 1 | -1):
   ];
 }
 
+/** 脚底离地容差：低于它算"踩在地上" */
+export const FEET_GROUND_EPS = 0.12;
+
+/**
+ * 段落续接的高度位移（carry.y）。
+ *
+ * 位置连续是刚需：walk 从画面外走到正中、climb 爬到滑梯顶，下一段要从
+ * 上一段停下的地方开始。但 root.y 有两种语义——**路径终点**（climb 收尾的
+ * 1.5）和**姿态高度**（sit 的 0.28）。把后者按前者继承，就是"腿坐着、
+ * 人悬空"（任务 96 scene-2）。判据只看上一段收尾时脚是否离地：离地（爬到
+ * 高处）才继承，踩在地上就让本段用自己的 root 坐下/站起。
+ */
+export function sequenceCarryY(
+  cursorY: number | null,
+  startRootY: number,
+  prevFeetLow: number,
+  groundEps = FEET_GROUND_EPS,
+): number {
+  return cursorY !== null && prevFeetLow > groundEps ? cursorY - startRootY : 0;
+}
+
 /**
  * 两个姿态之间的线性混合（t=0 取 a，t=1 取 b）。
  *
@@ -365,13 +386,21 @@ export const FUNCTION_MOTIONS = [
   'cheer',
   'sit',
   /**
-   * 双手在身前托着一件东西。递给与合抬都用它。
+   * 双手在身前托着一件东西（递给 / 单人手持）。
    *
    * 这不是"站着手抬一点"的同义反复：这两个动作的语义是"东西在谁手里"，
    * 所以手必须有一个**确定的目标点**，道具才能挂上去。手势一旦是浮动的，
    * 道具就得另算一条时间线，两条线迟早会错开（"东西悬在离手一掌远的地方"）。
    */
   'hold',
+  /**
+   * 合抬：两人各托一侧，把东西从低处举起来。
+   *
+   * 与 hold 分开是因为 hold 是**状态**（东西停在对方身前），合抬是**事件**
+   * （东西从低处被举高）。静态帧里两者曾经完全同构，VLM 与孩子读到的都是
+   * "两个人站着扶东西"（任务 90 的 blocker）。
+   */
+  'lift',
 ] as const;
 export type FunctionMotion = (typeof FUNCTION_MOTIONS)[number];
 
@@ -485,15 +514,21 @@ function cheerPose(frame: number): Pose {
 
 function sitPose(frame: number): Pose {
   const swing = Math.sin(frame / 9) * 0.05;
+  /**
+   * 坐在地上：髋部要**低到接近地面**，脚掌落在身前的地面上。
+   * 旧的髋部只比站姿低 0.26、脚还悬在 0.1 高度，投影后读起来就是
+   * "一个人半蹲/往后仰"，旁白说"坐下来"时画面仍是站姿。
+   * 髋高 0.28 ≈ 躯干半径：躯干下沿贴地，脚向前伸到 x=0.4 且 y=0。
+   */
   return {
-    root: [0, SPEC.standHipY - 0.26, 0],
+    root: [0, SPEC.standHipY - 0.38, 0],
     rotZ: 0,
     rotY: 0,
-    handL: [-0.34, 0.06 + swing * 0.4, 0.18],
-    handR: [0.34, 0.06 - swing * 0.4, 0.18],
-    // 坐着时腿向前伸，脚落在身体前方
-    footL: [0.24, -0.3, -0.12],
-    footR: [0.24, -0.3, 0.12],
+    handL: [-0.3, -0.02 + swing * 0.4, 0.18],
+    handR: [0.32, -0.02 - swing * 0.4, 0.18],
+    // 坐着时腿向前伸，脚落在身体前方的地面上（世界 y≈0）
+    footL: [0.38, -0.28, -0.12],
+    footR: [0.38, -0.28, 0.12],
     tailSwing: Math.sin(frame / 10) * 0.3,
     headTilt: 0,
     squash: 1,
@@ -525,6 +560,46 @@ function holdPose(frame: number): Pose {
     handL: [-0.34, -0.04 + breathe, 0.1],
     rotZ: 0.05,
     headTilt: 0.05,
+  };
+}
+
+/**
+ * 合抬：两人各托一侧，俯身托住 → 起身举到肩上方。
+ *
+ * 竖向轨迹是这一段存在的理由：hold 的姿态在整幕里不变，静态帧只能读到
+ * "扶着东西"；"一起抬"的语义在时间上（东西从低处被举高），所以必须让
+ * 挂点真的上升。手的目标点仍是两人之间的前伸手（`gripLocal`），道具跟着
+ * 手走，不另算一条时间线。
+ *
+ * 节奏按帧数定长而不是按整幕比例：长幕（旁白 12 秒）里按比例会把"抬"
+ * 拖成六秒，孩子看到的是慢动作。俯身段与抬举段都封顶，之后保持高举。
+ */
+function liftPose(input: MotionInput, frame: number): Pose {
+  const dur = Math.max(2, input.durationFrames || 90);
+  const pickup = clamp(Math.round(dur * 0.12), 8, 30);
+  const riseFrames = clamp(Math.round(dur * 0.3), 30, 72);
+  const rise = smooth(clamp((frame - pickup) / riseFrames, 0, 1));
+  const dip = 1 - rise;
+  const breathe = Math.sin(frame / 15) * 0.008;
+  /**
+   * 俯身 0.14：再低手臂就够不到地面上的东西（肩到手的臂长 0.54），
+   * 脚掌上收同样的量保持脚底贴地，膝盖弯曲由两段肢体求解画出。
+   */
+  const dipDrop = 0.14;
+  const hipY = SPEC.standHipY - dipDrop * dip;
+  return {
+    root: [0, hipY + breathe * 0.3, 0],
+    rotZ: 0.08 * dip - 0.03 * rise,
+    rotY: 0,
+    // 前伸手：腰前（低位）→ 肩上方（高位）。x 不变，道具始终停在两人之间。
+    handR: [0.6, lerp(0.0, 0.82, rise) + breathe, 0.12],
+    // 另一只手臂自然下垂略前摆：与 hold 同一轮廓，合抬的力量来自前伸手与身体
+    handL: [-0.32, -0.02 + breathe, 0.1],
+    footL: [-0.16, -0.62 + dipDrop * dip, 0.02],
+    footR: [0.16, -0.62 + dipDrop * dip, 0.02],
+    tailSwing: Math.sin(frame / 11) * 0.18,
+    headTilt: 0.1 * dip - 0.06 * rise,
+    squash: 1,
   };
 }
 
@@ -659,6 +734,16 @@ function climbPose(input: MotionInput, frame: number): Pose {
  * 滑滑梯（原有 3D 动作，逻辑一字未改，只把入参类型收窄到运动学字段）
  * ------------------------------------------------------------------ */
 
+/**
+ * 滑到底后站起来的位置：从滑道末端再沿行进方向走这么远。
+ *
+ * 这是**落地点**的唯一来源。排队同伴的站位必须从同一个落地点往外排：
+ * 以前站位从滑道末端直接 +1.0、站姿却已经 +0.8，两者只差 0.2 个身位，
+ * 同伴就贴在滑下来的人身上（任务 90 scene-4 判 major）。几何量只能有一个
+ * 出处，见 world.slideWaitingStations。
+ */
+export const SLIDE_STAND_AHEAD = 0.8;
+
 export function slidePose(input: MotionInput, frame: number): Pose {
   const dur = Math.max(24, input.durationFrames || 90);
   const u = clamp(frame / dur, 0, 1);
@@ -701,8 +786,9 @@ export function slidePose(input: MotionInput, frame: number): Pose {
 
   // 最后一程站起来：坐姿 → 站姿，位置从滑面底端落到地面
   const standT = smooth(clamp((u - 0.9) / 0.1, 0, 1));
-  // 落地点要离开滑道末端：贴着末端站会和斜板叠在一起，像被插穿
-  const standRoot: Tri = [ex + 0.8, SPEC.standHipY, 0];
+  // 落地点要离开滑道末端：贴着末端站会和斜板叠在一起，像被插穿。
+  // 偏移沿行进方向（滑道也可以从右往左），排队站位读同一个常量。
+  const standRoot: Tri = [ex + (dx >= 0 ? 1 : -1) * SLIDE_STAND_AHEAD, SPEC.standHipY, 0];
   const root: Tri = [
     lerp(slideRoot[0], standRoot[0], standT),
     lerp(slideRoot[1], standRoot[1], standT),
@@ -727,8 +813,9 @@ export function slidePose(input: MotionInput, frame: number): Pose {
  * 拍球
  *
  * 接触关系是这一段的核心：球的 Y 由周期函数给出，接触帧固定在周期边界；
- * 熊掌目标点 = 球心 + 0.9R（搭在球顶），手臂用"肩→目标"定向自动跟手。
- * 因此"掌球同帧接触"不是靠调参对齐两条时间线，而是同一个变量算出来的。
+ * 熊掌只在球接近最高点时压住球顶，其余相位手停在更高的位置，球离手落地
+ * 再弹回。因此静止帧里始终读得出"球在手与地面之间"，而不是"球被抱在
+ * 胸前"——单帧画面是 VLM 与孩子唯一能看到的东西。
  * ------------------------------------------------------------------ */
 
 export function dribblePose(
@@ -759,9 +846,15 @@ export function dribblePose(
   const hipY = SPEC.standHipY - 0.07 * (1 - lift);
   const root: Tri = [0, hipY, 0];
 
-  // 右掌搭在球顶靠前的一侧（z 比球心大 0.11）：既真实接触又不被球挡住。
-  // 目标点 = 球心 + 0.9R，臂长 0.54 覆盖得了这个范围，所以不会被拉伸。
-  const handR: Tri = [ballX, ballY + radius * 0.9 - hipY, ballZ + 0.11];
+  /**
+   * 掌高 = 球顶 + 间隙，间隙随球下落张开（接触 0.02 → 落地 0.28 世界单位）。
+   * 之前手掌钉在球顶（球心 + 0.9R）是"永远接触"：物理上说得通，但任何一帧
+   * 都像把球捧在手里。现在只有最高点附近真正接触，球先离开手再落地弹回——
+   * "拍"这件事只在时间上成立，静止帧必须靠间隙表达它。
+   */
+  const ballTop = ballY + radius;
+  const handHover = 0.02 + 0.26 * (1 - lift);
+  const handR: Tri = [ballX, ballTop + handHover - hipY, ballZ + 0.11];
   // 左臂自然摆动配平
   const handL: Tri = [-0.38, -0.02 + Math.sin(frame / 7) * 0.05, 0.08];
   // 脚随下蹲略微屈膝
@@ -823,6 +916,8 @@ export function poseAt(input: MotionInput, frame: number): Pose {
       return sitPose(frame);
     case 'hold':
       return holdPose(frame);
+    case 'lift':
+      return liftPose(input, frame);
     case 'idle':
     default:
       return idlePose(frame);
@@ -837,6 +932,7 @@ export const FUNCTION_MOTION_REQUIRES: Record<string, Array<keyof MotionInput>> 
   cheer: [],
   sit: [],
   hold: [],
+  lift: [],
   walk: ['start', 'end'],
   enter: ['start', 'end'],
   climb: ['start', 'end'],

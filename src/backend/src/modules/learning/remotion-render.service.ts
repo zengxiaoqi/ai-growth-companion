@@ -22,6 +22,10 @@ import { ART_WHITEBOARD_TEMPLATE_ID, buildArtWhiteboardParams } from './art-whit
 import { MATH_WHITEBOARD_TEMPLATE_ID, SCIENCE_WHITEBOARD_TEMPLATE_ID } from './teaching-whiteboard';
 import { ART_EXPLANATION_TEMPLATE_ID } from './lesson-scene';
 import { beatFramesFromSpeech } from './video/choreography';
+import { buildAudioCueSheet, type AudioCueSheet } from './video/audio-cue-sheet';
+import { planSubtitleHolds, type SubtitleHoldPlan } from './video/subtitle-hold';
+import { spliceNarrationSilence } from './video/narration-splice';
+import { toText } from './video/text';
 import type { VideoGenerationTask } from '../../database/entities/video-generation-task.entity';
 import type { DynamicRemotionManifest } from './video-generation-agent.service';
 import { checkStaticFiles, checkGeneratedFiles, autoFixErrors } from './remotion-ts-validator';
@@ -1717,34 +1721,7 @@ export class RemotionRenderService implements OnModuleInit {
   }
 
   private toText(value: unknown, fallback = ''): string {
-    if (value == null) return fallback;
-    let source: unknown = value;
-    if (typeof value === 'object') {
-      // 课程包里 keywords/questions 有时是对象（{word, pinyin}、{question, options...}）。
-      // 直接 String() 会渲染成 "[object Object]"；取常见文本字段，取不到就用兜底值。
-      const record = value as Record<string, unknown>;
-      const picked = Array.isArray(value)
-        ? value[0]
-        : [
-            'text',
-            'word',
-            'keyword',
-            'term',
-            'label',
-            'name',
-            'question',
-            'sentence',
-            'instruction',
-            'prompt',
-            'title',
-          ]
-            .map((key) => record[key])
-            .find((candidate) => typeof candidate === 'string' && candidate.trim());
-      if (picked == null || typeof picked === 'object') return fallback;
-      source = picked;
-    }
-    const text = String(source).replace(/\s+/g, ' ').trim();
-    return text || fallback;
+    return toText(value, fallback);
   }
 
   private toInt(value: unknown, fallback: number, min: number, max: number) {
@@ -2077,7 +2054,7 @@ export class RemotionRenderService implements OnModuleInit {
     outputPath: string,
     onProgress?: (percent: number) => void,
     signal?: AbortSignal,
-  ): Promise<SceneTimelineEntry[]> {
+  ): Promise<{ timeline: SceneTimelineEntry[]; cueSheet: AudioCueSheet }> {
     const taskName = `task-${task.id}-${Date.now()}`;
     const taskDir = path.join(this.remotionDir, '.generated', 'remotion-tasks', taskName);
     const publicTaskDir = path.join(
@@ -2095,7 +2072,7 @@ export class RemotionRenderService implements OnModuleInit {
       await fs.mkdir(taskDir, { recursive: true });
       await fs.mkdir(publicTaskDir, { recursive: true });
 
-      const props = await this.prepareGeneratedPropsWithAudio(
+      const { props, cueSheet } = await this.prepareGeneratedPropsWithAudio(
         task.id,
         manifest,
         publicTaskDir,
@@ -2147,7 +2124,10 @@ export class RemotionRenderService implements OnModuleInit {
         onProgress,
         signal,
       );
-      return buildSceneTimeline(Array.isArray(props.scenes) ? props.scenes : []);
+      return {
+        timeline: buildSceneTimeline(Array.isArray(props.scenes) ? props.scenes : []),
+        cueSheet,
+      };
     } catch (err) {
       if (preserveFailedDir) {
         this.logger.warn(
@@ -2277,9 +2257,10 @@ export class RemotionRenderService implements OnModuleInit {
     publicTaskDir: string,
     publicTaskRel: string,
     signal?: AbortSignal,
-  ): Promise<Record<string, any>> {
+  ): Promise<{ props: Record<string, any>; cueSheet: AudioCueSheet }> {
     const props = JSON.parse(JSON.stringify(manifest.props || {}));
     const scenes = Array.isArray(props.scenes) ? props.scenes : [];
+    const speechFrames: number[] = new Array(scenes.length).fill(0);
 
     let audioCount = 0;
     let cueCount = 0;
@@ -2316,9 +2297,6 @@ export class RemotionRenderService implements OnModuleInit {
 
       const hash = createHash('sha1').update(`${index}:${narration}`).digest('hex').slice(0, 12);
       const filename = `narration-${index + 1}-${hash}.mp3`;
-      await fs.writeFile(path.join(publicTaskDir, filename), audio.buffer);
-
-      scene.audioSrc = `${publicTaskRel}/${filename}`;
 
       // 字幕逐字时间轴：把 TTS 词边界映射成"每个字在第几帧点亮"。
       // 对齐失败（覆盖率 <60%）时不下发 subtitlePages，模板自动回退到按字数估算。
@@ -2327,18 +2305,78 @@ export class RemotionRenderService implements OnModuleInit {
         sceneFrames: audio.durationFrames,
       });
 
+      // 字幕停留：每屏要停够"孩子能读完"的时间，差的时长靠页与页之间插静音补。
+      // 拼接失败时整条退回原始时间轴——绝不能下发一份假设音频已经变长的字幕。
+      let narrationBuffer = audio.buffer;
+      let wordBoundaries = audio.wordBoundaries;
+      let audioFrames = audio.durationFrames;
+      let holdPlan: SubtitleHoldPlan | null = null;
+      let spliced = false;
+      if (cues && this.subtitleHoldEnabled()) {
+        const plan = planSubtitleHolds({
+          pages: cues.pages,
+          words: cues.words,
+          boundaries: audio.wordBoundaries,
+          fps: 30,
+          durationFrames: audio.durationFrames,
+        });
+        if (plan.cuts.length > 0) {
+          try {
+            narrationBuffer = await spliceNarrationSilence(audio.buffer, plan.cuts, {
+              fps: 30,
+              workDir: publicTaskDir,
+              signal,
+            });
+            wordBoundaries = plan.boundaries;
+            holdPlan = plan;
+            spliced = true;
+          } catch (error: any) {
+            this.logger.warn(
+              `[renderGeneratedComposition] taskId=${taskId} subtitleHold scene="${scene?.title || index + 1}" splice failed — 保留原始时间轴: ${error?.message || error}`,
+            );
+          }
+        } else if (plan.tailFrames > 0 || plan.unsafeBoundaries.length > 0) {
+          holdPlan = plan;
+        }
+      }
+
+      await fs.writeFile(path.join(publicTaskDir, filename), narrationBuffer);
+      if (spliced) {
+        // 拼过静音的时长必须量真实文件：MP3 头估算对"多了一段静音"的音频不再可靠。
+        const probedSec = await this.probeAudioDurationSec(path.join(publicTaskDir, filename));
+        audioFrames = probedSec
+          ? Math.max(6 * 30, Math.ceil(probedSec * 30) + Math.ceil(0.3 * 30) + Math.ceil(0.5 * 30))
+          : this.parseMp3DurationFrames(narrationBuffer);
+      }
+      speechFrames[index] = audioFrames;
+      scene.audioSrc = `${publicTaskRel}/${filename}`;
+
       // 时长：拿到时间轴后以语音为准（语音 + 0.3s 入画 + 0.5s 收尾，且不低于 6s）。
       // 旧口径是 max(分镜估算, 语音)，估算偏长就在句末留下"念完了字幕不动"的死等。
       // 拿不到时间戳时不动时长——那时字幕还在按整屏估算铺满，画面提前切走会更错。
-      scene.durationFrames = cues
-        ? Math.max(90, audio.durationFrames)
-        : Math.max(Number(scene.durationFrames) || 0, audio.durationFrames);
+      const baseDuration = cues
+        ? Math.max(90, audioFrames)
+        : Math.max(Number(scene.durationFrames) || 0, audioFrames);
+      scene.durationFrames = holdPlan
+        ? Math.max(baseDuration, holdPlan.minDurationFrames)
+        : baseDuration;
 
       if (cues) {
-        scene.subtitlePages = cues.pages;
+        const subtitlePages = holdPlan ? holdPlan.pages : cues.pages;
+        scene.subtitlePages = subtitlePages;
         cueCount += 1;
         shiftSum += cues.shiftFrames.avg;
         shiftMax = Math.max(shiftMax, cues.shiftFrames.max);
+
+        if (holdPlan) {
+          const inserted = holdPlan.cuts.reduce((sum, cut) => sum + cut.gapFrames, 0);
+          this.logger.log(
+            `[renderGeneratedComposition] taskId=${taskId} subtitleHold scene="${scene?.title || index + 1}" cuts=${holdPlan.cuts.length} inserted=${inserted}f (${(inserted / 30).toFixed(2)}s) tail=${holdPlan.tailFrames}f duration=${scene.durationFrames}` +
+              (holdPlan.unsafeBoundaries.length > 0
+                ? ` unsafeBoundaries=${holdPlan.unsafeBoundaries.join('/')}（页边界落在词内且挪不动，未插静音）`
+                : ''),
+          );
+        }
 
         // 语义动作锚点：让"水汽上升""云越积越厚"只在旁白讲到它的那一段发生。
         // 只在有词边界时才有锚点，命中不了（旁白没念到该节点）就整条不下发，
@@ -2351,11 +2389,11 @@ export class RemotionRenderService implements OnModuleInit {
             }>)
           : [];
         if (graphNodes.length > 0) {
-          const anchors = buildActionAnchors(graphNodes, cues.pages, {
+          const anchors = buildActionAnchors(graphNodes, subtitlePages, {
             durationFrames: scene.durationFrames,
             // 词边界：单字标签（云/风/雨）靠它判断"这个字有没有独立成词"，
-            // 否则「水」会被「水果」里的那个字骗到
-            boundaries: audio.wordBoundaries,
+            // 否则「水」会被「水果」里的那个字骗到。插过静音时必须用位移后的边界。
+            boundaries: wordBoundaries,
             fps: 30,
           });
           const anchorStats = summarizeActionAnchors(graphNodes, anchors);
@@ -2397,7 +2435,7 @@ export class RemotionRenderService implements OnModuleInit {
           const retimed = beatFramesFromSpeech(
             beats,
             String(scene.narration || ''),
-            audio.wordBoundaries,
+            wordBoundaries,
             {
               sceneFrames: scene.durationFrames,
             },
@@ -2461,7 +2499,19 @@ export class RemotionRenderService implements OnModuleInit {
           ` (${((anchorCovered / anchorTotal) * 100).toFixed(0)}%, rest fall back to storyProgress)`,
       );
     }
-    return props;
+    // cue 表由"渲染用的这份 props"派生：拍与锚点刚刚按词边界重定时过，
+    // 任何提前算好的时间轴都会和成片错位。
+    const cueSheet = buildAudioCueSheet(props, { fps: 30, speechFrames });
+    return { props, cueSheet };
+  }
+
+  /**
+   * 字幕停留开关。默认开：每屏停够"孩子能读完"的时间是内容质量本身的要求，
+   * 不只是为了让门禁通过；关掉（SUBTITLE_HOLD=off）则回到"念到哪儿字幕跟到哪儿、
+   * 不够读也照切"的旧行为。
+   */
+  private subtitleHoldEnabled(): boolean {
+    return String(process.env.SUBTITLE_HOLD ?? 'on').trim().toLowerCase() !== 'off';
   }
 
   /** TTS + 时长 + 词边界。dynamic-remotion 与 agent-remotion 共用同一条配音路径。 */

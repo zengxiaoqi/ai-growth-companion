@@ -482,7 +482,7 @@ ${this.outputModuleSchemaBlock(args.domain)}
   },
   "visualStory": {
     "style": "string",
-    "scenes": [{"scene":"string","imagePrompt":"string","narration":"string","onScreenText":"string","durationSec":12,"setting":{"timeOfDay":"day|dusk|night (optional)"},"animationTemplate":"template-id (optional, from the template list above)","templateReason":"optional narration fragment","animationParams":{},"track":{"cells":["string"],"runner":"string","quote":"string"},"props":[{"name":"水桶","place":"floor|on|in","anchor":"承载道具 id (place=on/in)","affords":"surface|container|canopy|page|@sky","heightRatio":0.22,"count":3,"parts":5,"state":{"kind":"split|open|empty|full","contents":"string"}}]}]
+    "scenes": [{"scene":"string","imagePrompt":"string","narration":"string","onScreenText":"string","durationSec":12,"setting":{"timeOfDay":"day|dusk|night","venue":"playground|meadow|riverside|forest|classroom"},"animationTemplate":"template-id (optional, from the template list above)","templateReason":"optional narration fragment","animationParams":{},"track":{"cells":["string"],"runner":"string","quote":"string"},"props":[{"name":"水桶","place":"floor|on|in","anchor":"承载道具 id (place=on/in)","affords":"surface|container|canopy|page|@sky","heightRatio":0.22,"count":3,"parts":5,"state":{"kind":"split|open|empty|full","contents":"string"}}]}]
   },
   "videoLesson": {
     "title": "string",
@@ -529,7 +529,7 @@ ${this.outputModuleSchemaBlock(args.domain)}
       '  - narration: 30-80 Chinese characters, 2-3 complete sentences, warm teacher-child conversational tone',
       '  - onScreenText: 4-12 Chinese characters, the key phrase shown on screen (NEVER empty)',
       '  - durationSec: 8-18 seconds',
-      '  - setting: optional {"timeOfDay"} when the scene is dusk/night; omitted means day',
+      '  - setting: {"timeOfDay":"day|dusk|night","venue":"playground|meadow|riverside|forest|classroom"} — venue is the place the narration describes and the renderer uses it as fact; omit venue only when the scene has no place, and never use night as a venue',
       '  - animationTemplate: chosen from template list below',
       '  - templateReason: only when a native knowledge template is chosen — one exact fragment (>=4 chars) of this scene\'s narration that names what the template draws',
       '  - animationParams: appropriate parameters for the chosen template',

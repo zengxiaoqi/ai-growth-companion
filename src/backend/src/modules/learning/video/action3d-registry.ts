@@ -180,6 +180,8 @@ export const PUPPET_DEFAULTS: Record<PuppetMotion, PuppetDefaults> = {
   climb: { start: [-0.6, 0.66, 0], end: [-0.6, 1.5, 0], steps: 4 },
   /** 托举：没有位移参数——站位由渲染层按"这一幕有两个人"排（见 world.duoStations） */
   hold: {},
+  /** 合抬：与 hold 同一站位；高低轨迹在姿态函数里（pose.ts liftPose） */
+  lift: {},
   // 数据式动作（motion-clips.ts）：没有世界轨迹，姿态全在关键帧里，
   // 所以这里只需要"存在"，不需要给坐标。
   wave: {},
@@ -244,6 +246,8 @@ export const PUPPET_MOTION_FRAMES: Record<PuppetMotion, number> = {
    * 单独一幕的时长永远由旁白决定，不会用到这里。
    */
   hold: 90,
+  /** 合抬是一次"俯身→举起"的事件，不是持续状态；串演时给足 90 帧 */
+  lift: 90,
 };
 
 /** 单段最短帧数：再短就看不出是一个动作，只剩关节抖动 */

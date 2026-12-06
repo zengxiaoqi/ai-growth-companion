@@ -5,7 +5,10 @@ import { ThreeActionStage, type ThreeStageScene } from "../three/ThreeActionStag
  * 预览壳：复刻课程分镜的背景（天空 + 草地 + 标题条），
  * 这样抽帧看到的就是真实出片里的样子，而不是透明底。
  */
-export const ThreeStagePreview: React.FC<{ scene: ThreeStageScene }> = ({ scene }) => {
+export const ThreeStagePreview: React.FC<{ scene: ThreeStageScene; world?: unknown }> = ({
+  scene,
+  world,
+}) => {
   const frame = useCurrentFrame();
   return (
     <AbsoluteFill style={{ backgroundColor: "#f7fff9" }}>
@@ -37,7 +40,7 @@ export const ThreeStagePreview: React.FC<{ scene: ThreeStageScene }> = ({ scene 
           {scene.motion === "slide" ? "小熊滑滑梯" : "小熊拍球"}
         </div>
       </div>
-      <ThreeActionStage scene={scene} frame={frame} />
+      <ThreeActionStage scene={scene} frame={frame} world={world} />
       <div
         style={{
           position: "absolute",

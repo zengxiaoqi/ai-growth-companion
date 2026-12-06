@@ -24,6 +24,8 @@ import {
   normalizePropName,
 } from './prop-contract';
 import { capabilityOf } from './stage-pure/contract-capabilities';
+import { VENUE_IDS } from './stage-pure/venue-ids';
+import { isVenueId } from './scene-venue';
 import type {
   ContractPlace,
   ContractStateKind,
@@ -32,7 +34,7 @@ import type {
 } from './stage-pure/contract-capabilities';
 import { ACTOR_INSTANCE_MAX, isEnsembleVerb } from './scene-interaction';
 
-export type SceneSetting = { timeOfDay: TimeOfDay };
+export type SceneSetting = { timeOfDay: TimeOfDay; venue?: string };
 
 export type ActionTrackContract = {
   cells: string[];
@@ -64,13 +66,25 @@ export function isTimeOfDay(value: unknown): value is TimeOfDay {
 function normalizeSetting(raw: unknown, problems: ContractProblem[]): SceneSetting | undefined {
   if (raw === undefined || raw === null || raw === '') return undefined;
   const record = asRecord(raw);
+  // 场地声明先于时段校验：两者独立，场地写坏了不该顺带吞掉 timeOfDay 的诊断
+  let venue: string | undefined;
+  const rawVenue = textOf(record?.venue ?? record?.place).toLowerCase();
+  if (rawVenue) {
+    if (isVenueId(rawVenue)) venue = rawVenue;
+    else {
+      problems.push({
+        code: 'setting-invalid-venue',
+        detail: `venue "${rawVenue}" is not one of [${VENUE_IDS.join(', ')}]`,
+      });
+    }
+  }
   const tod = textOf(typeof raw === 'string' ? raw : record?.timeOfDay ?? record?.time ?? record?.tod).toLowerCase();
   if (!tod) return undefined;
   if (!isTimeOfDay(tod)) {
     problems.push({ code: 'setting-invalid', detail: `timeOfDay "${tod}" is not day/dusk/night` });
     return undefined;
   }
-  return { timeOfDay: tod };
+  return { timeOfDay: tod, ...(venue ? { venue } : {}) };
 }
 
 function normalizeIndexList(raw: unknown, cellCount: number): number[] | undefined {

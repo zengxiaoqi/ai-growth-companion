@@ -75,7 +75,7 @@ export type GeneratedScene = {
    * 逐字时间轴：由后端用 TTS 词边界算好（每屏的 token 与"第几帧点亮"，场景内相对帧）。
    * 有它就按真实发音点亮；没有就回退按屏长均分估算（旧行为）。
    */
-  subtitlePages?: { tokens: string[]; starts: number[] }[];
+  subtitlePages?: { tokens: string[]; starts: number[]; displayStart?: number }[];
   /**
    * 语义动作的时间窗：节点 id → { start, end }（场景内相对帧）。
    * 后端按"这个名字在第几帧被念到、那句话到哪帧说完"算好，让"水汽上升"只在
@@ -867,10 +867,16 @@ const SubtitleTrack: React.FC<{ scene: GeneratedScene; duration: number }> = ({ 
   const pageCount = Math.max(1, useTimed ? timed.length : fallbackPages.length);
   const perPage = Math.max(1, duration / pageCount);
 
-  // 每屏起帧：timed 用第一个字的真实发音帧提前 SUB_PRE_ROLL 帧露出，
+  // 每屏起帧：后端下发了 displayStart 就直接用（页间插过静音时，"提前几帧露出"
+  // 已经不成立）；没有就按第一个字的真实发音帧提前 SUB_PRE_ROLL 帧露出，
   // 让下一句先以暗字出现（观众能预读），也让换页不卡在"字已经念出来才出现"。
   const pageStarts: number[] = [];
   for (let i = 0; i < pageCount; i += 1) {
+    const explicit = useTimed ? timed[i].displayStart : undefined;
+    if (typeof explicit === "number" && Number.isFinite(explicit) && (i === 0 || Math.round(explicit) >= pageStarts[i - 1])) {
+      pageStarts.push(Math.max(0, Math.round(explicit)));
+      continue;
+    }
     if (i === 0) {
       pageStarts.push(0);
       continue;

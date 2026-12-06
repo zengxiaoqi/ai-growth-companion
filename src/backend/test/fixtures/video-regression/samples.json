@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "description": "真实出片回归样片：使用 seeder 自带的五类课程，覆盖语言/数学/科学/社会/艺术。运行前需启动后端与 Remotion 依赖；Blender 样片需额外启动 worker 并准备 content 51。",
+  "defaults": {
+    "childId": 2,
+    "engine": "auto",
+    "timeoutMs": 900000,
+    "video": {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "videoCodec": "h264",
+      "audioCodec": "aac",
+      "sampleRate": 48000,
+      "channels": 2
+    }
+  },
+  "samples": [
+    {
+      "id": "language-colors",
+      "contentId": 1,
+      "title": "颜色宝宝",
+      "domain": "language",
+      "engine": "auto",
+      "durationSec": [70, 110],
+      "minBytes": 2000000,
+      "expectActualEngine": ["remotion", "dynamic-remotion"],
+      "notes": "seeder 自带第 1 课，8 个 watch 场景"
+    },
+    {
+      "id": "math-counting",
+      "contentId": 2,
+      "title": "数数1-5",
+      "domain": "math",
+      "engine": "auto",
+      "durationSec": [60, 95],
+      "minBytes": 2000000,
+      "expectActualEngine": ["remotion", "dynamic-remotion"],
+      "notes": "seeder 自带第 2 课，8 个 watch 场景"
+    },
+    {
+      "id": "science-water",
+      "contentId": 12,
+      "title": "水的世界",
+      "domain": "science",
+      "engine": "auto",
+      "durationSec": [45, 80],
+      "minBytes": 2000000,
+      "expectActualEngine": ["remotion", "dynamic-remotion"],
+      "notes": "seeder 自带第 12 课，6 个 watch 场景"
+    },
+    {
+      "id": "social-emotions",
+      "contentId": 16,
+      "title": "开心与难过",
+      "domain": "social",
+      "engine": "auto",
+      "durationSec": [40, 75],
+      "minBytes": 2000000,
+      "expectActualEngine": ["remotion", "dynamic-remotion"],
+      "notes": "seeder 自带第 16 课"
+    },
+    {
+      "id": "art-rhythm",
+      "contentId": 14,
+      "title": "节奏游戏",
+      "domain": "art",
+      "engine": "auto",
+      "durationSec": [30, 60],
+      "minBytes": 2000000,
+      "expectActualEngine": ["remotion", "dynamic-remotion"],
+      "notes": "seeder 自带第 14 课"
+    },
+    {
+      "id": "science-plant-blender",
+      "contentId": 51,
+      "title": "植物生长（E2E Blender 植物模板）",
+      "domain": "science",
+      "engine": "blender-3d",
+      "durationSec": [15, 30],
+      "minBytes": 1000000,
+      "expectActualEngine": ["blender-3d"],
+      "optional": true,
+      "requires": ["blender-worker"],
+      "notes": "混合场景样片；content 51 由 E2E fixture 写入，默认运行会跳过，传 --include-optional 才执行"
+    }
+  ]
+}

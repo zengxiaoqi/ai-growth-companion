@@ -3134,6 +3134,9 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       this.throwIfAborted(task);
       const buffer = await fs.readFile(outputPath);
       await this.updateTaskAttempt(task, { actualEngine: BLENDER_ENGINE });
+      evidence.sceneSources = this.buildSceneSourceEvidence(plan, slides);
+      evidence.composed = true;
+      await this.persistBlenderEvidence(task, evidence);
 
       if (this.visualQa?.isConfigured && this.qaGateMode() !== 'off') {
         await this.updateTaskAttempt(task, { stage: 'qa', progress: 96 });
@@ -3327,6 +3330,39 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         `[blender] taskId=${task.id} failed to persist evidence: ${error?.message || error}`,
       );
     }
+  }
+
+  /**
+   * 汇总最终 slides 的真实出图来源。blenderFrames 只有在 worker 成功并
+   * stage 之后才会挂到 slide 上，所以这里记录的是成片实际来源，而不是计划。
+   */
+  private buildSceneSourceEvidence(
+    plan: BlenderScenePlan,
+    slides: Array<Record<string, any>>,
+  ): Array<Record<string, any>> {
+    return plan.decisions.map((decision) => {
+      const slide = slides[decision.sceneIndex] || {};
+      const blenderFrames = slide?.blenderFrames || null;
+      const source = blenderFrames ? 'blender-3d' : 'remotion';
+      return {
+        sceneId: decision.sceneId,
+        sceneIndex: decision.sceneIndex,
+        plannedSource: decision.source,
+        source,
+        reason: decision.reason,
+        ...(typeof slide?.title === 'string' && slide.title ? { title: slide.title } : {}),
+        ...(source === 'blender-3d' && decision.source === 'blender'
+          ? {
+              templateId: decision.templateId,
+              jobId: blenderFrames.jobId,
+              frameCount: blenderFrames.frameCount,
+            }
+          : {}),
+        ...(Number.isFinite(Number(slide?.durationFrames)) && Number(slide.durationFrames) > 0
+          ? { durationFrames: Math.round(Number(slide.durationFrames)) }
+          : {}),
+      };
+    });
   }
 
   private async generateByRemotion(

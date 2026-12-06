@@ -212,6 +212,56 @@ describe('LessonVideoQueueService blender failure semantics', () => {
     expect(plan.blenderScenes[0].templateId).toBe('plant-growth');
   });
 
+  it('records the actual renderer source of every composed scene', () => {
+    const service = makeService();
+    const plan = new BlenderEligibilityPlanner().plan({
+      scenes: [
+        {
+          id: 'scene-1',
+          durationSec: 4,
+          interaction: {
+            verb: 'grow',
+            action3d: { motion: 'grow', actorId: 'plant', propId: 'pot' },
+          },
+        },
+        { id: 'scene-2', durationSec: 4 },
+      ],
+    });
+    const slides = [
+      {
+        title: '植物生长',
+        durationFrames: 120,
+        blenderFrames: {
+          jobId: 't7-a1-test-s1',
+          templateId: 'plant-growth',
+          frameCount: 60,
+        },
+      },
+      { title: '生长回顾', durationFrames: 90 },
+    ];
+
+    const tags = (service as any).buildSceneSourceEvidence(plan, slides);
+
+    expect(tags).toHaveLength(2);
+    expect(tags[0]).toMatchObject({
+      sceneId: 'scene-1',
+      sceneIndex: 0,
+      plannedSource: 'blender',
+      source: 'blender-3d',
+      templateId: 'plant-growth',
+      jobId: 't7-a1-test-s1',
+      frameCount: 60,
+      durationFrames: 120,
+    });
+    expect(tags[1]).toMatchObject({
+      sceneId: 'scene-2',
+      sceneIndex: 1,
+      plannedSource: 'remotion',
+      source: 'remotion',
+      durationFrames: 90,
+    });
+  });
+
   it('adds blender dimensions only to blender cache keys', async () => {
     const service = makeService();
     const content = { id: 1, updatedAt: '2026-12-06T00:00:00.000Z' } as any;

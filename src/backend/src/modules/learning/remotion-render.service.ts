@@ -54,6 +54,8 @@ type TeachingSlide = OriginalTeachingSlide & {
   whiteboardAsset?: string;
   whiteboard?: ResolvedWhiteboardConfig;
   transitionIn?: 'fade' | 'slide-left' | 'slide-right' | 'zoom';
+  /** 本幕最终由哪个渲染器出图；混合成片用于审计与证据 */
+  renderSource?: 'blender-3d' | 'remotion';
 };
 type TeachingSlideItem = NonNullable<OriginalTeachingSlide['items']>[number];
 
@@ -593,7 +595,13 @@ export class RemotionRenderService implements OnModuleInit {
       }
     }
 
-    const slides = scenes.map((scene, index) => this.buildSlideFromScene(scene, index, domain));
+    const slides = scenes.map((scene, index) => {
+      const slide = this.buildSlideFromScene(scene, index, domain);
+      const source = plan.blenderScenes.some((decision) => decision.sceneIndex === index)
+        ? 'blender-3d'
+        : 'remotion';
+      return { ...slide, renderSource: source } as TeachingSlide;
+    });
     const videoData: TeachingVideoData = {
       title: this.toText(
         payload.videoLesson?.title,

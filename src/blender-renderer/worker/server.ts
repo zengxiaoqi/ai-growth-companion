@@ -23,6 +23,7 @@ const TEMPLATES_DIR = path.join(WORKER_ROOT, 'templates');
 const TEMPLATE_FILES: Record<string, string> = {
   'bear-slide': 'bear-slide.blend',
   'bear-dribble': 'bear-dribble.blend',
+  'plant-growth': 'plant-growth.blend',
 };
 
 const HOST = (process.env.BLENDER_WORKER_HOST || '127.0.0.1').trim();

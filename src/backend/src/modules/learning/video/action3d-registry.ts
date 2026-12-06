@@ -90,7 +90,7 @@ export function resolveActorRig(actorId: string | undefined): ProceduralActorRig
  *  - `MOTION_PROP`：每个三维动作需要哪个 mesh。
  * 二维道具不在这两个表里，它们由分镜声明 + asset-gen 现画（docs/lesson-video-prop-protocol.md）。
  */
-export const PROP_MESHES = ['slide', 'ball'] as const;
+export const PROP_MESHES = ['slide', 'ball', 'pot'] as const;
 export type PropMesh = (typeof PROP_MESHES)[number];
 
 /** 三维动作与它必须配的道具（滑梯只能配 slide，球只能配 dribble）；契约层是唯一来源 */
@@ -142,6 +142,12 @@ export const MOTION_DEFAULTS: Record<Action3DMotion, MotionDefaults> = {
     // 这样熊掌在最高点正好搭在球顶，接触关系成立（见 ThreeActionStage 的手部 IK）
     bounce: { periodFrames: 18, height: 0.62 },
     ballRestY: 0.27,
+  },
+  grow: {
+    // 植物生长没有位移；时长由这一幕的旁白决定，默认给足发芽到开花。
+    durationFrames: 120,
+    start: [0, 0, 0],
+    end: [0, 0, 0],
   },
 };
 
@@ -331,6 +337,8 @@ export interface ResolvedAction3D {
   durationFrames: number;
   /** 接触帧（相对场景起点）。slide 是落地点，dribble 是第一次拍球 */
   contactFrame: number;
+  /** 植物生长是否开花；仅 grow 使用 */
+  grow?: { bloom?: boolean };
 }
 
 function clampVec3(value: Vec3 | undefined, fallback: Vec3): Vec3 {
@@ -370,6 +378,7 @@ export function resolveAction3D(
   const start = clampVec3(raw?.start, defaults.start);
   const end = clampVec3(raw?.end, defaults.end);
   const bounce = motion === 'dribble' ? raw?.bounce || defaults.bounce : undefined;
+  const grow = motion === 'grow' ? raw?.grow : undefined;
 
   return {
     renderer: raw?.renderer === '3d-glb' ? '3d-glb' : '3d-procedural',
@@ -380,6 +389,7 @@ export function resolveAction3D(
     start,
     end,
     ...(bounce ? { bounce } : {}),
+    ...(grow ? { grow } : {}),
     ...(defaults.ballRestY ? { ballRestY: defaults.ballRestY } : {}),
     durationFrames,
     // 滑梯的"接触"是落地那一帧；拍球是周期起点（球在手下方、掌球同一帧）
@@ -387,7 +397,10 @@ export function resolveAction3D(
   };
 }
 
-/** 3D 舞台只支持这两个动作；渲染层用它做一次最终闸门 */
-export function isSupportedMotion(value: unknown): value is Action3DMotion {
-  return (value === 'slide' || value === 'dribble');
+/**
+ * WebGL 三维舞台（ThreeActionStage）只支持这两个动作；grow 是 Blender-only
+ * 模板动作，不能把它放进来，否则 2D 分支会拿拍球姿态去演植物。
+ */
+export function isSupportedMotion(value: unknown): value is 'slide' | 'dribble' {
+  return value === 'slide' || value === 'dribble';
 }

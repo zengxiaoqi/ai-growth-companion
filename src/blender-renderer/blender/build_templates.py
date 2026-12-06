@@ -25,10 +25,12 @@ from motion import dribble_bounds  # noqa: E402
 from scene_registry import TEMPLATES, default_action, default_job  # noqa: E402
 from stage import (  # noqa: E402
     LADDER,
+    PLANT,
     SLIDE,
     SPEC,
     framing_for,
     ladder_rung_ys,
+    plant_bounds,
     slide_bounds,
     slide_deck_angle,
     slide_ladder_x,
@@ -280,6 +282,86 @@ def build_ball():
     return parts
 
 
+def build_plant():
+    """Terracotta pot plus a fully modelled sprout, leaves and flower.
+
+    Animated parts are unit geometry; `anim.apply_plant` scales/places them per
+    frame, so the template stores no baked "final pose" that could drift from
+    the motion sampler.
+    """
+    pot_mat = material("PlantPot", "#d2764f", 0.82)
+    rim_mat = material("PlantPotRim", "#b95f3e", 0.75)
+    soil_mat = material("PlantSoil", "#4d3226", 0.95)
+    stem_mat = material("PlantStem", "#4f9d4f", 0.88)
+    leaf_a = material("PlantLeafA", "#63b85c", 0.9)
+    leaf_b = material("PlantLeafB", "#4f9f4a", 0.88)
+    seed_mat = material("PlantSeed", "#6b4a2f", 0.7)
+    bud_mat = material("PlantBud", "#8bc34a", 0.85)
+    petal_a = material("PlantPetalA", "#ff8fb3", 0.8)
+    petal_b = material("PlantPetalB", "#ffb3cc", 0.8)
+    center_mat = material("PlantFlowerCenter", "#ffd35c", 0.65)
+
+    bpy.ops.mesh.primitive_cone_add(
+        vertices=40,
+        radius1=PLANT["pot_radius"] * 0.82,
+        radius2=PLANT["pot_top_radius"],
+        depth=PLANT["pot_height"],
+        location=(0.0, 0.0, PLANT["pot_height"] * 0.5),
+    )
+    pot = bpy.context.object
+    pot.name = "Plant_Pot"
+    shade_smooth(pot)
+    pot.data.materials.append(pot_mat)
+    add_torus("Plant_PotRim", PLANT["pot_top_radius"], 0.06, (0.0, 0.0, PLANT["pot_height"]), mat=rim_mat)
+    add_cylinder("Plant_Soil", PLANT["soil_radius"], 0.06, (0.0, 0.0, PLANT["soil_y"]), mat=soil_mat)
+
+    parts = {}
+    segments = PLANT["stem_segments"]
+    for index in range(segments):
+        parts[f"stem{index}"] = add_cylinder(
+            f"Plant_Stem_{index}",
+            PLANT["stem_radius"],
+            1.0,
+            (0.0, 0.0, PLANT["stem_base_y"]),
+            mat=stem_mat,
+            vertices=18,
+        )
+    for index in range(len(PLANT["leaf_nodes"])):
+        leaf = add_sphere(
+            f"Plant_Leaf_{index}",
+            1.0,
+            (0.0, 0.0, 0.0),
+            (1.0, 1.0, 1.0),
+            leaf_a if index % 2 == 0 else leaf_b,
+            24,
+            12,
+        )
+        parts[f"leaf{index}"] = leaf
+    parts["seed"] = add_sphere("Plant_Seed", 0.08, (0.0, 0.0, 0.0), (1, 1, 1), seed_mat, 16, 10)
+    parts["bud"] = add_sphere("Plant_Bud", 0.16, (0.0, 0.0, 0.0), (1, 1, 1), bud_mat, 20, 12)
+    parts["flowerCenter"] = add_sphere(
+        "Plant_FlowerCenter",
+        PLANT["flower_center_r"],
+        (0.0, 0.0, 0.0),
+        (1, 1, 1),
+        center_mat,
+        24,
+        14,
+    )
+    for index in range(PLANT["petal_count"]):
+        petal = add_sphere(
+            f"Plant_Petal_{index}",
+            1.0,
+            (0.0, 0.0, 0.0),
+            (1.0, 1.0, 1.0),
+            petal_a if index % 2 == 0 else petal_b,
+            20,
+            10,
+        )
+        parts[f"petal{index}"] = petal
+    return parts
+
+
 def build_environment():
     ground_mat = material("Grass", "#7fce74", 0.95)
     bpy.ops.mesh.primitive_plane_add(size=200, location=(0, 0, 0))
@@ -397,17 +479,26 @@ def build_template(template_id, out_dir):
     start = action["params"].get("start")
     end = action["params"].get("end")
 
-    parts = build_bear()
-    if template_id == "bear-slide":
-        build_slide(start, end)
-        bounds = slide_bounds(start, end, 1.0)
-        shot = "wide"
-    else:
-        parts["ball"] = build_ball()
-        bounds = dribble_bounds(action["params"].get("bounce"), action["params"].get("ballRestY"), job["output"]["durationFrames"], 1.0)
+    if template_id == "plant-growth":
+        parts = build_plant()
+        build_environment()
+        bounds = plant_bounds()
         shot = "medium"
-    build_environment()
-    framing = framing_for(bounds, 0.66 + SPEC["head_y"] + SPEC["head_r"], shot)
+        subject_height = bounds["maxY"]
+    else:
+        parts = build_bear()
+        if template_id == "bear-slide":
+            build_slide(start, end)
+            bounds = slide_bounds(start, end, 1.0)
+            shot = "wide"
+        else:
+            parts["ball"] = build_ball()
+            bounds = dribble_bounds(action["params"].get("bounce"), action["params"].get("ballRestY"), job["output"]["durationFrames"], 1.0)
+            shot = "medium"
+        build_environment()
+        subject_height = 0.66 + SPEC["head_y"] + SPEC["head_r"]
+
+    framing = framing_for(bounds, subject_height, shot)
     setup_camera(scene, framing)
     setup_render(scene)
 
@@ -431,7 +522,13 @@ def main():
     out_dir = "templates"
     if "--out-dir" in argv:
         out_dir = argv[argv.index("--out-dir") + 1]
-    for template_id in TEMPLATES:
+    template_ids = list(TEMPLATES)
+    if "--template" in argv:
+        requested = argv[argv.index("--template") + 1]
+        if requested not in TEMPLATES:
+            raise SystemExit(f"unknown template: {requested}")
+        template_ids = [requested]
+    for template_id in template_ids:
         build_template(template_id, out_dir)
 
 

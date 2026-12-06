@@ -28,7 +28,7 @@ sys.path.insert(0, SCRIPT_DIR)
 from anim import bake_action  # noqa: E402
 from motion import dribble_bounds  # noqa: E402
 from scene_registry import TEMPLATES, resolve_action, validate_job  # noqa: E402
-from stage import SPEC, framing_for, slide_bounds  # noqa: E402
+from stage import PLANT, SPEC, framing_for, plant_bounds, slide_bounds  # noqa: E402
 
 ENGINE_MAP = {"cycles": "CYCLES", "eevee": "BLENDER_EEVEE_NEXT"}
 
@@ -93,10 +93,16 @@ def apply_camera(scene, action, duration_frames: int) -> None:
     if action["kind"] == "slide":
         bounds = slide_bounds(params["start"], params["end"], 1.0)
         shot = "wide"
-    else:
+        subject_height = SPEC["stand_hip_y"] + SPEC["head_y"] + SPEC["head_r"]
+    elif action["kind"] == "dribble":
         bounds = dribble_bounds(params.get("bounce"), params.get("ballRestY", 0.27), duration_frames, 1.0)
         shot = "medium"
-    framing = framing_for(bounds, SPEC["stand_hip_y"] + SPEC["head_y"] + SPEC["head_r"], shot)
+        subject_height = SPEC["stand_hip_y"] + SPEC["head_y"] + SPEC["head_r"]
+    else:
+        bounds = plant_bounds()
+        shot = "medium"
+        subject_height = bounds["maxY"]
+    framing = framing_for(bounds, subject_height, shot)
     camera = scene.camera
     if camera is None:
         raise RuntimeError("template has no camera")
@@ -253,45 +259,75 @@ def main():
     apply_camera(scene, action, int(job["output"]["durationFrames"]))
 
     parts = {}
-    for obj in scene.objects:
-        name = obj.name
-        if name.startswith("Bear_"):
-            key = {
-                "Bear_Torso": "torso",
-                "Bear_Belly": "belly",
-                "Bear_Head": "head",
-                "Bear_Muzzle": "muzzle",
-                "Bear_Nose": "nose",
-                "Bear_EyeL": "eyeL",
-                "Bear_EyeR": "eyeR",
-                "Bear_EarL": "earL",
-                "Bear_EarR": "earR",
-                "Bear_Tail": "tail",
-                "Bear_ArmL": "armL",
-                "Bear_ArmL_Cap": "armLCap",
-                "Bear_ArmR": "armR",
-                "Bear_ArmR_Cap": "armRCap",
-                "Bear_LegL": "legL",
-                "Bear_LegL_Cap": "legLCap",
-                "Bear_LegR": "legR",
-                "Bear_LegR_Cap": "legRCap",
-            }.get(name)
-            if key:
-                parts[key] = obj
-    missing = {"torso", "belly", "head", "muzzle", "nose", "eyeL", "eyeR", "earL", "earR", "tail"} - set(parts)
-    if missing:
-        print(f"TEMPLATE_INCOMPLETE: missing bear parts {sorted(missing)}", file=sys.stderr)
-        raise SystemExit(3)
-
-    if template_id == "bear-dribble":
-        ball = []
-        for name in ("Ball", "Ball_SeamA", "Ball_SeamB"):
+    if template_id == "plant-growth":
+        for index in range(PLANT["stem_segments"]):
+            obj = bpy.data.objects.get(f"Plant_Stem_{index}")
+            if obj is None:
+                print(f"TEMPLATE_INCOMPLETE: missing Plant_Stem_{index}", file=sys.stderr)
+                raise SystemExit(3)
+            parts[f"stem{index}"] = obj
+        for index in range(len(PLANT["leaf_nodes"])):
+            obj = bpy.data.objects.get(f"Plant_Leaf_{index}")
+            if obj is None:
+                print(f"TEMPLATE_INCOMPLETE: missing Plant_Leaf_{index}", file=sys.stderr)
+                raise SystemExit(3)
+            parts[f"leaf{index}"] = obj
+        for index in range(PLANT["petal_count"]):
+            obj = bpy.data.objects.get(f"Plant_Petal_{index}")
+            if obj is None:
+                print(f"TEMPLATE_INCOMPLETE: missing Plant_Petal_{index}", file=sys.stderr)
+                raise SystemExit(3)
+            parts[f"petal{index}"] = obj
+        for name, key in (
+            ("Plant_Seed", "seed"),
+            ("Plant_Bud", "bud"),
+            ("Plant_FlowerCenter", "flowerCenter"),
+        ):
             obj = bpy.data.objects.get(name)
             if obj is None:
                 print(f"TEMPLATE_INCOMPLETE: missing {name}", file=sys.stderr)
                 raise SystemExit(3)
-            ball.append(obj)
-        parts["ball"] = ball
+            parts[key] = obj
+    else:
+        for obj in scene.objects:
+            name = obj.name
+            if name.startswith("Bear_"):
+                key = {
+                    "Bear_Torso": "torso",
+                    "Bear_Belly": "belly",
+                    "Bear_Head": "head",
+                    "Bear_Muzzle": "muzzle",
+                    "Bear_Nose": "nose",
+                    "Bear_EyeL": "eyeL",
+                    "Bear_EyeR": "eyeR",
+                    "Bear_EarL": "earL",
+                    "Bear_EarR": "earR",
+                    "Bear_Tail": "tail",
+                    "Bear_ArmL": "armL",
+                    "Bear_ArmL_Cap": "armLCap",
+                    "Bear_ArmR": "armR",
+                    "Bear_ArmR_Cap": "armRCap",
+                    "Bear_LegL": "legL",
+                    "Bear_LegL_Cap": "legLCap",
+                    "Bear_LegR": "legR",
+                    "Bear_LegR_Cap": "legRCap",
+                }.get(name)
+                if key:
+                    parts[key] = obj
+        missing = {"torso", "belly", "head", "muzzle", "nose", "eyeL", "eyeR", "earL", "earR", "tail"} - set(parts)
+        if missing:
+            print(f"TEMPLATE_INCOMPLETE: missing bear parts {sorted(missing)}", file=sys.stderr)
+            raise SystemExit(3)
+
+        if template_id == "bear-dribble":
+            ball = []
+            for name in ("Ball", "Ball_SeamA", "Ball_SeamB"):
+                obj = bpy.data.objects.get(name)
+                if obj is None:
+                    print(f"TEMPLATE_INCOMPLETE: missing {name}", file=sys.stderr)
+                    raise SystemExit(3)
+                ball.append(obj)
+            parts["ball"] = ball
 
     bake_action(scene, template_id, parts, action)
     configure_render(scene, job, args["output_dir"])

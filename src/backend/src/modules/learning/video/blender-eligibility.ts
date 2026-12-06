@@ -70,12 +70,21 @@ function sceneDurationFrames(scene: Record<string, any>): number {
 }
 
 function templateForActorAndMotion(actorId: string, motion: string): BlenderTemplateId | null {
-  if (motion !== 'slide' && motion !== 'dribble') return null;
-  if (!SUPPORTED_ACTORS.has(actorId)) return null;
-  const templateId = motion === 'slide' ? 'bear-slide' : 'bear-dribble';
-  return (BLENDER_TEMPLATE_IDS as readonly string[]).includes(templateId)
-    ? (templateId as BlenderTemplateId)
-    : null;
+  let templateId: BlenderTemplateId;
+  if (motion === 'grow') {
+    // 植物生长是无角色模板，actorId 只用于和 action3d 契约对齐。
+    if (actorId !== 'plant') return null;
+    templateId = 'plant-growth';
+  } else if (motion === 'slide') {
+    if (!SUPPORTED_ACTORS.has(actorId)) return null;
+    templateId = 'bear-slide';
+  } else if (motion === 'dribble') {
+    if (!SUPPORTED_ACTORS.has(actorId)) return null;
+    templateId = 'bear-dribble';
+  } else {
+    return null;
+  }
+  return (BLENDER_TEMPLATE_IDS as readonly string[]).includes(templateId) ? templateId : null;
 }
 
 export class BlenderEligibilityPlanner {
@@ -119,17 +128,20 @@ export class BlenderEligibilityPlanner {
         errors.push(`scene ${index + 1}: action3d motion "${motion || 'unknown'}" is not supported by the registry`);
         return;
       }
-      if (!SUPPORTED_ACTORS.has(resolved.actorId)) {
-        errors.push(
-          `scene ${index + 1}: actor "${resolved.actorId}" has no installed Blender template (P1 supports bear)`,
-        );
-        return;
-      }
       const templateId = templateForActorAndMotion(resolved.actorId, resolved.motion);
       if (!templateId) {
-        errors.push(
-          `scene ${index + 1}: no Blender template for actor "${resolved.actorId}" motion "${resolved.motion}"`,
-        );
+        if (
+          (resolved.motion === 'slide' || resolved.motion === 'dribble') &&
+          !SUPPORTED_ACTORS.has(resolved.actorId)
+        ) {
+          errors.push(
+            `scene ${index + 1}: actor "${resolved.actorId}" has no installed Blender template (P1 supports bear)`,
+          );
+        } else {
+          errors.push(
+            `scene ${index + 1}: no Blender template for actor "${resolved.actorId}" motion "${resolved.motion}"`,
+          );
+        }
         return;
       }
 

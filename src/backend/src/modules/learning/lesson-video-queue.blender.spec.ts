@@ -1,4 +1,5 @@
 import { LessonVideoQueueService } from './lesson-video-queue.service';
+import { BlenderEligibilityPlanner } from './video/blender-eligibility';
 import { VideoBudget, VideoStageError } from './video-reliability';
 import type { VideoGenerationTask } from '../../database/entities/video-generation-task.entity';
 
@@ -159,6 +160,56 @@ describe('LessonVideoQueueService blender failure semantics', () => {
     expect(
       (service as any).isBlenderWorkerFailure(new VideoStageError('preflight_failed', 'bad')),
     ).toBe(false);
+  });
+
+  it('keeps action3d scenes intact through whiteboard normalization', () => {
+    const service = makeService();
+    delete (service as any).ensureWhiteboardPayload;
+    const payload = {
+      topic: '植物生长',
+      visualStory: {
+        scenes: [
+          {
+            scene: '种子发芽，植物长高开花',
+            narration: '把种子种进花盆，看植物发芽、长高、开花。',
+            onScreenText: '植物生长',
+            durationSec: 4,
+            interaction: {
+              verb: 'grow',
+              action3d: { motion: 'grow', actorId: 'plant', propId: 'pot' },
+              actors: [{ id: 'plant', label: '植物' }],
+              props: [{ id: 'pot', label: '花盆' }],
+            },
+          },
+          {
+            scene: '回顾植物生长过程',
+            narration: '种子发芽，长出叶子，最后开花。',
+            onScreenText: '生长过程',
+            durationSec: 4,
+            sceneGraph: {
+              relation: 'sequence',
+              nodes: [
+                { id: 'n1', label: '种子', subject: '种子', role: 'subject' },
+                { id: 'n2', label: '发芽', subject: '发芽', role: 'object' },
+              ],
+            },
+          },
+        ],
+      },
+    };
+
+    const storyboard = (service as any).buildStoryboardFromPackScenes(payload);
+    const enriched = (service as any).enrichPayloadWithStoryboard(
+      payload,
+      storyboard,
+      undefined,
+      'course-pack',
+    );
+    const plan = new BlenderEligibilityPlanner().plan(enriched.__storyboard);
+
+    expect(enriched.__storyboard.scenes[0].interaction.action3d.motion).toBe('grow');
+    expect(plan.blenderScenes).toHaveLength(1);
+    expect(plan.blenderScenes[0].templateId).toBe('plant-growth');
   });
 
   it('adds blender dimensions only to blender cache keys', async () => {

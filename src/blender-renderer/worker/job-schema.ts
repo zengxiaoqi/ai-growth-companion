@@ -39,14 +39,20 @@ const dribbleParams = z
   .strict();
 
 const actionBase = {
-  actorId: z.literal('bear'),
   startFrame: z.number().int().min(1),
   endFrame: z.number().int().min(1),
 };
 
+const growParams = z
+  .object({
+    bloom: z.boolean().optional(),
+  })
+  .strict();
+
 const slideAction = z
   .object({
     kind: z.literal('slide'),
+    actorId: z.literal('bear'),
     propId: z.literal('slide'),
     ...actionBase,
     params: slideParams.default({}),
@@ -56,13 +62,24 @@ const slideAction = z
 const dribbleAction = z
   .object({
     kind: z.literal('dribble'),
+    actorId: z.literal('bear'),
     propId: z.literal('ball'),
     ...actionBase,
     params: dribbleParams.default({}),
   })
   .strict();
 
-const action = z.discriminatedUnion('kind', [slideAction, dribbleAction]);
+const growAction = z
+  .object({
+    kind: z.literal('grow'),
+    actorId: z.literal('plant'),
+    propId: z.literal('pot'),
+    ...actionBase,
+    params: growParams.default({}),
+  })
+  .strict();
+
+const action = z.discriminatedUnion('kind', [slideAction, dribbleAction, growAction]);
 
 const output = z
   .object({
@@ -93,8 +110,9 @@ const render = z
   .strict();
 
 const TEMPLATE_ACTIONS = {
-  'bear-slide': { kind: 'slide', propId: 'slide' },
-  'bear-dribble': { kind: 'dribble', propId: 'ball' },
+  'bear-slide': { kind: 'slide', propId: 'slide', actorId: 'bear', assetSetVersion: 'bear-v1' },
+  'bear-dribble': { kind: 'dribble', propId: 'ball', actorId: 'bear', assetSetVersion: 'bear-v1' },
+  'plant-growth': { kind: 'grow', propId: 'pot', actorId: 'plant', assetSetVersion: 'plant-v1' },
 } as const;
 
 export const renderJobSchema = z
@@ -102,8 +120,8 @@ export const renderJobSchema = z
     schemaVersion: z.literal(1),
     jobId,
     sceneId: z.string().min(1).max(120),
-    templateId: z.enum(['bear-slide', 'bear-dribble']),
-    assetSetVersion: z.literal('bear-v1'),
+    templateId: z.enum(['bear-slide', 'bear-dribble', 'plant-growth']),
+    assetSetVersion: z.enum(['bear-v1', 'plant-v1']),
     action,
     output,
     render,
@@ -123,6 +141,20 @@ export const renderJobSchema = z
         code: z.ZodIssueCode.custom,
         path: ['action', 'propId'],
         message: `action.propId must be ${expected.propId} for ${job.templateId}`,
+      });
+    }
+    if (job.action.actorId !== expected.actorId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['action', 'actorId'],
+        message: `action.actorId must be ${expected.actorId} for ${job.templateId}`,
+      });
+    }
+    if (job.assetSetVersion !== expected.assetSetVersion) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['assetSetVersion'],
+        message: `assetSetVersion must be ${expected.assetSetVersion} for ${job.templateId}`,
       });
     }
     if (job.action.endFrame <= job.action.startFrame) {

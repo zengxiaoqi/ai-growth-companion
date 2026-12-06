@@ -14,10 +14,11 @@ import type { ResolvedAction3D } from './action3d-registry';
 
 export const BLENDER_JOB_SCHEMA_VERSION = 1 as const;
 export const BLENDER_ASSET_SET_VERSION = 'bear-v1' as const;
+export const BLENDER_PLANT_ASSET_SET_VERSION = 'plant-v1' as const;
 export const BLENDER_FRAME_PATTERN = 'frame-%04d.png' as const;
 export const BLENDER_PIPELINE_VERSION = 'blender-pipeline-v1' as const;
 
-export const BLENDER_TEMPLATE_IDS = ['bear-slide', 'bear-dribble'] as const;
+export const BLENDER_TEMPLATE_IDS = ['bear-slide', 'bear-dribble', 'plant-growth'] as const;
 export type BlenderTemplateId = (typeof BLENDER_TEMPLATE_IDS)[number];
 
 export const BLENDER_QUALITIES = ['draft', 'standard', 'hero'] as const;
@@ -26,7 +27,7 @@ export type BlenderQuality = (typeof BLENDER_QUALITIES)[number];
 export const BLENDER_RENDER_ENGINES = ['cycles', 'eevee'] as const;
 export type BlenderRenderEngine = (typeof BLENDER_RENDER_ENGINES)[number];
 
-export type BlenderMotion = 'slide' | 'dribble';
+export type BlenderMotion = 'slide' | 'dribble' | 'grow';
 export type BlenderVec3 = [number, number, number];
 
 export interface BlenderQualityPreset {
@@ -81,14 +82,27 @@ export interface BlenderDribbleAction {
   params: { bounce?: BlenderDribbleBounce; ballRestY?: number };
 }
 
-export type BlenderJobAction = BlenderSlideAction | BlenderDribbleAction;
+export interface BlenderGrowAction {
+  kind: 'grow';
+  actorId: 'plant';
+  propId: 'pot';
+  startFrame: number;
+  endFrame: number;
+  params: { bloom?: boolean };
+}
+
+export type BlenderJobAction = BlenderSlideAction | BlenderDribbleAction | BlenderGrowAction;
+
+export function blenderAssetSetVersion(templateId: BlenderTemplateId): string {
+  return templateId === 'plant-growth' ? BLENDER_PLANT_ASSET_SET_VERSION : BLENDER_ASSET_SET_VERSION;
+}
 
 export interface BlenderJobInput {
   schemaVersion: typeof BLENDER_JOB_SCHEMA_VERSION;
   jobId: string;
   sceneId: string;
   templateId: BlenderTemplateId;
-  assetSetVersion: typeof BLENDER_ASSET_SET_VERSION;
+  assetSetVersion: string;
   action: BlenderJobAction;
   output: BlenderJobOutput;
   render: {
@@ -255,7 +269,9 @@ function toWorkerVec3(value: unknown, fallback: BlenderVec3): BlenderVec3 {
 }
 
 export function templateForMotion(motion: BlenderMotion): BlenderTemplateId {
-  return motion === 'slide' ? 'bear-slide' : 'bear-dribble';
+  if (motion === 'slide') return 'bear-slide';
+  if (motion === 'grow') return 'plant-growth';
+  return 'bear-dribble';
 }
 
 export function resolveBlenderQuality(value: unknown): BlenderQuality {
@@ -325,12 +341,13 @@ export function buildBlenderJob(options: BlenderJobBuildOptions): BlenderJobInpu
   const height = clamp(Math.round(options.height ?? size.height), 180, 1080);
   const seed = clamp(Math.round(options.seed ?? 20261206), 0, 2147483647);
 
+  const templateId = templateForMotion(options.action.motion);
   const base = {
     schemaVersion: BLENDER_JOB_SCHEMA_VERSION,
     jobId: options.jobId,
     sceneId: options.sceneId,
-    templateId: templateForMotion(options.action.motion),
-    assetSetVersion: BLENDER_ASSET_SET_VERSION,
+    templateId,
+    assetSetVersion: blenderAssetSetVersion(templateId),
     output: {
       width,
       height,
@@ -350,7 +367,16 @@ export function buildBlenderJob(options: BlenderJobBuildOptions): BlenderJobInpu
   };
 
   let action: BlenderJobAction;
-  if (options.action.motion === 'slide') {
+  if (options.action.motion === 'grow') {
+    action = {
+      kind: 'grow',
+      actorId: 'plant',
+      propId: 'pot',
+      startFrame: 1,
+      endFrame: actionDuration,
+      params: { bloom: options.action.grow?.bloom !== false },
+    };
+  } else if (options.action.motion === 'slide') {
     action = {
       kind: 'slide',
       actorId: 'bear',
@@ -429,11 +455,13 @@ export function validateBlenderJob(value: unknown): BlenderJobValidation {
   if (typeof job.sceneId !== 'string' || job.sceneId.length < 1 || job.sceneId.length > 120) {
     issues.push('sceneId must be 1-120 characters');
   }
-  if (!(BLENDER_TEMPLATE_IDS as readonly string[]).includes(job.templateId)) {
+  const templateId = (BLENDER_TEMPLATE_IDS as readonly string[]).includes(job.templateId)
+    ? (job.templateId as BlenderTemplateId)
+    : null;
+  if (!templateId) {
     issues.push(`templateId must be one of ${BLENDER_TEMPLATE_IDS.join(', ')}`);
-  }
-  if (job.assetSetVersion !== BLENDER_ASSET_SET_VERSION) {
-    issues.push(`assetSetVersion must be ${BLENDER_ASSET_SET_VERSION}`);
+  } else if (job.assetSetVersion !== blenderAssetSetVersion(templateId)) {
+    issues.push(`assetSetVersion must be ${blenderAssetSetVersion(templateId)} for ${templateId}`);
   }
 
   const output = job.output;
@@ -498,23 +526,29 @@ export function validateBlenderJob(value: unknown): BlenderJobValidation {
   } else {
     const isSlide = action.kind === 'slide';
     const isDribble = action.kind === 'dribble';
-    if (!isSlide && !isDribble) {
-      issues.push('action.kind must be slide or dribble');
+    const isGrow = action.kind === 'grow';
+    if (!isSlide && !isDribble && !isGrow) {
+      issues.push('action.kind must be slide, dribble or grow');
     } else {
       if (!hasOnlyKeys(action, ['kind', 'actorId', 'propId', 'startFrame', 'endFrame', 'params'])) {
         issues.push('action contains unknown fields');
       }
-      const expectedProp = isSlide ? 'slide' : 'ball';
-      if (action.actorId !== 'bear') issues.push('action.actorId must be bear in P1');
+      const expectedProp = isSlide ? 'slide' : isDribble ? 'ball' : 'pot';
+      const expectedActor = isGrow ? 'plant' : 'bear';
+      if (action.actorId !== expectedActor) {
+        issues.push(`action.actorId must be ${expectedActor} for ${action.kind}`);
+      }
       if (action.propId !== expectedProp) {
         issues.push(`action.propId must be ${expectedProp} for ${action.kind}`);
       }
-      const templateId = job.templateId;
-      if (isSlide && templateId !== 'bear-slide') {
+      if (isSlide && job.templateId !== 'bear-slide') {
         issues.push('action.kind slide requires templateId bear-slide');
       }
-      if (isDribble && templateId !== 'bear-dribble') {
+      if (isDribble && job.templateId !== 'bear-dribble') {
         issues.push('action.kind dribble requires templateId bear-dribble');
+      }
+      if (isGrow && job.templateId !== 'plant-growth') {
+        issues.push('action.kind grow requires templateId plant-growth');
       }
       if (
         !Number.isInteger(action.startFrame) ||
@@ -560,6 +594,13 @@ export function validateBlenderJob(value: unknown): BlenderJobValidation {
           if (Math.abs(params.end[0] - params.start[0]) < 1) {
             issues.push('slide start/end must be at least 1 world unit apart horizontally');
           }
+        }
+      } else if (isGrow) {
+        if (!hasOnlyKeys(params, ['bloom'])) {
+          issues.push('grow params contain unknown fields');
+        }
+        if (params.bloom !== undefined && typeof params.bloom !== 'boolean') {
+          issues.push('grow bloom must be a boolean');
         }
       } else {
         if (!hasOnlyKeys(params, ['bounce', 'ballRestY'])) {

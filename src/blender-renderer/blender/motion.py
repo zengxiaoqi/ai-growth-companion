@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 
-from stage import BALL_RADIUS, SLIDE_SEAT_LIFT, SLIDE_STAND_AHEAD, SPEC, actor_head_top
+from stage import BALL_RADIUS, PLANT, SLIDE_SEAT_LIFT, SLIDE_STAND_AHEAD, SPEC, actor_head_top
 
 
 def smooth(t: float) -> float:
@@ -139,3 +139,50 @@ def dribble_bounds(bounce: dict | None, ball_rest_y: float, duration_frames: int
         max_x = max(max_x, root[0] + half, ball[0] + BALL_RADIUS)
         max_y = max(max_y, actor_head_top(root[1], scale), ball[1] + BALL_RADIUS)
     return {"minX": min_x, "maxX": max_x, "minY": 0.0, "maxY": max_y}
+
+
+def plant_growth_pose(
+    frame: int,
+    duration_frames: int,
+    params: dict | None = None,
+) -> dict:
+    """Deterministic seed-to-bloom timeline.
+
+    The stem height is the single clock: leaves unfold once the tip passes their
+    node, the bud forms near the top, and the flower opens at the end. Nothing
+    here reads the wall clock or uses randomness, so re-baking the same job
+    window always produces identical frames.
+    """
+    dur = max(24, int(duration_frames))
+    u = min(1.0, max(0.0, frame / dur))
+
+    def stage(start: float, end: float) -> float:
+        return smooth(min(1.0, max(0.0, (u - start) / (end - start))))
+
+    bloom_enabled = True
+    if isinstance(params, dict) and "bloom" in params:
+        bloom_enabled = bool(params.get("bloom"))
+
+    stem_progress = stage(0.06, 0.72)
+    stem_height = PLANT["stem_base_y"] + (PLANT["stem_top_y"] - PLANT["stem_base_y"]) * stem_progress
+    seed_scale = 1.0 - stage(0.0, 0.1)
+
+    leaves = []
+    for node_y in PLANT["leaf_nodes"]:
+        # 0 before the tip reaches the node, then a short smooth unfurl.
+        reach = min(1.0, max(0.0, (stem_height - node_y + 0.2) / 0.32))
+        leaves.append(smooth(reach))
+
+    bud_scale = stage(0.6, 0.76)
+    bloom_scale = stage(0.78, 0.94) if bloom_enabled else 0.0
+    if bloom_scale > 0:
+        bud_scale *= 1.0 - 0.85 * bloom_scale
+
+    return {
+        "stem_height": stem_height,
+        "leaves": leaves,
+        "seed": seed_scale,
+        "bud": bud_scale,
+        "bloom": bloom_scale,
+        "flower_y": max(stem_height, PLANT["stem_base_y"]),
+    }

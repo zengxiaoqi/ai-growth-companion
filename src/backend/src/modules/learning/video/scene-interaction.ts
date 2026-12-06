@@ -96,7 +96,7 @@ export function actorInstanceCount(actor: { count?: unknown } | undefined | null
 export const ACTION3D_RENDERERS = ['3d-procedural', '3d-glb'] as const;
 export type Action3DRenderer = (typeof ACTION3D_RENDERERS)[number];
 
-export const ACTION3D_MOTIONS = ['slide', 'dribble'] as const;
+export const ACTION3D_MOTIONS = ['slide', 'dribble', 'grow'] as const;
 export type Action3DMotion = (typeof ACTION3D_MOTIONS)[number];
 
 /**
@@ -114,6 +114,7 @@ export type Action3DMotion = (typeof ACTION3D_MOTIONS)[number];
 export const ACTION3D_PROP: Record<Action3DMotion, string> = {
   slide: 'slide',
   dribble: 'ball',
+  grow: 'pot',
 };
 
 /** 布景 mesh 命名空间：这几个名字是渲染器的几何体，不来自 props[] */
@@ -296,6 +297,8 @@ export interface Action3D {
   end?: Vec3;
   /** 拍球周期与高度 */
   bounce?: Action3DBounce;
+  /** 植物生长是否开花（默认 true）；Blender plant-growth 模板专用 */
+  grow?: { bloom?: boolean };
 }
 
 export const ACTOR_ROLES = ['giver', 'receiver', 'speaker', 'helper', 'target'] as const;
@@ -449,6 +452,8 @@ export function normalizeAction3D(raw: unknown): Action3D | null {
   const start = toVec3(source.start);
   const end = toVec3(source.end);
   const bounce = toBounce(source.bounce);
+  const growRaw = source.grow && typeof source.grow === 'object' ? (source.grow as Record<string, unknown>) : null;
+  const grow = growRaw && typeof growRaw.bloom === 'boolean' ? { bloom: growRaw.bloom } : undefined;
 
   return {
     renderer,
@@ -459,6 +464,7 @@ export function normalizeAction3D(raw: unknown): Action3D | null {
     ...(start ? { start } : {}),
     ...(end ? { end } : {}),
     ...(bounce ? { bounce } : {}),
+    ...(grow ? { grow } : {}),
   };
 }
 
@@ -749,7 +755,7 @@ export function hasPuppetMotionCue(text: string): PuppetMotion | null {
   return null;
 }
 
-export function hasThreeMotionCue(text: string): Action3DMotion | null {
+export function hasThreeMotionCue(text: string): 'slide' | 'dribble' | null {
   const t = String(text || '');
   // 滑梯存在 + 明确的向下位移动词，缺一不可："爬上滑梯"是站着不动
   if (SLIDE_NOUN.test(t) && SLIDE_DESCEND.test(t)) return 'slide';

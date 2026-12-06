@@ -81,7 +81,6 @@ import {
   BlenderWorkerError,
 } from './video/blender-worker.client';
 import {
-  BLENDER_ASSET_SET_VERSION,
   BLENDER_QUALITY_PRESETS,
   buildBlenderJob,
   blenderCacheSeed,
@@ -2635,6 +2634,11 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     let changed = false;
     const scenes = storyboardScenes.map((storyboardScene: Record<string, any>, index: number) => {
       const visualScene = visualScenes[index];
+      // 三维动作幕由 Blender 接管，不是白板。白板归一化会重建 scene，
+      // 只保留白板字段，把 interaction.action3d 丢掉，资格判定就看不到这一幕。
+      if (storyboardScene?.interaction?.action3d || visualScene?.interaction?.action3d) {
+        return storyboardScene;
+      }
       const visualIsTeachingWhiteboard = this.isTeachingWhiteboardScene(visualScene);
       const storyboardIsTeachingWhiteboard = this.isTeachingWhiteboardScene(storyboardScene);
       const templateId = (scene: Record<string, any>) =>
@@ -3043,7 +3047,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
           expected: {
             jobId: job.jobId,
             templateId: job.templateId as BlenderTemplateId,
-            assetSetVersion: BLENDER_ASSET_SET_VERSION,
+            assetSetVersion: job.assetSetVersion,
             width: job.output.width,
             height: job.output.height,
             durationFrames: job.output.durationFrames,
@@ -4206,6 +4210,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         .toLowerCase();
       if (motion === 'slide') ids.add('bear-slide');
       else if (motion === 'dribble') ids.add('bear-dribble');
+      else if (motion === 'grow') ids.add('plant-growth');
       else if (motion) ids.add(`action-${motion.slice(0, 20)}`);
     }
     return Array.from(ids).sort();

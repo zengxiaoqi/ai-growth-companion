@@ -79,6 +79,40 @@ describe('BlenderEligibilityPlanner', () => {
     });
   });
 
+  it('maps plant growth scenes to the plant-growth template', () => {
+    const plan = planner.plan({
+      scenes: [
+        withAction(
+          { motion: 'grow', actorId: 'plant', propId: 'pot' },
+          { id: 'plant-scene', title: '种子发芽', narration: '种子慢慢发芽长大。', durationSec: 4 },
+        ),
+      ],
+    });
+
+    expect(plan.errors).toEqual([]);
+    expect(plan.blenderScenes).toHaveLength(1);
+    expect(plan.blenderScenes[0]).toMatchObject({
+      sceneId: 'plant-scene',
+      templateId: 'plant-growth',
+      durationFrames: 120,
+      reason: 'action3d:grow:plant-growth',
+    });
+    expect(plan.blenderScenes[0].action).toMatchObject({
+      motion: 'grow',
+      actorId: 'plant',
+      propId: 'pot',
+    });
+  });
+
+  it('rejects grow motion when the actor is not the plant rig', () => {
+    const plan = planner.plan({
+      scenes: [withAction({ motion: 'grow', actorId: 'bear', propId: 'pot' })],
+    });
+
+    expect(plan.hasBlenderScenes).toBe(false);
+    expect(plan.errors[0]).toContain('no Blender template for actor "bear" motion "grow"');
+  });
+
   it('clamps scene duration frames to the worker window', () => {
     const short = planner.plan({
       scenes: [withAction({ motion: 'slide', actorId: 'bear' }, { durationSec: 0.1 })],

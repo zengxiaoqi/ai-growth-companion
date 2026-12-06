@@ -73,6 +73,47 @@ LADDER = {
 }
 
 # ---------------------------------------------------------------------------
+# Plant setpiece. One deterministic grow action: seed -> sprout -> stem ->
+# leaves -> bud -> bloom. Every dimension here is shared by the builder, the
+# motion sampler and the camera framing, exactly like the slide constants.
+# ---------------------------------------------------------------------------
+
+PLANT = {
+    "pot_radius": 0.58,
+    "pot_top_radius": 0.64,
+    "pot_height": 0.9,
+    "soil_radius": 0.52,
+    "soil_y": 0.88,
+    "stem_base_y": 0.9,
+    "stem_top_y": 3.2,
+    "stem_radius": 0.062,
+    "stem_segments": 10,
+    "leaf_nodes": (1.34, 1.66, 1.98, 2.3, 2.62, 2.92),
+    "leaf_len": 0.62,
+    "leaf_width": 0.24,
+    "petal_len": 0.36,
+    "petal_width": 0.2,
+    "petal_orbit": 0.24,
+    "petal_count": 8,
+    "flower_center_r": 0.16,
+}
+
+
+def plant_bounds() -> dict[str, float]:
+    """Bounding box of pot, leaf spread and the fully open flower."""
+    reach = max(
+        PLANT["petal_orbit"] + PLANT["petal_len"],
+        PLANT["pot_top_radius"],
+        PLANT["leaf_len"] + 0.08,
+    )
+    return {
+        "minX": -reach,
+        "maxX": reach,
+        "minY": 0.0,
+        "maxY": PLANT["stem_top_y"] + PLANT["petal_len"] + 0.08,
+    }
+
+# ---------------------------------------------------------------------------
 # Screen constants (stage-layout.ts STAGE)
 # ---------------------------------------------------------------------------
 

@@ -5,6 +5,7 @@ import * as path from 'path';
 import type { ResolvedAction3D } from './action3d-registry';
 import {
   BLENDER_ASSET_SET_VERSION,
+  BLENDER_PLANT_ASSET_SET_VERSION,
   BLENDER_FRAME_PATTERN,
   BLENDER_JOB_SCHEMA_VERSION,
   BLENDER_PIPELINE_VERSION,
@@ -43,6 +44,18 @@ const slideAction: ResolvedAction3D = {
   end: [4.26, 0.3, 0],
   durationFrames: 90,
   contactFrame: 90,
+};
+
+const growAction: ResolvedAction3D = {
+  renderer: '3d-procedural',
+  motion: 'grow',
+  actorId: 'plant',
+  propId: 'pot',
+  start: [0, 0, 0],
+  end: [0, 0, 0],
+  durationFrames: 120,
+  contactFrame: 0,
+  grow: { bloom: true },
 };
 
 const dribbleAction: ResolvedAction3D = {
@@ -286,6 +299,59 @@ describe('blender-job', () => {
     expect(issues).toContain('dribble bounce.periodFrames must be an integer in [6, 48]');
     expect(issues).toContain('dribble bounce.height must be in [0.2, 1]');
     expect(issues).toContain('dribble ballRestY must be in [0.1, 0.45]');
+  });
+
+  it('builds a plant growth job with the plant-v1 asset set', () => {
+    const job = buildBlenderJob({
+      jobId: 'plant-1',
+      sceneId: 'scene-2',
+      action: growAction,
+      durationFrames: 120,
+    });
+
+    expect(job.templateId).toBe('plant-growth');
+    expect(job.assetSetVersion).toBe(BLENDER_PLANT_ASSET_SET_VERSION);
+    expect(job.action).toMatchObject({
+      kind: 'grow',
+      actorId: 'plant',
+      propId: 'pot',
+      startFrame: 1,
+      endFrame: 120,
+      params: { bloom: true },
+    });
+    expect(validateBlenderJob(job).ok).toBe(true);
+
+    const withoutBloom = buildBlenderJob({
+      jobId: 'plant-2',
+      sceneId: 'scene-2',
+      action: { ...growAction, grow: { bloom: false } },
+      durationFrames: 120,
+    });
+    expect(withoutBloom.action).toMatchObject({ params: { bloom: false } });
+  });
+
+  it('rejects a grow action paired with bear assets or malformed bloom', () => {
+    const job = buildBlenderJob({
+      jobId: 'plant-3',
+      sceneId: 'scene-2',
+      action: growAction,
+      durationFrames: 120,
+    });
+    expect(issuesOf({ ...job, assetSetVersion: 'bear-v1' })).toContain(
+      'assetSetVersion must be plant-v1 for plant-growth',
+    );
+    expect(
+      issuesOf({
+        ...job,
+        action: { ...job.action, actorId: 'bear' },
+      }),
+    ).toContain('action.actorId must be plant for grow');
+    expect(
+      issuesOf({
+        ...job,
+        action: { ...job.action, params: { bloom: 'yes' } },
+      }),
+    ).toContain('grow bloom must be a boolean');
   });
 
   it('throws a validation error instead of building an invalid job', () => {

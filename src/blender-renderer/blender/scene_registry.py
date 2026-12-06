@@ -52,6 +52,17 @@ TEMPLATES = {
         },
         "camera": "medium",
     },
+    "plant-growth": {
+        "assetSetVersion": "plant-v1",
+        "blend": "plant-growth.blend",
+        "action": {
+            "kind": "grow",
+            "actorId": "plant",
+            "propId": "pot",
+            "defaultBloom": True,
+        },
+        "camera": "medium",
+    },
 }
 
 TOP_KEYS = {"schemaVersion", "jobId", "sceneId", "templateId", "assetSetVersion", "action", "output", "render"}
@@ -60,6 +71,7 @@ OUTPUT_KEYS = {"width", "height", "fps", "durationFrames", "format", "bitDepth",
 RENDER_KEYS = {"quality", "engine", "seed", "samples"}
 SLIDE_PARAM_KEYS = {"start", "end"}
 DRIBBLE_PARAM_KEYS = {"bounce", "ballRestY"}
+GROW_PARAM_KEYS = {"bloom"}
 BOUNCE_KEYS = {"periodFrames", "height"}
 
 
@@ -95,8 +107,10 @@ def default_action(template_id: str, start_frame: int, end_frame: int) -> dict:
     spec = template["action"]
     if spec["kind"] == "slide":
         params = {"start": list(spec["defaultStart"]), "end": list(spec["defaultEnd"])}
-    else:
+    elif spec["kind"] == "dribble":
         params = {"bounce": dict(spec["defaultBounce"]), "ballRestY": spec["defaultBallRestY"]}
+    else:
+        params = {"bloom": spec["defaultBloom"]}
     return {
         "kind": spec["kind"],
         "actorId": spec["actorId"],
@@ -110,7 +124,9 @@ def default_action(template_id: str, start_frame: int, end_frame: int) -> dict:
 def default_job(template_id: str, job_id: str, quality: str = "draft", duration_frames: int | None = None) -> dict:
     """Fixture helper used by tests and the sample render script."""
     template = TEMPLATES[template_id]
-    duration = duration_frames or (90 if template_id == "bear-slide" else 96)
+    duration = duration_frames or (
+        90 if template_id == "bear-slide" else 120 if template_id == "plant-growth" else 96
+    )
     width, height = (1280, 720) if quality == "draft" else (1920, 1080)
     return {
         "schemaVersion": SCHEMA_VERSION,
@@ -179,7 +195,14 @@ def validate_job(job: Any) -> list[str]:
         if _is_int(start_frame) and _is_int(end_frame) and end_frame <= start_frame:
             errors.append("action.endFrame must be greater than action.startFrame")
         params = action.get("params", {})
-        _check_keys(params, SLIDE_PARAM_KEYS if spec["kind"] == "slide" else DRIBBLE_PARAM_KEYS, "action.params", errors)
+        param_keys = (
+            SLIDE_PARAM_KEYS
+            if spec["kind"] == "slide"
+            else DRIBBLE_PARAM_KEYS
+            if spec["kind"] == "dribble"
+            else GROW_PARAM_KEYS
+        )
+        _check_keys(params, param_keys, "action.params", errors)
         if isinstance(params, dict):
             if spec["kind"] == "slide":
                 for key in ("start", "end"):
@@ -204,7 +227,7 @@ def validate_job(job: Any) -> list[str]:
                     and abs(float(end[0]) - float(start[0])) < 1.0
                 ):
                     errors.append("slide start/end must be at least 1 world unit apart horizontally")
-            else:
+            elif spec["kind"] == "dribble":
                 if "bounce" in params:
                     bounce = params["bounce"]
                     _check_keys(bounce, BOUNCE_KEYS, "action.params.bounce", errors)
@@ -219,6 +242,9 @@ def validate_job(job: Any) -> list[str]:
                     rest = params["ballRestY"]
                     if not _is_number(rest) or not (0.1 <= float(rest) <= 0.45):
                         errors.append("action.params.ballRestY must be within [0.1, 0.45]")
+            else:
+                if "bloom" in params and not isinstance(params["bloom"], bool):
+                    errors.append("action.params.bloom must be a boolean")
 
     output = job.get("output")
     _check_keys(output, OUTPUT_KEYS, "output", errors)
@@ -282,9 +308,11 @@ def resolve_action(template_id: str, action: dict) -> dict:
     if spec["kind"] == "slide":
         params.setdefault("start", list(spec["defaultStart"]))
         params.setdefault("end", list(spec["defaultEnd"]))
-    else:
+    elif spec["kind"] == "dribble":
         params.setdefault("bounce", dict(spec["defaultBounce"]))
         params.setdefault("ballRestY", spec["defaultBallRestY"])
+    else:
+        params.setdefault("bloom", spec["defaultBloom"])
     return {
         "kind": spec["kind"],
         "startFrame": int(action["startFrame"]),

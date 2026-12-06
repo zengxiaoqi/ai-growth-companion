@@ -87,6 +87,7 @@ import {
   blenderCacheSeed,
   resolveBlenderOutputSize,
   resolveBlenderQuality,
+  resolveBlenderJobFrames,
   resolveBlenderRenderEngine,
   resolveBlenderSamples,
   verifyBlenderArtifact,
@@ -2960,7 +2961,8 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
           );
         }
         const slideFrames = Math.max(24, Math.round(Number(slide.durationFrames) || 0) || 24);
-        const job = this.buildBlenderSceneJob(task, decision, slideFrames, quality);
+        const jobFrames = resolveBlenderJobFrames(slideFrames, decision.action.durationFrames);
+        const job = this.buildBlenderSceneJob(task, decision, jobFrames, quality);
         const estimateMs = blenderJobEstimateMs(
           job.output.durationFrames,
           job.render.samples,
@@ -2980,6 +2982,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
           sceneId: decision.sceneId,
           templateId: job.templateId,
           frames: job.output.durationFrames,
+          slideFrames,
           samples: job.render.samples,
           estimateMs,
           remainingMs: budget.remainingMs(),

@@ -224,6 +224,23 @@ function finite(value: unknown, fallback: number): number {
 }
 
 /**
+ * 每幕渲染帧数 = min(幻灯片时长, 动作时长)。
+ *
+ * Blender 模板只在前 actionFrames 帧里演出动作，之后保持末帧；Remotion 也会在
+ * 序列结束后继续 hold 最后一帧。因此旁白被撑到 6s（180 帧）时再渲染 180 帧，
+ * 后 90 帧只是同一张静帧，纯属浪费 CPU。短于动作时仍按幻灯片时长压缩动作。
+ */
+export function resolveBlenderJobFrames(slideFrames: number, actionFrames: number): number {
+  const slide = Math.round(finite(slideFrames, 180));
+  const action = Math.round(finite(actionFrames, slide));
+  const frames = Math.min(
+    slide >= MIN_DURATION_FRAMES ? slide : MIN_DURATION_FRAMES,
+    action >= MIN_DURATION_FRAMES ? action : slide,
+  );
+  return clamp(frames, MIN_DURATION_FRAMES, MAX_DURATION_FRAMES);
+}
+
+/**
  * 注册表给的轨迹通常是合法的；模型偶尔会塞进超出舞台的坐标。
  * 越界坐标在 worker 端会被拒绝，P1 在构造 Job 时收敛到模板可承载的区间，
  * 保留动作语义，同时不把非法值送进渲染器。

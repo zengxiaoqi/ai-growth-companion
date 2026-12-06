@@ -13,6 +13,7 @@ import {
   buildBlenderJob,
   resolveBlenderOutputSize,
   resolveBlenderQuality,
+  resolveBlenderJobFrames,
   resolveBlenderSamples,
   sequenceDigest,
   sha256File,
@@ -157,6 +158,16 @@ describe('blender-job', () => {
     const long = buildValidJob({ durationFrames: 999, action: { ...slideAction, durationFrames: 999 } });
     expect(long.output.durationFrames).toBe(240);
     expect(long.action.endFrame).toBe(240);
+  });
+
+  it('caps render frames at the action duration instead of re-rendering static hold frames', () => {
+    expect(resolveBlenderJobFrames(180, 90)).toBe(90);
+    expect(resolveBlenderJobFrames(117, 96)).toBe(96);
+    expect(resolveBlenderJobFrames(60, 90)).toBe(60);
+    expect(resolveBlenderJobFrames(3, 90)).toBe(24);
+    expect(resolveBlenderJobFrames(180, 500)).toBe(180);
+    expect(resolveBlenderJobFrames(999, 999)).toBe(240);
+    expect(resolveBlenderJobFrames(Number.NaN, 90)).toBe(90);
   });
 
   it('clamps slide coordinates into the supported stage and fixes invalid numbers', () => {

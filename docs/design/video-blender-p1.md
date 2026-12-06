@@ -195,6 +195,14 @@ frames * samples * 0.8 * (width / 1280)^2 * 1000 ms
 - 视觉 QA gate 的真实视觉模型评分未触发；仅验证代码路径与证据结构。
 - 用户已明确跳过 P0 A/B 盲评与成本门槛，因此“视觉增益达标”仍是无数据的人工决策项。
 
+P2 期间补测（2026-12-06）：
+
+- 真实 worker 低分辨率：`e2e-low-24`（640×360，Cycles 4 samples，24 帧）成功，manifest 校验 5,715,921 B / `sequenceSha256=9b6a7704…`，elapsed 28.247s。
+- 真实 worker 720p 混合成片：task 8（直接写任务表）与 task 23（真实 API enqueue，修复 action3d 白板归一化后）均成功。task 23：1280×720 / 30fps / H.264+AAC，18.1s，1.78MB，103 帧，`sequenceSha256=36f50d6d…`，Blender 单幕 elapsed 706.946s，Remotion 合成完成，`decisions` 为 scene-1=blender/plant-growth、scene-2=remotion/no-action3d。
+- 成本门禁：阈值调到 1s 时 task 22 在 3s 内以 `blender_budget_exhausted` 失败并落库 `costEstimate`（1319s / $0.5276）与 failure；默认阈值下 task 23 门禁通过。
+- 真实 API enqueue 暴露并修复了 `ensureTeachingWhiteboards` 丢弃 `interaction.action3d` 的问题（提交 `11222d5d`）。
+- 仍未做：1080p 正式片、GPU/Eevee 实测、视觉 QA 模型评分。
+
 ## 8. 偏差与待办
 
 偏差：
@@ -206,7 +214,7 @@ frames * samples * 0.8 * (width / 1280)^2 * 1000 ms
 待办：
 
 1. 在有 GPU 的机器复测 `standard`/`eevee`，用实测值替换预算估算。
-2. 用真实 worker 跑一次 24–48 帧低分辨率 E2E（含 TTS、manifest 校验、Remotion 合成），再跑 90 帧 720p。
+2. ~~用真实 worker 跑一次 24–48 帧低分辨率 E2E（含 TTS、manifest 校验、Remotion 合成），再跑 90 帧 720p。~~ 已完成：24 帧低分辨率与 103 帧 720p 均通过，见 §7 补测。
 3. 正式 1080p 样片与人工验收；明确 CPU 下是否只开放 draft。
 4. 视觉 QA gate 接入真实评分；确认 `qaGateMode` 对 Blender 任务的 block/warn 策略。
 5. 增加 P2 所需的任务耗时/失败率/降级率指标与磁盘水位告警。

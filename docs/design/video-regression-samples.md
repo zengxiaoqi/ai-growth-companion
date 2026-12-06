@@ -79,7 +79,7 @@ E2E_PASSWORD=password123 npm run test:video-regression -- --samples math-countin
 
 结果：`passed=5 failed=0 skipped=1`。五条成片均通过 ffprobe 校验：H.264 / 1280×720 / 30fps / AAC 48kHz 双声道，时长与大小均在样片区间内。报告在 `src/backend/storage/video-regression/report.json`（未入库）。
 
-Blender optional 样片此前已单独验证：task 8（content 51）实际引擎 `blender-3d`，成片 20.067s / 2,183,818 B，103 帧序列 `sequenceSha256=ffe6fc1065f6f1d9a5b3b916d58f8740bd82848bd7bbafc6c292e227cb4519b0`；本轮未重复分钟级渲染。
+Blender optional 样片此前已单独验证：task 8（content 51，直接写入任务表）实际引擎 `blender-3d`，成片 20.067s / 2,183,818 B，103 帧序列 `sequenceSha256=ffe6fc1065f6f1d9a5b3b916d58f8740bd82848bd7bbafc6c292e227cb4519b0`。2026-12-06 又通过真实 API enqueue 跑通 task 23（修复 action3d 白板归一化后）：18.1s / 1,782,084 B，103 帧，`sequenceSha256=36f50d6da5d4cfcbe0fd17d08e62df9ac4be07a74f50fe8df80d1a5c5f370236`，成本门禁估算 1319s / $0.5276 通过。默认回归不重复分钟级渲染。
 
 ## 5. 已知限制
 

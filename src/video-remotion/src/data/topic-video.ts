@@ -119,6 +119,17 @@ export type TeachingContract = {
   };
 };
 
+export type BlenderFrameSequence = {
+  /** public/ 下的相对目录，例如 blender/task-12-... */
+  dir: string;
+  frameCount: number;
+  framePattern?: string;
+  fps?: number;
+  templateId?: string;
+  jobId?: string;
+  sequenceSha256?: string;
+};
+
 export type TeachingSlide = {
   title: string;
   emoji?: string;
@@ -138,6 +149,8 @@ export type TeachingSlide = {
   contract?: TeachingContract;
   /** Rich visual scene description for SVG-based rendering */
   visual?: SceneVisual;
+  /** Blender 预渲染好的序列帧；存在时本幕由 BlenderFrameScene 合成 */
+  blenderFrames?: BlenderFrameSequence;
 };
 
 export type TeachingVideoData = {

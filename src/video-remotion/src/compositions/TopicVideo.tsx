@@ -18,6 +18,7 @@ import {
 import type { TeachingVideoData } from "../data/topic-video";
 import { GenericIntroScene } from "../scenes/GenericIntroScene";
 import { SlideScene } from "../scenes/SlideScene";
+import { BlenderFrameScene } from "../scenes/BlenderFrameScene";
 import { GenericOutroScene } from "../scenes/GenericOutroScene";
 import { SlideNarrationAudio } from "../components/SlideNarrationAudio";
 
@@ -71,7 +72,11 @@ export const TopicVideo: React.FC<TopicVideoProps> = ({
         {slides.map((slide, i) => (
           <React.Fragment key={i}>
             <TransitionSeries.Sequence durationInFrames={slide.durationFrames || DEFAULT_SLIDE_DURATION}>
-              <SlideScene data={slide} index={i} />
+              {slide.blenderFrames ? (
+                <BlenderFrameScene data={slide} />
+              ) : (
+                <SlideScene data={slide} index={i} />
+              )}
               <SlideNarrationAudio narrationSrc={slide.narrationSrc} />
             </TransitionSeries.Sequence>
 

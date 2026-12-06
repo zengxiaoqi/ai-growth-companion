@@ -20,13 +20,21 @@ export type VideoGenerationStage =
   | 'failed';
 
 export type VideoApprovalStatus = 'pending_approval' | 'approved' | 'rejected';
-export type VideoRenderEngine =
-  | 'auto'
-  | 'hyperframes'
-  | 'remotion'
-  | 'dynamic-remotion'
-  | 'dsh'
-  | 'agent-remotion';
+
+/**
+ * 所有可请求的渲染引擎。`blender-3d` 只接受显式请求，不进入 auto 默认链。
+ * 这份常量同时供 DTO 校验与队列归一化使用，避免入口、降级顺序和统计口径三处漂移。
+ */
+export const VIDEO_RENDER_ENGINES = [
+  'auto',
+  'hyperframes',
+  'remotion',
+  'dynamic-remotion',
+  'dsh',
+  'agent-remotion',
+  'blender-3d',
+] as const;
+export type VideoRenderEngine = (typeof VIDEO_RENDER_ENGINES)[number];
 
 @Entity('video_generation_tasks')
 export class VideoGenerationTask {

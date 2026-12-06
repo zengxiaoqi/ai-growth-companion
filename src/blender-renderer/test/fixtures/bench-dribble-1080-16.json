@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "jobId": "bench-dribble-1080-16",
+  "sceneId": "scene-2",
+  "templateId": "bear-dribble",
+  "assetSetVersion": "bear-v1",
+  "action": {
+    "kind": "dribble",
+    "actorId": "bear",
+    "propId": "ball",
+    "startFrame": 1,
+    "endFrame": 96,
+    "params": {
+      "bounce": {
+        "periodFrames": 18,
+        "height": 0.62
+      },
+      "ballRestY": 0.27
+    }
+  },
+  "output": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "durationFrames": 96,
+    "format": "png",
+    "bitDepth": 8,
+    "framePattern": "frame-%04d.png",
+    "colorSpace": "srgb"
+  },
+  "render": {
+    "quality": "draft",
+    "engine": "cycles",
+    "seed": 20261128,
+    "samples": 16
+  }
+}

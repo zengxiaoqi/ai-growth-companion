@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "jobId": "p0-bear-slide-standard",
+  "sceneId": "scene-2",
+  "templateId": "bear-slide",
+  "assetSetVersion": "bear-v1",
+  "action": {
+    "kind": "slide",
+    "actorId": "bear",
+    "propId": "slide",
+    "startFrame": 1,
+    "endFrame": 90,
+    "params": {
+      "start": [
+        0.66,
+        2.6,
+        0.0
+      ],
+      "end": [
+        4.26,
+        0.3,
+        0.0
+      ]
+    }
+  },
+  "output": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "durationFrames": 90,
+    "format": "png",
+    "bitDepth": 8,
+    "framePattern": "frame-%04d.png",
+    "colorSpace": "srgb"
+  },
+  "render": {
+    "quality": "standard",
+    "engine": "cycles",
+    "seed": 20261128,
+    "samples": 32
+  }
+}

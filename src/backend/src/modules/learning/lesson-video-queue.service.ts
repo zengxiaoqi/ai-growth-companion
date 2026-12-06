@@ -60,10 +60,40 @@ import {
   VideoBudget,
   VideoDeadlineError,
   VideoStageError,
+  blenderJobEstimateMs,
   engineBudgetEstimate,
   isDeadlineError,
   throwIfVideoAborted,
 } from './video-reliability';
+import {
+  BLENDER_ENGINE,
+  baseEngineOrderFor,
+  normalizeRenderEngineValue,
+  type RenderAttemptEngine,
+} from './video/render-engines';
+import {
+  BlenderEligibilityPlanner,
+  type BlenderPlannedScene,
+  type BlenderScenePlan,
+} from './video/blender-eligibility';
+import {
+  BlenderWorkerClient,
+  BlenderWorkerError,
+} from './video/blender-worker.client';
+import {
+  BLENDER_ASSET_SET_VERSION,
+  BLENDER_QUALITY_PRESETS,
+  buildBlenderJob,
+  blenderCacheSeed,
+  resolveBlenderOutputSize,
+  resolveBlenderQuality,
+  resolveBlenderRenderEngine,
+  resolveBlenderSamples,
+  verifyBlenderArtifact,
+  type BlenderJobInput,
+  type BlenderQuality,
+  type BlenderTemplateId,
+} from './video/blender-job';
 import { hasThreeMotionCue } from './video/scene-interaction';
 import { dropUnrenderableFigures } from './video/figure-gate';
 import { dropInvalidEnsembles } from './video/ensemble-contract';
@@ -94,7 +124,6 @@ const NATIVE_TOPIC_VIDEO_QA_TIMING = { startSec: 78 / 30, transitionSec: 12 / 30
 
 type ProviderStatus = 'queued' | 'processing' | 'completed' | 'failed' | 'unknown';
 
-type RenderAttemptEngine = VideoRenderEngine | 'dynamic-remotion' | 'agent-remotion';
 type RemotionFailureKind = 'environment' | 'generated-code' | 'unknown';
 
 class VideoQaGateError extends Error {
@@ -167,19 +196,9 @@ const RENDERER_SCHEMA_VERSION = String(
 const AUDIO_STACK_VERSION = 'audio-stack-v1';
 
 /**
- * auto 模式下的默认引擎链：只走确定性的内置模板路径。
- *
- * agent-remotion（LLM 现写 TSX + 截图 + vision QA 循环）预估 15 分钟、结果不稳定，
- * 且素材仍是同一批本地插画，画面上限没有提升，还会挤掉后备引擎的预算，
- * 所以降为实验开关：VIDEO_AGENT_REMOTION=on 才加入默认链首位。
- * hyperframes 不再进入默认链，仍可通过显式 renderEngine 指定。
+ * auto 模式下的默认引擎链由 `video/render-engines` 统一提供。
+ * blender-3d 只接受显式请求，不进入默认链，避免把既有课程自动切到分钟级渲染。
  */
-function defaultRenderEngines(): RenderAttemptEngine[] {
-  const base: RenderAttemptEngine[] = ['dynamic-remotion', 'remotion'];
-  return String(process.env.VIDEO_AGENT_REMOTION || '').trim().toLowerCase() === 'on'
-    ? ['agent-remotion', ...base]
-    : base;
-}
 
 @Injectable()
 export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
@@ -468,8 +487,8 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     const payload = this.ensureWhiteboardPayload(
       this.syncVideoPayloadFromWatchScene(this.buildPackPayloadFromContent(content)),
     );
-    const cacheKey = await this.computeCacheKey(content, payload);
     const normalizedEngine = this.normalizeRenderEngine(renderEngine);
+    const cacheKey = await this.computeCacheKey(content, payload, normalizedEngine);
     this.logger.log(
       `[enqueue] contentId=${contentId}, topic="${content.topic || ''}", title="${content.title || ''}", domain="${content.domain || ''}", engine=${normalizedEngine}, force=${force}`,
     );
@@ -600,7 +619,11 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     task.requestPayload = payload;
     task.cacheKey = hasPersistedStoryboard && task.cacheKey
       ? task.cacheKey
-      : await this.computeCacheKey(content, payload);
+      : await this.computeCacheKey(
+          content,
+          payload,
+          this.normalizeRenderEngine(task.renderEngine),
+        );
 
     task.status = 'pending';
     task.stage = 'queued';
@@ -1478,6 +1501,25 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
           continue;
         }
 
+        if (engine === BLENDER_ENGINE) {
+          await this.updateTaskAttempt(task, {
+            provider: this.resolveProviderName(BLENDER_ENGINE),
+            renderEngine: task.renderEngine || requestedEngine,
+          } as any);
+          const blenderBuffer = await this.generateByBlender3D(task, payload, budget);
+          if (blenderBuffer) {
+            this.logger.log(
+              `[generateVideoBuffer] taskId=${task.id} engine=${engine} succeeded in ${Date.now() - engineStart}ms, size=${blenderBuffer.length}`,
+            );
+            return { buffer: blenderBuffer, providerTaskId: null, sourceVideoUrl: null };
+          }
+          throw new VideoStageError(
+            'blender_render_failed',
+            'blender-3d returned empty buffer',
+            false,
+          );
+        }
+
         if (engine === 'remotion') {
           await this.updateTaskAttempt(task, {
             provider: this.resolveProviderName('remotion'),
@@ -1508,6 +1550,9 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
           errorCode: this.videoErrorCode(error),
         });
         if (isDeadlineError(error)) throw error;
+        // 显式 blender-3d 不进入通用后备链：失败就是失败，只有方法内部在
+        // BLENDER_FALLBACK=remotion 时才会记录 degradedTo 并显式回退。
+        if (requestedEngine === BLENDER_ENGINE) throw error;
         if (
           error instanceof VideoStageError &&
           (!error.retryable ||
@@ -1528,6 +1573,16 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
           `[generateVideoBuffer] taskId=${task.id} engine=${engine} failed after ${Date.now() - engineStart}ms: ${reason}`,
         );
       }
+    }
+
+    // 显式 blender-3d 的失败不能落进第三方或本地 2D 兜底：那会把"3D 渲染失败"
+    // 伪装成一次成功出片。若配置了 BLENDER_FALLBACK=remotion，generateByBlender3D
+    // 已在内部完成回退并记录 degradedTo。
+    if (requestedEngine === BLENDER_ENGINE) {
+      throw new VideoStageError(
+        'render_failed',
+        `blender-3d failed without fallback: ${errors.join(' | ') || 'unknown error'}`,
+      );
     }
 
     // Keep previous fallback chain for compatibility.
@@ -2794,6 +2849,455 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       : undefined;
   }
 
+  /**
+   * blender-3d 混合成片：资格判定 → Job 校验 → worker 渲染 → 序列帧校验 →
+   * Remotion 合成 → 现有 QA。顺序与方案 §8.3 一致。
+   *
+   * 这里刻意不把 worker 失败交给通用后备链：显式 3D 任务失败必须是失败。
+   * 只有 `BLENDER_FALLBACK=remotion` 时才显式回退，并把 degradedTo 与原因
+   * 写进 qaEvidence。
+   */
+  private async generateByBlender3D(
+    task: VideoGenerationTask,
+    payload: Record<string, any>,
+    budget: VideoBudget,
+  ): Promise<Buffer | null> {
+    if (!this.blenderEnabled()) {
+      throw new VideoStageError(
+        'blender_unavailable',
+        'blender-3d is disabled; set VIDEO_BLENDER_ENABLED=true on a worker-enabled deployment',
+        false,
+      );
+    }
+    const topic = payload?.topic || '';
+    if (!topic) {
+      throw new VideoStageError('preflight_failed', 'blender-3d requires a topic', false);
+    }
+    const storyboard = Array.isArray(payload?.__storyboard?.scenes)
+      ? payload.__storyboard
+      : this.buildStoryboardFromPackScenes(payload) || { scenes: [] };
+    const plan = this.planBlenderScenes(storyboard);
+    if (plan.errors.length > 0) {
+      throw new VideoStageError(
+        'preflight_failed',
+        `blender-3d preflight failed: ${plan.errors.slice(0, 4).join(' | ')}`,
+        false,
+      );
+    }
+    if (!plan.hasBlenderScenes) {
+      throw new VideoStageError(
+        'preflight_failed',
+        'blender-3d task has no scene with a supported action3d template',
+        false,
+      );
+    }
+
+    const quality = resolveBlenderQuality(process.env.BLENDER_RENDER_QUALITY);
+    const preset = BLENDER_QUALITY_PRESETS[quality];
+    const size = resolveBlenderOutputSize(quality);
+    const samples = resolveBlenderSamples(quality);
+    const renderEngine = resolveBlenderRenderEngine(process.env.BLENDER_RENDER_ENGINE) || preset.engine;
+    const signal = this.attemptSignals.get(task)?.signal;
+    const evidence: Record<string, any> = {
+      engine: BLENDER_ENGINE,
+      mode: 'hybrid',
+      quality,
+      renderEngine,
+      samples,
+      width: size.width,
+      height: size.height,
+      maxScenes: Math.max(1, Math.round(Number(process.env.BLENDER_MAX_SCENES || 2) || 2)),
+      decisions: plan.decisions.map((decision) => ({
+        sceneId: decision.sceneId,
+        sceneIndex: decision.sceneIndex,
+        source: decision.source,
+        reason: decision.reason,
+        ...(decision.source === 'blender' ? { templateId: decision.templateId } : {}),
+      })),
+      scenes: [] as Array<Record<string, any>>,
+    };
+    const stagedDirs: string[] = [];
+    let inputProps: Record<string, any> | null = null;
+    let client: BlenderWorkerClient | null = null;
+    let outputPath: string | null = null;
+
+    try {
+      client = BlenderWorkerClient.fromEnv();
+      const health = await client.health(signal);
+      if (!health || typeof health !== 'object' || !health.version) {
+        throw new BlenderWorkerError(
+          'blender_unavailable',
+          'blender worker health response is missing version',
+          true,
+        );
+      }
+      evidence.worker = {
+        version: health.version,
+        blenderVersion: health.blenderVersion,
+        urlHost: (() => {
+          try {
+            return new URL(String(process.env.BLENDER_WORKER_URL || '')).host;
+          } catch {
+            return 'unknown';
+          }
+        })(),
+      };
+      await this.persistBlenderEvidence(task, evidence);
+
+      const resolved = await this.remotionRender.resolveBlenderLesson(payload, storyboard, plan);
+      inputProps = resolved.inputProps;
+      const slides = Array.isArray(inputProps?.slides) ? inputProps.slides : [];
+      const total = plan.blenderScenes.length;
+      for (let position = 0; position < total; position += 1) {
+        this.throwIfAborted(task);
+        const decision = plan.blenderScenes[position];
+        const slide = slides[decision.sceneIndex];
+        if (!slide) {
+          throw new VideoStageError(
+            'preflight_failed',
+            `blender scene ${decision.sceneId} has no matching lesson slide`,
+            false,
+          );
+        }
+        const slideFrames = Math.max(24, Math.round(Number(slide.durationFrames) || 0) || 24);
+        const job = this.buildBlenderSceneJob(task, decision, slideFrames, quality);
+        const estimateMs = blenderJobEstimateMs(
+          job.output.durationFrames,
+          job.render.samples,
+          job.output.width,
+        );
+        if (budget.remainingMs() < estimateMs + FINAL_OUTPUT_RESERVE_MS) {
+          throw new VideoStageError(
+            'blender_budget_exhausted',
+            `blender job ${job.jobId} needs ~${Math.ceil(estimateMs / 1000)}s, only ${Math.ceil(budget.remainingMs() / 1000)}s remains (reserve ${Math.ceil(FINAL_OUTPUT_RESERVE_MS / 1000)}s)`,
+            false,
+          );
+        }
+        const progressBase = 10 + Math.floor((position / total) * 60);
+        const progressSpan = Math.max(4, Math.floor(60 / total));
+        this.logEvent(task, 'blender_job_start', {
+          jobId: job.jobId,
+          sceneId: decision.sceneId,
+          templateId: job.templateId,
+          frames: job.output.durationFrames,
+          samples: job.render.samples,
+          estimateMs,
+          remainingMs: budget.remainingMs(),
+        });
+        await this.updateTaskAttempt(task, {
+          stage: 'rendering',
+          progress: progressBase,
+        });
+        await client.createJob(job, signal);
+        const result = await client.waitForJob(job.jobId, {
+          signal,
+          timeoutMs: Math.max(30_000, budget.remainingMs() - FINAL_OUTPUT_RESERVE_MS),
+          onProgress: (progress) => {
+            const mapped =
+              progressBase + Math.floor((progress.percent / 100) * progressSpan);
+            void this.updateTaskAttempt(task, {
+              progress: Math.max(10, Math.min(70, mapped)),
+            }).catch(() => undefined);
+          },
+        });
+        const framesDir = await client.resolveArtifactPath(result.framesDir);
+        const manifest = await client.readManifest(job.jobId);
+        const maxArtifactBytes =
+          this.toInt(process.env.BLENDER_MAX_ARTIFACT_MB, 1536, 50, 8192) * 1024 * 1024;
+        if (manifest.totalBytes > maxArtifactBytes) {
+          throw new BlenderWorkerError(
+            'blender_budget_exhausted',
+            `blender artifact ${Math.round(manifest.totalBytes / 1024 / 1024)}MB exceeds limit ${Math.round(maxArtifactBytes / 1024 / 1024)}MB`,
+            false,
+          );
+        }
+        await verifyBlenderArtifact(manifest, {
+          framesDir,
+          expected: {
+            jobId: job.jobId,
+            templateId: job.templateId as BlenderTemplateId,
+            assetSetVersion: BLENDER_ASSET_SET_VERSION,
+            width: job.output.width,
+            height: job.output.height,
+            durationFrames: job.output.durationFrames,
+            samples: job.render.samples,
+            seed: job.render.seed,
+          },
+        });
+        if (
+          result.frameCount !== manifest.frameCount ||
+          result.width !== manifest.width ||
+          result.height !== manifest.height ||
+          result.sequenceSha256 !== manifest.sequenceSha256
+        ) {
+          throw new VideoStageError(
+            'blender_render_failed',
+            `worker result does not match manifest for ${job.jobId}`,
+            false,
+          );
+        }
+        const stagedDir = await this.remotionRender.stageBlenderFrames(
+          job.jobId,
+          framesDir,
+          manifest.frameCount,
+        );
+        stagedDirs.push(stagedDir);
+        slides[decision.sceneIndex] = {
+          ...slide,
+          blenderFrames: {
+            dir: stagedDir,
+            frameCount: manifest.frameCount,
+            framePattern: manifest.framePattern,
+            fps: manifest.fps,
+            templateId: job.templateId,
+            jobId: job.jobId,
+            sequenceSha256: manifest.sequenceSha256,
+          },
+        };
+        const sceneEvidence = {
+          sceneId: decision.sceneId,
+          sceneIndex: decision.sceneIndex,
+          templateId: job.templateId,
+          jobId: job.jobId,
+          frameCount: manifest.frameCount,
+          width: manifest.width,
+          height: manifest.height,
+          samples: manifest.samples,
+          renderEngine: manifest.engine,
+          quality: job.render.quality,
+          blenderVersion: manifest.blenderVersion,
+          workerVersion: manifest.workerVersion || health.version,
+          sequenceSha256: manifest.sequenceSha256,
+          keyFrames: manifest.keyFrames,
+          totalBytes: manifest.totalBytes,
+          elapsedSec: manifest.elapsedSec,
+          stagedDir,
+        };
+        evidence.scenes.push(sceneEvidence);
+        await this.persistBlenderEvidence(task, evidence);
+        this.logEvent(task, 'blender_job_done', {
+          jobId: job.jobId,
+          sceneId: decision.sceneId,
+          frames: manifest.frameCount,
+          elapsedSec: manifest.elapsedSec,
+          totalBytes: manifest.totalBytes,
+        });
+      }
+
+      outputPath = this.attemptOutputPath(task, 'blender-remotion.mp4');
+      await fs.mkdir(this.storageDir, { recursive: true });
+      await this.updateTaskAttempt(task, { stage: 'rendering', progress: 72 });
+      await this.remotionRender.renderComposition(
+        resolved.compositionId,
+        inputProps,
+        outputPath,
+        async (percent: number) => {
+          try {
+            await this.updateTaskAttempt(task, {
+              progress: Math.max(72, Math.min(95, 72 + Math.round(percent * 0.23))),
+            });
+          } catch {}
+        },
+        signal,
+      );
+      this.throwIfAborted(task);
+      const buffer = await fs.readFile(outputPath);
+      await this.updateTaskAttempt(task, { actualEngine: BLENDER_ENGINE });
+
+      if (this.visualQa?.isConfigured && this.qaGateMode() !== 'off') {
+        await this.updateTaskAttempt(task, { stage: 'qa', progress: 96 });
+        try {
+          const verdict = await this.reviewRenderedVideo(
+            task,
+            payload,
+            storyboard,
+            outputPath,
+            0,
+            buildSceneTimeline(slides),
+            NATIVE_TOPIC_VIDEO_QA_TIMING,
+            signal,
+          );
+          if (verdict) {
+            await this.updateTaskAttempt(task, {
+              qaScore: verdict.score,
+              qaPassed: verdict.passed,
+              qaRounds: 0,
+            });
+          }
+          await this.persistBlenderEvidence(task, { ...evidence, verdict: verdict || null });
+          this.enforceQaGate(verdict, BLENDER_ENGINE);
+        } catch (error: any) {
+          if (
+            error instanceof VideoQaGateError ||
+            error instanceof ScienceFactGateError ||
+            this.qaGateMode() === 'block'
+          ) {
+            throw error;
+          }
+          this.logger.warn(
+            `[generateByBlender3D] taskId=${task.id} QA warn-only error: ${error?.message || 'unknown'}`,
+          );
+        }
+      } else {
+        await this.persistBlenderEvidence(task, evidence);
+      }
+
+      try {
+        await fs.unlink(outputPath);
+      } catch {}
+      return buffer;
+    } catch (error: any) {
+      if (isDeadlineError(error)) throw error;
+      if (this.blenderFallbackEnabled() && this.isBlenderWorkerFailure(error)) {
+        const reason = String(error?.message || 'unknown').slice(0, 300);
+        try {
+          budget.assertRemaining(
+            engineBudgetEstimate('remotion') + FINAL_OUTPUT_RESERVE_MS,
+            'blender -> remotion fallback',
+          );
+        } catch {
+          throw new VideoStageError(
+            'blender_budget_exhausted',
+            `blender failed (${reason}); no budget left for the explicit remotion fallback`,
+            false,
+          );
+        }
+        await this.persistBlenderEvidence(task, {
+          ...evidence,
+          degradedTo: 'remotion',
+          degradeReason: reason,
+          failedAt: new Date().toISOString(),
+        });
+        this.logEvent(task, 'blender_fallback', { to: 'remotion', reason });
+        this.logger.warn(
+          `[generateByBlender3D] taskId=${task.id} explicit fallback to remotion: ${reason}`,
+        );
+        try {
+          const fallbackBuffer = await this.generateByRemotion(task, payload);
+          if (fallbackBuffer) {
+            await this.updateTaskAttempt(task, {
+              actualEngine: 'remotion',
+              qaEvidence: {
+                ...((task.qaEvidence as any) || {}),
+                degradedFrom: BLENDER_ENGINE,
+                degradedTo: 'remotion',
+                degradeReason: reason,
+              },
+            } as any);
+            return fallbackBuffer;
+          }
+        } catch (fallbackError: any) {
+          throw new VideoStageError(
+            'blender_render_failed',
+            `blender failed (${reason}); remotion fallback also failed: ${fallbackError?.message || 'unknown'}`,
+            false,
+          );
+        }
+      }
+      throw this.toBlenderStageError(error);
+    } finally {
+      if (outputPath) {
+        await fs.unlink(outputPath).catch(() => undefined);
+      }
+      if (inputProps) {
+        await this.remotionRender.cleanupNarrationFiles(inputProps).catch(() => undefined);
+      }
+      for (const dir of stagedDirs) {
+        await this.remotionRender.cleanupStagedBlenderFrames(dir).catch(() => undefined);
+      }
+    }
+  }
+
+  private planBlenderScenes(storyboard: { scenes?: unknown[] }): BlenderScenePlan {
+    return new BlenderEligibilityPlanner().plan(storyboard);
+  }
+
+  private buildBlenderSceneJob(
+    task: VideoGenerationTask,
+    decision: BlenderPlannedScene,
+    slideFrames: number,
+    quality: BlenderQuality,
+  ): BlenderJobInput {
+    const token = String(task.attemptToken || task.uuid || 'attempt')
+      .replace(/[^A-Za-z0-9]/g, '')
+      .slice(0, 8);
+    const jobId = `t${task.id}-a${task.attemptCount || 0}-${token || 'x'}-s${decision.sceneIndex + 1}`;
+    return buildBlenderJob({
+      jobId,
+      sceneId: decision.sceneId,
+      action: decision.action,
+      durationFrames: Math.min(240, Math.max(24, Math.round(slideFrames))),
+      quality,
+      samples: resolveBlenderSamples(quality),
+    });
+  }
+
+  private blenderFallbackEnabled(): boolean {
+    return (
+      String(process.env.BLENDER_FALLBACK || 'off')
+        .trim()
+        .toLowerCase() === 'remotion'
+    );
+  }
+
+  private blenderEnabled(): boolean {
+    const value = String(process.env.VIDEO_BLENDER_ENABLED || 'false')
+      .trim()
+      .toLowerCase();
+    return value === '1' || value === 'true' || value === 'on';
+  }
+
+  private isBlenderWorkerFailure(error: unknown): boolean {
+    if (error instanceof BlenderWorkerError) return true;
+    return (
+      error instanceof VideoStageError &&
+      ['blender_unavailable', 'blender_render_failed', 'blender_budget_exhausted', 'blender_job_invalid'].includes(
+        error.code,
+      )
+    );
+  }
+
+  private toBlenderStageError(error: unknown): unknown {
+    if (isDeadlineError(error)) return error;
+    if (
+      error instanceof VideoQaGateError ||
+      error instanceof ScienceFactGateError ||
+      error instanceof VideoPreflightError
+    ) {
+      return error;
+    }
+    if (error instanceof VideoStageError) return error;
+    if (error instanceof BlenderWorkerError) {
+      if (error.code === 'blender_job_invalid') {
+        return new VideoStageError('preflight_failed', error.message, false);
+      }
+      return new VideoStageError(error.code, error.message, error.retryable);
+    }
+    return new VideoStageError(
+      'blender_render_failed',
+      String((error as any)?.message || error || 'blender render failed'),
+      false,
+    );
+  }
+
+  private async persistBlenderEvidence(
+    task: VideoGenerationTask,
+    blender: Record<string, any>,
+  ): Promise<void> {
+    try {
+      await this.updateTaskAttempt(task, {
+        qaEvidence: {
+          ...((task.qaEvidence as any) || {}),
+          blender,
+        },
+      } as any);
+    } catch (error: any) {
+      this.logger.warn(
+        `[blender] taskId=${task.id} failed to persist evidence: ${error?.message || error}`,
+      );
+    }
+  }
+
   private async generateByRemotion(
     task: VideoGenerationTask,
     payload: Record<string, any>,
@@ -3613,7 +4117,11 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     return 'day';
   }
 
-  private async computeCacheKey(content: Content, payload: Record<string, any>): Promise<string> {
+  private async computeCacheKey(
+    content: Content,
+    payload: Record<string, any>,
+    engine?: VideoRenderEngine,
+  ): Promise<string> {
     const hasWhiteboard = this.payloadHasWhiteboard(payload);
     const whiteboardAssetHashes = hasWhiteboard
       ? await this.hashWhiteboardSourceAssets(payload)
@@ -3645,8 +4153,35 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         version: SUBTITLE_HOLD_VERSION,
         enabled: String(process.env.SUBTITLE_HOLD ?? 'on').trim().toLowerCase() !== 'off',
       },
+      // 只有 Blender 任务加入这组维度：模板、资产、质量、分辨率、worker 版本
+      // 任何一项变化都必须重新渲染序列帧，不能复用旧的 2D/3D MP4。
+      ...(engine === BLENDER_ENGINE
+        ? {
+            blender: blenderCacheSeed({
+              templateIds: this.blenderCacheTemplateIds(payload),
+            }),
+          }
+        : {}),
     });
     return createHash('sha1').update(seed).digest('hex');
+  }
+
+  /** 缓存 key 只关心会用到的模板集合，不读取 worker 实时状态。 */
+  private blenderCacheTemplateIds(payload: Record<string, any>): string[] {
+    const scenes = [
+      ...(Array.isArray(payload?.__storyboard?.scenes) ? payload.__storyboard.scenes : []),
+      ...this.effectiveWatchScenes(payload),
+    ];
+    const ids = new Set<string>();
+    for (const scene of scenes) {
+      const motion = String(scene?.interaction?.action3d?.motion || '')
+        .trim()
+        .toLowerCase();
+      if (motion === 'slide') ids.add('bear-slide');
+      else if (motion === 'dribble') ids.add('bear-dribble');
+      else if (motion) ids.add(`action-${motion.slice(0, 20)}`);
+    }
+    return Array.from(ids).sort();
   }
 
   private effectiveWatchScenes(payload?: Record<string, any>): Record<string, any>[] {
@@ -3735,19 +4270,14 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     if (engine === 'dsh') {
       return 'dsh';
     }
+    if (engine === BLENDER_ENGINE) {
+      return 'blender-3d';
+    }
     return String(process.env.VIDEO_PROVIDER_NAME || 'third_party').trim();
   }
 
   private normalizeRenderEngine(value: unknown): VideoRenderEngine {
-    const raw = String(value || 'auto')
-      .trim()
-      .toLowerCase();
-    if (raw === 'hyperframes') return 'hyperframes';
-    if (raw === 'remotion') return 'remotion';
-    if (raw === 'dynamic-remotion') return 'dynamic-remotion';
-    if (raw === 'dsh') return 'dsh';
-    if (raw === 'agent-remotion') return 'agent-remotion';
-    return 'auto';
+    return normalizeRenderEngineValue(value);
   }
 
   private resolveEngineOrder(
@@ -3790,14 +4320,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
   }
 
   private baseEngineOrder(engine: VideoRenderEngine): RenderAttemptEngine[] {
-    if (engine === 'hyperframes') return ['hyperframes'];
-    if (engine === 'remotion') return ['dynamic-remotion', 'remotion'];
-    if (engine === 'dynamic-remotion') return ['dynamic-remotion'];
-    if (engine === 'dsh') return ['dsh', 'dynamic-remotion', 'remotion', 'hyperframes'];
-    if (engine === 'agent-remotion') {
-      return ['agent-remotion', 'dynamic-remotion', 'remotion', 'hyperframes'];
-    }
-    return defaultRenderEngines();
+    return baseEngineOrderFor(engine);
   }
 
   private isThirdPartyEnabled(): boolean {

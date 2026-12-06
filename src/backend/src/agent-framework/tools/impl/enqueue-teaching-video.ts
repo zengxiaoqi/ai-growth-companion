@@ -2,6 +2,10 @@ import { Injectable, Optional } from '@nestjs/common';
 import { LessonVideoQueueService } from '../../../modules/learning/lesson-video-queue.service';
 import { UsersService } from '../../../modules/users/users.service';
 import type { VideoRenderEngine } from '../../../database/entities/video-generation-task.entity';
+import {
+  RENDER_ENGINE_VALUES,
+  normalizeRenderEngineValue,
+} from '../../../modules/learning/video/render-engines';
 import { BaseTool } from '../base-tool';
 import { RegisterTool } from '../decorators/register-tool';
 import type { ToolExecutionContext, ToolMetadata, ToolResult } from '../../core';
@@ -28,8 +32,8 @@ export class EnqueueTeachingVideoTool extends BaseTool<EnqueueTeachingVideoInput
         childId: { type: 'number', description: '孩子ID' },
         engine: {
           type: 'string',
-          enum: ['auto', 'hyperframes', 'remotion'],
-          description: '渲染引擎，默认 auto',
+          enum: ['auto', 'hyperframes', 'remotion', 'dynamic-remotion', 'dsh', 'agent-remotion', 'blender-3d'],
+          description: '渲染引擎，默认 auto；blender-3d 需部署未启用时显式请求会失败',
         },
         force: {
           type: 'boolean',
@@ -78,7 +82,7 @@ export class EnqueueTeachingVideoTool extends BaseTool<EnqueueTeachingVideoInput
 
     const engine = this.normalizeEngine(args.engine);
     if (!engine) {
-      return this.fail('engine must be one of: auto, hyperframes, remotion');
+      return this.fail(`engine must be one of: ${RENDER_ENGINE_VALUES.join(', ')}`);
     }
 
     try {
@@ -103,9 +107,7 @@ export class EnqueueTeachingVideoTool extends BaseTool<EnqueueTeachingVideoInput
     const raw = String(value || 'auto')
       .trim()
       .toLowerCase();
-    if (raw === 'auto') return 'auto';
-    if (raw === 'hyperframes') return 'hyperframes';
-    if (raw === 'remotion') return 'remotion';
-    return null;
+    if (!(RENDER_ENGINE_VALUES as readonly string[]).includes(raw)) return null;
+    return normalizeRenderEngineValue(raw);
   }
 }

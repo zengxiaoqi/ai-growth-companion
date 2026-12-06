@@ -6,7 +6,10 @@ export type VideoFailureCode =
   | 'preflight_failed'
   | 'qa_failed'
   | 'render_failed'
-  | 'budget_exhausted';
+  | 'budget_exhausted'
+  | 'blender_unavailable'
+  | 'blender_render_failed'
+  | 'blender_budget_exhausted';
 
 export class VideoStageError extends Error {
   constructor(
@@ -98,6 +101,26 @@ export function engineBudgetEstimate(engine: string): number {
     hyperframes: 8 * 60 * 1000,
     dsh: 12 * 60 * 1000,
     'third-party': 5 * 60 * 1000,
+    // P1 的保守起点：1080p/16 采样实测约 43 分钟/90 帧，720p 约 19 分钟。
+    // 默认 30 分钟总预算下只够 draft 短样片；正式 standard/hero 必须显式提高
+    // VIDEO_TASK_DEADLINE_MS，不能靠这里给一个乐观数字把任务放进必败区。
+    'blender-3d': 15 * 60 * 1000,
   };
   return estimates[engine] ?? 5 * 60 * 1000;
+}
+
+/**
+ * Blender 单 Job 的预算估算。按 P0 实测 1080p/16 采样 ≈ 28.5s/帧 外推，
+ * 以 1280×720 为基准做像素面积缩放；仅用于启动前拒绝明显超预算的任务，
+ * 不作为性能承诺。环境有 GPU 后应用实测值替换。
+ */
+export function blenderJobEstimateMs(
+  durationFrames: number,
+  samples: number,
+  width = 1280,
+): number {
+  const frames = Math.max(24, Math.round(durationFrames));
+  const sampleCount = Math.max(1, Math.round(samples));
+  const pixelScale = Math.max(0.05, (width / 1280) ** 2);
+  return Math.ceil(frames * sampleCount * 0.8 * pixelScale * 1000);
 }

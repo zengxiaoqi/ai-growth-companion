@@ -54,7 +54,6 @@ export const DRIBBLE_PREVIEW: ThreeStageScene = {
   ballRestY: 0.27,
   durationFrames: 96,
   accent: "#4d96ff",
-  label: "小熊",
 };
 
 /**
@@ -90,3 +89,26 @@ export const DRIBBLE_GUESTS_PREVIEW: ThreeStageScene = {
 };
 
 export const PLAYGROUND_WORLD = { venue: "playground" };
+
+/** P0 A/B: exactly the action params and duration used by the Blender jobs. */
+export const BLENDER_AB_SLIDE: ThreeStageScene = {
+  motion: "slide",
+  actorId: "bear",
+  rig: { fur: "#a9744f", belly: "#f0d3b2", ears: "round", tail: "stub", scale: 1 },
+  start: [0.66, 2.6, 0],
+  end: [4.26, 0.3, 0],
+  durationFrames: 90,
+  accent: "#4d96ff",
+};
+
+export const BLENDER_AB_DRIBBLE: ThreeStageScene = {
+  motion: "dribble",
+  actorId: "bear",
+  rig: { fur: "#a9744f", belly: "#f0d3b2", ears: "round", tail: "stub", scale: 1 },
+  start: [0.9, 0.95, 0.35],
+  end: [0.9, 0.95, 0.35],
+  bounce: { periodFrames: 18, height: 0.62 },
+  ballRestY: 0.27,
+  durationFrames: 96,
+  accent: "#4d96ff",
+};

@@ -8,90 +8,15 @@ import {
 } from "remotion";
 import { SPRING_CONFIGS } from "../theme/animations";
 import { PALETTE } from "../theme/colors";
-import { FONT_FAMILY, FONT_SIZES } from "../theme/fonts";
+import { FONT_FAMILY } from "../theme/fonts";
 import { BackgroundBubbles } from "../components/BackgroundBubbles";
+import { SubtitleBar, SUBTITLE_BAR_HEIGHT } from "../components/SubtitleBar";
 import { AnimatedSceneRouter } from "./animated/AnimatedSceneRouter";
 import type { TeachingSlide } from "../data/topic-video";
 
 type SlideSceneProps = {
   data: TeachingSlide;
   index: number;
-};
-
-// ─────────────────────────────────────────────────────────────────
-// Subtitle bar shown at the bottom of every slide.
-// Renders the narration text so visual content and audio are tightly
-// linked — children can read along while listening.
-// ─────────────────────────────────────────────────────────────────
-const SUBTITLE_BAR_HEIGHT = 100;
-
-const SubtitleBar: React.FC<{ narration: string; accentColor: string }> = ({
-  narration,
-  accentColor,
-}) => {
-  const frame = useCurrentFrame();
-
-  // Fade in over first 12 frames, stay visible for the rest of the slide
-  const opacity = interpolate(frame, [0, 12], [0, 1], {
-    extrapolateRight: "clamp",
-  });
-
-  if (!narration) return null;
-
-  // Dynamically adjust font size for longer narration
-  const fontSize = narration.length > 80 ? 22 : narration.length > 50 ? 25 : 28;
-
-  return (
-    <div
-      style={{
-        position: "absolute",
-        bottom: 0,
-        left: 0,
-        right: 0,
-        height: SUBTITLE_BAR_HEIGHT,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: "0 48px",
-        opacity,
-        // Semi-transparent dark gradient so text is readable on any bg color
-        background:
-          "linear-gradient(to top, rgba(0,0,0,0.72) 0%, rgba(0,0,0,0.54) 60%, transparent 100%)",
-        zIndex: 10,
-      }}
-    >
-      {/* Left accent strip */}
-      <div
-        style={{
-          width: 4,
-          height: 36,
-          borderRadius: 2,
-          backgroundColor: accentColor,
-          marginRight: 14,
-          flexShrink: 0,
-        }}
-      />
-      <p
-        style={{
-          fontFamily: FONT_FAMILY,
-          fontSize,
-          fontWeight: 700,
-          color: "#FFFFFF",
-          margin: 0,
-          lineHeight: 1.45,
-          letterSpacing: "0.04em",
-          textShadow: "0 1px 6px rgba(0,0,0,0.6)",
-          // Clamp to 3 lines to accommodate longer narration
-          display: "-webkit-box",
-          WebkitLineClamp: 3,
-          WebkitBoxOrient: "vertical",
-          overflow: "hidden",
-        }}
-      >
-        {narration}
-      </p>
-    </div>
-  );
 };
 
 // ─────────────────────────────────────────────────────────────────

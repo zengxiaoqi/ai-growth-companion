@@ -12,6 +12,10 @@ import {
   MinLength,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  VIDEO_RENDER_ENGINES,
+  type VideoRenderEngine,
+} from '../../database/entities/video-generation-task.entity';
 
 // ─── POST /learning/start ────────────────────────────────────────────
 export class StartLearningDto {
@@ -302,10 +306,14 @@ export class CreateVideoTaskDto {
   @IsBoolean()
   force?: boolean;
 
-  @ApiPropertyOptional({ description: 'Video render engine', example: 'auto' })
+  @ApiPropertyOptional({
+    description: 'Video render engine',
+    enum: VIDEO_RENDER_ENGINES,
+    example: 'auto',
+  })
   @IsOptional()
-  @IsString()
-  engine?: string;
+  @IsIn(VIDEO_RENDER_ENGINES)
+  engine?: VideoRenderEngine;
 
   @ApiPropertyOptional({
     description: 'Parent-initiated regeneration can be shown without a second approval',
@@ -405,9 +413,9 @@ export class QuickVideoGenerateDto {
 
   @ApiPropertyOptional({
     description: '渲染引擎',
-    enum: ['auto', 'hyperframes', 'remotion', 'dynamic-remotion', 'dsh', 'agent-remotion'],
+    enum: VIDEO_RENDER_ENGINES,
   })
   @IsOptional()
-  @IsString()
-  renderEngine?: string;
+  @IsIn(VIDEO_RENDER_ENGINES)
+  renderEngine?: VideoRenderEngine;
 }

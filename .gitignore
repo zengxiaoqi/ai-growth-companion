@@ -100,3 +100,10 @@ key.properties
 src/frontend/android/app/keystore/
 google-services.json
 GoogleService-Info.plist
+
+# Blender worker 本机产物（完整 PNG 序列/测试渲染体积大，仅保留模板与源码）
+src/blender-renderer/out/
+# Blender 自动备份
+*.blend1
+# src/video-remotion/src/data 是源码目录，不受上面的运行数据 data/ 规则影响
+!src/video-remotion/src/data/

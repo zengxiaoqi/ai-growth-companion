@@ -2,6 +2,8 @@ import { Config } from "@remotion/cli/config";
 
 Config.setVideoImageFormat("jpeg");
 Config.setOverwriteOutput(true);
+Config.setPixelFormat("yuv420p");
+Config.setColorSpace("bt709");
 
 /**
  * 预览专用入口：`src/__preview/index.ts`（preview-prepare.js 生成，注册的是

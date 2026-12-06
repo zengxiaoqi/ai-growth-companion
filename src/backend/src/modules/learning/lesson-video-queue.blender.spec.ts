@@ -1,0 +1,199 @@
+import { LessonVideoQueueService } from './lesson-video-queue.service';
+import { VideoBudget, VideoStageError } from './video-reliability';
+import type { VideoGenerationTask } from '../../database/entities/video-generation-task.entity';
+
+function makeService() {
+  const service = new LessonVideoQueueService(
+    {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+  );
+  Object.assign(service as any, {
+    ensureWhiteboardPayload: (payload: any) => payload,
+    ensureTopicAlignedVideoPayload: (payload: any) => payload,
+    updateTaskAttempt: async () => true,
+    persistStoryboardToContent: async () => undefined,
+    logEvent: () => undefined,
+    videoErrorCode: () => 'blender_render_failed',
+    logger: { log: () => undefined, warn: () => undefined, error: () => undefined },
+  });
+  return service;
+}
+
+function makeTask(overrides: Partial<VideoGenerationTask> = {}): VideoGenerationTask {
+  return {
+    id: 7,
+    renderEngine: 'blender-3d',
+    progress: 0,
+    startedAt: new Date(),
+    attemptToken: null,
+    ...overrides,
+  } as VideoGenerationTask;
+}
+
+const savedFallback = process.env.BLENDER_FALLBACK;
+const savedEnabled = process.env.VIDEO_BLENDER_ENABLED;
+
+afterEach(() => {
+  if (savedFallback === undefined) delete process.env.BLENDER_FALLBACK;
+  else process.env.BLENDER_FALLBACK = savedFallback;
+  if (savedEnabled === undefined) delete process.env.VIDEO_BLENDER_ENABLED;
+  else process.env.VIDEO_BLENDER_ENABLED = savedEnabled;
+});
+
+describe('LessonVideoQueueService blender failure semantics', () => {
+  it('returns the blender buffer without entering a generic fallback', async () => {
+    const service = makeService();
+    const expected = Buffer.from('blender-video');
+    const calls: string[] = [];
+    (service as any).generateByBlender3D = async () => {
+      calls.push('blender');
+      return expected;
+    };
+    (service as any).generateByRemotion = async () => {
+      calls.push('remotion');
+      return Buffer.from('fallback');
+    };
+
+    const result = await (service as any).generateVideoBufferWithEngines(makeTask(), {});
+
+    expect(result.buffer).toBe(expected);
+    expect(result.providerTaskId).toBeNull();
+    expect(calls).toEqual(['blender']);
+  });
+
+  it('rethrows a blender failure instead of falling through to remotion', async () => {
+    const service = makeService();
+    const failure = new VideoStageError('blender_render_failed', 'blender exploded');
+    const calls: string[] = [];
+    (service as any).generateByBlender3D = async () => {
+      throw failure;
+    };
+    (service as any).generateByRemotion = async () => {
+      calls.push('remotion');
+      return Buffer.from('fallback');
+    };
+
+    await expect(
+      (service as any).generateVideoBufferWithEngines(makeTask(), {}),
+    ).rejects.toBe(failure);
+    expect(calls).toEqual([]);
+  });
+
+  it('treats a null blender buffer as a non-retryable blender failure', async () => {
+    const service = makeService();
+    (service as any).generateByBlender3D = async () => null;
+
+    await expect(
+      (service as any).generateVideoBufferWithEngines(makeTask(), {}),
+    ).rejects.toMatchObject({
+      code: 'blender_render_failed',
+      retryable: false,
+      message: 'blender-3d returned empty buffer',
+    });
+  });
+
+  it('only enables the explicit remotion fallback from the environment', () => {
+    const service = makeService();
+    delete process.env.BLENDER_FALLBACK;
+    expect((service as any).blenderFallbackEnabled()).toBe(false);
+    process.env.BLENDER_FALLBACK = 'off';
+    expect((service as any).blenderFallbackEnabled()).toBe(false);
+    process.env.BLENDER_FALLBACK = 'REMOTION';
+    expect((service as any).blenderFallbackEnabled()).toBe(true);
+  });
+
+  it('fails fast when the deployment switch is off', async () => {
+    const service = makeService();
+    delete process.env.VIDEO_BLENDER_ENABLED;
+
+    await expect(
+      (service as any).generateByBlender3D(
+        makeTask(),
+        {},
+        new VideoBudget(30 * 60 * 1000),
+      ),
+    ).rejects.toMatchObject({
+      code: 'blender_unavailable',
+      retryable: false,
+      message: 'blender-3d is disabled; set VIDEO_BLENDER_ENABLED=true on a worker-enabled deployment',
+    });
+  });
+
+  it('proceeds past the deployment switch when enabled', async () => {
+    const service = makeService();
+    process.env.VIDEO_BLENDER_ENABLED = 'true';
+
+    await expect(
+      (service as any).generateByBlender3D(
+        makeTask(),
+        {},
+        new VideoBudget(30 * 60 * 1000),
+      ),
+    ).rejects.toMatchObject({
+      code: 'preflight_failed',
+      message: 'blender-3d requires a topic',
+    });
+  });
+
+  it('classifies worker and stage blender failures as fallback-eligible', () => {
+    const service = makeService();
+    expect(
+      (service as any).isBlenderWorkerFailure(
+        new VideoStageError('blender_unavailable', 'worker down'),
+      ),
+    ).toBe(true);
+    expect(
+      (service as any).isBlenderWorkerFailure(
+        new VideoStageError('blender_render_failed', 'render failed'),
+      ),
+    ).toBe(true);
+    expect(
+      (service as any).isBlenderWorkerFailure(
+        new VideoStageError('blender_budget_exhausted', 'budget'),
+      ),
+    ).toBe(true);
+    expect(
+      (service as any).isBlenderWorkerFailure(new VideoStageError('preflight_failed', 'bad')),
+    ).toBe(false);
+  });
+
+  it('adds blender dimensions only to blender cache keys', async () => {
+    const service = makeService();
+    const content = { id: 1, updatedAt: '2026-12-06T00:00:00.000Z' } as any;
+    const payload = {
+      topic: '小熊滑滑梯',
+      __storyboard: {
+        scenes: [{ id: 'scene-1', interaction: { action3d: { motion: 'slide' } } }],
+      },
+    };
+    const savedSamples = process.env.BLENDER_RENDER_SAMPLES;
+
+    try {
+      const remotionA = await (service as any).computeCacheKey(content, payload, 'remotion');
+      const remotionB = await (service as any).computeCacheKey(content, payload, 'remotion');
+      const blenderA = await (service as any).computeCacheKey(content, payload, 'blender-3d');
+      expect(remotionB).toBe(remotionA);
+      expect(blenderA).not.toBe(remotionA);
+
+      process.env.BLENDER_RENDER_SAMPLES = '32';
+      const blenderB = await (service as any).computeCacheKey(content, payload, 'blender-3d');
+      expect(blenderB).not.toBe(blenderA);
+
+      const dribble = {
+        ...payload,
+        __storyboard: {
+          scenes: [{ id: 'scene-1', interaction: { action3d: { motion: 'dribble' } } }],
+        },
+      };
+      const blenderC = await (service as any).computeCacheKey(content, dribble, 'blender-3d');
+      expect(blenderC).not.toBe(blenderB);
+    } finally {
+      if (savedSamples === undefined) delete process.env.BLENDER_RENDER_SAMPLES;
+      else process.env.BLENDER_RENDER_SAMPLES = savedSamples;
+    }
+  });
+});

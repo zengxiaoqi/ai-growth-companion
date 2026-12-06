@@ -34,6 +34,8 @@ import { resolveRemotionProjectDir } from './remotion-paths';
 import { arbitrateNativeTemplate, collectSceneCast } from './video/native-template-arbiter';
 import { findAnimalMentions } from './animal-subjects.config';
 import { throwIfVideoAborted } from './video-reliability';
+import type { BlenderScenePlan } from './video/blender-eligibility';
+import { BLENDER_FRAME_PATTERN } from './video/blender-job';
 
 export type ResolvedComposition = {
   compositionId: string;
@@ -559,6 +561,105 @@ export class RemotionRenderService implements OnModuleInit {
     });
 
     return { compositionId: 'TopicVideo', inputProps: videoData };
+  }
+
+  /**
+   * Blender 混合成片的输入装配。
+   *
+   * 与常规 `buildVideoDataFromLesson` 不同：这里直接以 `__storyboard.scenes` 为唯一
+   * 场景来源，保证资格判定里的 sceneIndex 与最终 slides 一一对应；不再经过
+   * `deriveWatchSceneDocument` 的重排/补页，否则 Blender 帧会被贴到别的幕上。
+   * 旁白仍由统一 TTS 生成，帧数由真实音频长度决定，Blender 不参与音频。
+   */
+  async resolveBlenderLesson(
+    input: ResolveCompositionInput,
+    storyboard: { scenes?: unknown[] },
+    plan: BlenderScenePlan,
+  ): Promise<ResolvedComposition> {
+    const payload = this.normalizePayload(input);
+    const domain = this.inferDomain(payload.topic, payload);
+    const theme = DOMAIN_THEMES[domain] || DOMAIN_THEMES.language;
+    const scenes = (Array.isArray(storyboard?.scenes) ? storyboard.scenes : [])
+      .filter((scene): scene is Record<string, any> => !!scene && typeof scene === 'object')
+      .slice(0, 16);
+    if (scenes.length === 0) {
+      throw new Error('blender lesson requires at least one storyboard scene');
+    }
+    for (const decision of plan.blenderScenes) {
+      if (decision.sceneIndex < 0 || decision.sceneIndex >= scenes.length) {
+        throw new Error(
+          `blender scene ${decision.sceneId} is outside the first 16 storyboard scenes`,
+        );
+      }
+    }
+
+    const slides = scenes.map((scene, index) => this.buildSlideFromScene(scene, index, domain));
+    const videoData: TeachingVideoData = {
+      title: this.toText(
+        payload.videoLesson?.title,
+        this.toText(payload.title, `认识${payload.topic}`),
+      ),
+      subtitle: this.toText(
+        payload.summary,
+        payload.ageGroup ? `${payload.ageGroup}岁启蒙课程` : `${slides.length}个知识点动画课`,
+      ),
+      introBg: theme.introBg,
+      outroBg: theme.outroBg,
+      slides,
+    };
+    const enriched = await this.generateNarrationAudioFiles(videoData);
+    this.logger.log(
+      `[resolveBlenderLesson] topic="${payload.topic}", scenes=${scenes.length}, blenderScenes=${plan.blenderScenes.length}`,
+    );
+    return { compositionId: 'TopicVideo', inputProps: enriched };
+  }
+
+  /**
+   * 把 worker 产物根里的序列帧 stage 到 Remotion public/ 下。Remotion 的
+   * staticFile 只服务 public/，且无头浏览器不能访问任意绝对路径；复制后
+   * 由调用方在合成结束的 finally 里删除，避免 PNG 长期占用项目盘。
+   */
+  async stageBlenderFrames(
+    jobId: string,
+    sourceDir: string,
+    frameCount: number,
+  ): Promise<string> {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/.test(jobId)) {
+      throw new Error(`invalid blender jobId for staging: ${jobId}`);
+    }
+    const count = Math.round(Number(frameCount));
+    if (!Number.isInteger(count) || count < 1 || count > 240) {
+      throw new Error(`invalid blender frameCount for staging: ${frameCount}`);
+    }
+    const sourceRoot = path.resolve(sourceDir);
+    const publicDir = path.join(this.remotionDir, 'public');
+    const targetDir = path.join(publicDir, 'blender', jobId);
+    await fs.rm(targetDir, { recursive: true, force: true });
+    await fs.mkdir(targetDir, { recursive: true });
+
+    const files = Array.from({ length: count }, (_, index) =>
+      BLENDER_FRAME_PATTERN.replace('%04d', String(index + 1).padStart(4, '0')),
+    );
+    for (let cursor = 0; cursor < files.length; cursor += 6) {
+      await Promise.all(
+        files.slice(cursor, cursor + 6).map(async (file) => {
+          const source = path.join(sourceRoot, file);
+          const stat = await fs.stat(source).catch(() => null);
+          if (!stat?.isFile()) throw new Error(`blender frame missing before staging: ${file}`);
+          await fs.copyFile(source, path.join(targetDir, file));
+        }),
+      );
+    }
+    return `blender/${jobId}`;
+  }
+
+  async cleanupStagedBlenderFrames(publicDir: string): Promise<void> {
+    if (!/^blender\/[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/.test(String(publicDir))) return;
+    const target = path.join(this.remotionDir, 'public', publicDir);
+    const root = path.join(this.remotionDir, 'public', 'blender');
+    const relative = path.relative(root, target);
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return;
+    await fs.rm(target, { recursive: true, force: true });
   }
 
   private normalizePayload(input: ResolveCompositionInput, ageGroup?: string): LessonVideoPayload {

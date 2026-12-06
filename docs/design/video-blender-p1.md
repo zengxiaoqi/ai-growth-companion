@@ -153,6 +153,23 @@ frames * samples * 0.8 * (width / 1280)^2 * 1000 ms
 
 示例：90 帧 / 16 samples / 1280 宽 ≈ 19.2 min；1920 宽 ≈ 43.2 min。`engineBudgetEstimate('blender-3d')` 取 15 min 作为保守起点；默认 30 min 任务预算只适合 draft 短样片，正式 standard/hero 必须显式提高 `VIDEO_TASK_DEADLINE_MS`。
 
+### P2 成本门禁（估算值）
+
+启动首个 Blender Job 前，按全部 Blender 幕的总帧数、采样数和宽度做一次任务级估算，写入 `qaEvidence.blender.costEstimate`；超过任一上限直接以 `blender_budget_exhausted` 失败，不创建 worker Job。
+
+| 环境变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `BLENDER_COST_USD_PER_SECOND` | `0.0004` | GPU 等价单价；0 表示金额不计价，只保留时长门禁 |
+| `BLENDER_MAX_TASK_COST_USD` | `1` | 单任务估算金额上限；0 表示不限制金额 |
+| `BLENDER_MAX_TASK_RENDER_SEC` | `2400` | 单任务估算渲染时长上限；0 表示不限制时长 |
+
+假设与边界：
+
+- 当前环境是 CPU Cycles，没有真实 GPU 单价；默认金额按 GPU 实例 $1.44/小时折算，仅用于拦截明显超预算的 standard/hero 场景，**不是账单**。
+- 估算公式沿用 P0 实测外推（上方 `blenderJobEstimateMs`），对 720p draft 偏保守；103 帧 / 16 samples / 720p 实测约 712s，估算约 1319s。
+- 接入真实 GPU 计费后，用上述环境变量覆盖单价与上限；金额与时长任一为 0 表示关闭该维度门禁。
+- 现有 `VIDEO_TASK_DEADLINE_MS` 的单 Job 剩余预算检查仍然保留，成本门禁是额外的任务级前置检查。
+
 人日估算（无法在本环境实测，按方案 P1 5–7 人日口径）：
 
 - 引擎枚举接入与 6 处同步点：1–1.5 人日。

@@ -78,6 +78,11 @@ import {
 } from './video/blender-eligibility';
 import { computeRenderMetrics, type RenderMetrics } from './video/render-metrics';
 import {
+  estimateBlenderCost,
+  evaluateBlenderCostGate,
+  resolveBlenderCostModel,
+} from './video/blender-cost';
+import {
   BlenderWorkerClient,
   BlenderWorkerError,
 } from './video/blender-worker.client';
@@ -2893,6 +2898,38 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * 单任务成本门禁：按所有 Blender 幕的总帧数、采样数和宽度估算渲染时长，
+   * 再按 GPU 等价单价折算金额。估算只用于启动前拦截，不作为性能承诺。
+   */
+  private estimateBlenderTaskCost(
+    plan: BlenderScenePlan,
+    slides: any[],
+    samples: number,
+    size: { width: number; height: number },
+  ) {
+    const frames = plan.blenderScenes.reduce((sum, decision) => {
+      const slide = slides[decision.sceneIndex];
+      const slideFrames = Math.max(24, Math.round(Number(slide?.durationFrames) || 0) || 24);
+      return sum + resolveBlenderJobFrames(slideFrames, decision.action.durationFrames);
+    }, 0);
+    const model = resolveBlenderCostModel(process.env);
+    const estimate = estimateBlenderCost({
+      frames,
+      samples,
+      width: size.width,
+      height: size.height,
+    }, model);
+    return {
+      ...estimate,
+      gate: evaluateBlenderCostGate(estimate, model),
+      limits: {
+        maxTaskCostUsd: model.maxTaskCostUsd,
+        maxRenderSec: model.maxRenderSec,
+      },
+    };
+  }
+
+  /**
    * blender-3d 混合成片：资格判定 → Job 校验 → worker 渲染 → 序列帧校验 →
    * Remotion 合成 → 现有 QA。顺序与方案 §8.3 一致。
    *
@@ -2990,6 +3027,16 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       const resolved = await this.remotionRender.resolveBlenderLesson(payload, storyboard, plan);
       inputProps = resolved.inputProps;
       const slides = Array.isArray(inputProps?.slides) ? inputProps.slides : [];
+      const costEstimate = this.estimateBlenderTaskCost(plan, slides, samples, size);
+      evidence.costEstimate = costEstimate;
+      await this.persistBlenderEvidence(task, evidence);
+      if (!costEstimate.gate.allowed) {
+        throw new VideoStageError(
+          'blender_budget_exhausted',
+          `blender cost gate: ${costEstimate.gate.reason}`,
+          false,
+        );
+      }
       const total = plan.blenderScenes.length;
       for (let position = 0; position < total; position += 1) {
         this.throwIfAborted(task);

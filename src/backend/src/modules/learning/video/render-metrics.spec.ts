@@ -30,6 +30,7 @@ describe('render metrics', () => {
           qaPassed: true,
           qaEvidence: {
             blender: {
+              costEstimate: { estimatedCostUsd: 0.52 },
               scenes: [
                 { frameCount: 24, elapsedSec: 100, totalBytes: 1000 },
                 { frameCount: 48, elapsedSec: 200, totalBytes: 2000 },
@@ -120,6 +121,8 @@ describe('render metrics', () => {
       failed: 1,
       frames: 72,
       artifactBytes: 3000,
+      estimatedCostUsd: 0.52,
+      tasksWithCostEstimate: 1,
       averageSceneRenderSec: 300,
       failureCodes: { blender_render_failed: 1 },
     });

@@ -55,6 +55,8 @@ export interface RenderMetrics {
     degraded: number;
     frames: number;
     artifactBytes: number;
+    estimatedCostUsd: number;
+    tasksWithCostEstimate: number;
     averageSceneRenderSec: number | null;
     failureCodes: Record<string, number>;
   };
@@ -128,6 +130,11 @@ function artifactBytes(task: RenderMetricsTask): number {
     const bytes = Number(scene?.totalBytes);
     return sum + (Number.isFinite(bytes) && bytes > 0 ? bytes : 0);
   }, 0);
+}
+
+function estimatedTaskCostUsd(task: RenderMetricsTask): number {
+  const cost = Number(task.qaEvidence?.blender?.costEstimate?.estimatedCostUsd);
+  return Number.isFinite(cost) && cost > 0 ? cost : 0;
 }
 
 export function computeRenderMetrics(
@@ -246,6 +253,10 @@ export function computeRenderMetrics(
       degraded: blenderTasks.filter((task) => isDegraded(task)).length,
       frames: blenderFrames,
       artifactBytes: blenderCompleted.reduce((sum, task) => sum + artifactBytes(task), 0),
+      estimatedCostUsd:
+        Math.round(blenderCompleted.reduce((sum, task) => sum + estimatedTaskCostUsd(task), 0) * 10000) /
+        10000,
+      tasksWithCostEstimate: blenderCompleted.filter((task) => estimatedTaskCostUsd(task) > 0).length,
       averageSceneRenderSec: blenderCompleted.length
         ? Math.round((blenderRenderSec / blenderCompleted.length) * 10) / 10
         : null,

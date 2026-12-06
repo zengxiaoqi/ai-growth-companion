@@ -132,14 +132,21 @@ describe('instance-guard', () => {
   });
 
   describe('等待独占访问（watch 换班）', () => {
-    /** 拿一个当前没人监听的端口：先绑 0 再关掉 */
+    /** 拿一个当前没人监听的端口：先绑 0 再关掉，轮询确认已真正空闲 */
     const freePort = async (): Promise<number> => {
       const server = net.createServer();
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
       const address = server.address();
       const port = typeof address === 'object' && address ? address.port : 0;
       await new Promise<void>((resolve) => server.close(() => resolve()));
-      return port;
+      // WSL 上刚关闭的端口可能短暂仍探到 busy，轮询到确实空闲再交给用例，
+      // 避免后续"端口空闲"前提不成立导致 reason 从 lock 翻成 port
+      const deadline = Date.now() + 3000;
+      while (Date.now() < deadline) {
+        if (!(await probePort(port, '127.0.0.1'))) return port;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error(`freePort: port ${port} still busy after 3000ms`);
     };
 
     it('端口被占时抛 port 原因，而不是笼统失败', async () => {
@@ -168,7 +175,15 @@ describe('instance-guard', () => {
 
       let caught: InstanceBusyError | null = null;
       try {
-        await waitForExclusiveAccess({ port, host: '127.0.0.1', timeoutMs: 0, file: lockFile });
+        // 非零超时留一点余量：单次探测的瞬时 busy 不至于把 reason 翻成 port，
+        // 但锁始终由活进程（当前 pid）持有，循环结束后只能以 lock 收尾
+        await waitForExclusiveAccess({
+          port,
+          host: '127.0.0.1',
+          timeoutMs: 100,
+          pollMs: 50,
+          file: lockFile,
+        });
       } catch (error) {
         caught = error as InstanceBusyError;
       }

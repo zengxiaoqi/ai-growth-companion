@@ -3,6 +3,7 @@ import { loadSkillsFromDirectory } from '../../src/agent-framework/skills/markdo
 import { SkillRegistryService } from '../../src/agent-framework/skills/skill-registry.service';
 import { SkillExecutor } from '../../src/agent-framework/skills/skill-executor';
 import { courseDesignerDefinition } from '../../src/agent-framework/agents/definitions/course-designer.agent';
+import { videoGeneratorDefinition } from '../../src/agent-framework/agents/definitions/video-generator.agent';
 
 describe('Remotion skill registration', () => {
   const logger = {
@@ -43,5 +44,12 @@ describe('Remotion skill registration', () => {
   it('keeps course-designer pointed at the Remotion rules skill only', () => {
     expect(courseDesignerDefinition.allowedSkills).toContain('remotion-video-creation');
     expect(courseDesignerDefinition.allowedSkills).not.toContain('remotion-video-creation-agent');
+  });
+
+  it('keeps video-generator with no allowed skills (agent-TSX path removed, unified vector library)', () => {
+    // 92fd63f 起 video-generator 不再挂 remotion agent 技能，素材统一走矢量库
+    expect(videoGeneratorDefinition.allowedSkills).toEqual([]);
+    expect(videoGeneratorDefinition.allowedSkills).not.toContain('remotion-video-creation');
+    expect(videoGeneratorDefinition.allowedSkills).not.toContain('remotion-video-creation-agent');
   });
 });

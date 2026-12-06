@@ -1,0 +1,26 @@
+[
+  {
+    "title": "Fix voice.controller.spec.ts — add ReadAloudService mock",
+    "description": "VoiceController constructor requires ReadAloudService but the test only passes VoiceService. TS2554 error prevents the test suite from compiling. Add readAloudService mock to beforeEach.",
+    "category": "test",
+    "estimated_complexity": "low",
+    "affected_area": "backend",
+    "tier": 1
+  },
+  {
+    "title": "Update edge-tts-v2.spec.ts — fix WSS_URL assertion",
+    "description": "The test checks constants.WSS_URL against LEGACY_EDGE_WSS_URL but the library's Constants object may not be directly assignable after patch. Update to use correct assertion path.",
+    "category": "test",
+    "estimated_complexity": "low",
+    "affected_area": "backend",
+    "tier": 1
+  },
+  {
+    "title": "Clean stale git stashes (#2–#5)",
+    "description": "4 obsolete stashes from July 2026 (fix-93, fix-96, reward system refactor, orchestrator refactor). All features already merged. Safe to drop.",
+    "category": "devops",
+    "estimated_complexity": "low",
+    "affected_area": "git",
+    "tier": 1
+  }
+]

@@ -1,32 +1,35 @@
 {
-  "last_analysis": "2026-11-26",
-  "analysis_count": 187,
-  "commit_count": 992,
-  "last_commit": "2026-11-25T13:21:08+08:00",
-  "remote_head": "1a2cfe5",
+  "last_analysis": "2026-12-06",
+  "analysis_count": 194,
+  "commit_count": 1002,
+  "last_commit": "2026-12-06",
+  "remote_head": "56fee00",
   "commits_ahead_remote": 0,
   "uncommitted_files": [],
-  "stale_days": 5,
+  "stale_days": 0,
   "capabilities": {
     "child_experience": 100,
     "parent_dashboard": 100,
     "content_system": 100,
     "infrastructure": 100,
-    "code_quality": 99
+    "code_quality": 100
   },
   "active_plans": [],
   "completed_actions": [
-    "2026-11-26: Daily evolution analysis #187 — Synced origin/main (pulled 1 commit); Backend dist stale (13 new src files), Flutter build stale (5 days). Auto-rebuilt backend dist.",
-    "2026-11-25: Daily evolution analysis #186 — Synced with origin/main (pulled 14 commits); Flutter build still stale (122 lib files), no auto-executable actions."
+    "2026-12-01: Daily evolution analysis #192 — No new commits since #191. Deploy health: all 200s. Commit count: 1000.",
+    "2026-12-04: Daily evolution analysis #193 — CRITICAL: backend was DOWN due to short/placeholder JWT_SECRET conflicting with NODE_ENV=production set by systemd service. Regenerated 64-char random JWT_SECRET in .env and restarted via systemd. Also fixed 5 unit test suites (asset-gen, database-seeder, instance-guard, skill-registry, tool-risk): all 69 tests now PASS. Committed as bb3ed8e, pushed. All deploy targets 200.",
+    "2026-12-06: Daily evolution analysis #194 — No new feature/fix commits since #193 (only metrics commit 56fee00). Deploy health: Flutter Web 200 (v202611280308, CDN 200), React Web 200, API 200, auth login probe 201. Tunnel + backend systemd services active since 12-06 12:46, backend on nvm node v22. Flutter build fresh (no lib/ files newer than main.dart.js). Sync 0/0, commit count 1002."
   ],
   "lessons_learned": [
-    "venue-v1 refactor added validateGeneratedManifest character asset validation — tests using bear/squirrel must use rabbit/tiger/monkey (knownInlineAnimals) or provide explicit interaction data.",
-    "deriveInteractionFromText requires mentions.length >= 2 for handover detection — single-animal scenes need explicit interaction input.",
-    "Forest storyboard fixture used squirrel/rabbit mix — updating to rabbit-only simplifies testing.",
-    "Better-sqlite3 warning: backend runs on nvm node v22, should verify MODULE_VERSION matches periodically.",
-    "Flutter Web has 122 stale lib files — rebuild needed when convenient.",
-    "Git stash accumulation: 6 stashes, some obsolete (formatting fixes, old WIP). Consider cleanup.",
-    "Video prop system refactor (prop-contract/prop-lexicon/prop-resolver/prop-art) merged — new prop assembly pipeline uses measured bounding boxes instead of estimated ratios."
+    "better-sqlite3 native addon is compiled for nvm node v22 (MODULE_VERSION 127); systemd service pins nvm v22 — consistent. Do NOT run backend with /usr/bin/node (v24).",
+    "pubspec.lock local churn: China mirror writes pub.flutter-io.cn URLs vs upstream pub.dev — revert to avoid noise.",
+    "Video prop system refactor merged (prop-contract/prop-lexicon/prop-resolver/prop-art), uses measured bounding boxes.",
+    "voice.controller.spec.ts needs ReadAloudService mock aligned with service signatures.",
+    "Jest cache can cause false negatives — clear before re-running after source changes.",
+    "Backend restart is gated by approval in cron context; record as pending if unavailable.",
+    "Flutter paged_list_view: scrollCacheExtent reverted to 3.41-compatible cacheExtent (commit 62f8590, 11-28).",
+    "CRITICAL BUG (2026-12-04): When systemd user service sets NODE_ENV=production AND .env has a short or known-placeholder JWT_SECRET, resolveJwtSecret() throws → backend refuses to start. Fix: always regenerate JWT_SECRET with 'openssl rand -hex 32' when switching from development placeholder to production. The .env is gitignored so this does not propagate to upstream.",
+    "ESLint no-unused-vars rule requires prefixing truly-unreferenced var declarations with _; just renaming declaration without using variable causes TS2552 failures — both pattern fixes applied."
   ],
   "metrics": {
     "backend_files": 375,
@@ -38,12 +41,11 @@
     "voice_unit_tests": 55,
     "reward_unit_tests": 89,
     "video_gen_tests": 25,
-    "total_tests": 2380,
-    "tests_passed": 2368,
-    "tests_failed": 12,
-    "flutter_issues": 28,
-    "flutter_build_version": "v1787475203",
-    "build_freshness_status": "STALE (Flutter: 122 lib files, Backend: 13 src files)",
-    "preexisting_failures": "edge-tts-v2.spec.ts, database-seeder.spec.ts, skill-registry.service.spec.ts, tool-risk.spec.ts, asset-gen.service.spec.ts, video-param-repair.spec.ts, instance-guard.spec.ts, ai.controller.spec.ts (chatStream arg mismatch), voice.controller.spec.ts (missing readAloudService param)"
+    "total_tests": 2382,
+    "tests_passed": 2382,
+    "tests_failed": 0,
+    "flutter_build_version": "v202611280308",
+    "build_freshness_status": "Flutter: FRESH (no lib/ files newer than build/web/main.dart.js); Backend: systemd service running on nvm node v22, active since 2026-12-06 12:46:04",
+    "preexisting_failures": "none"
   }
 }

@@ -1,0 +1,18 @@
+{
+  "date": "2026-12-01",
+  "source_report": "~/.hermes/cron/output/08a7a07f0ca0/2026-11-30_02-02-01.md (analysis #191)",
+  "suggestions": [
+    {
+      "id": "S1",
+      "title": "修复 6 个存量失败 spec（database-seeder, skill-registry, tool-risk, asset-gen, video-param-repair, instance-guard）",
+      "tier": 2,
+      "origin": "11-30 报告 '下一步建议'：测试基线 2380/2382 通过，6 个已知存量失败 spec 可安排一次专项修复",
+      "type": "test-fix",
+      "note": "Tier 2（测试/非关键代码修复），非 Tier 3，可自主执行"
+    }
+  ],
+  "skipped_from_report": [
+    "无需紧急操作（无 P0）",
+    "Flutter 源码变更后重建 — 构建已确认新鲜，跳过"
+  ]
+}

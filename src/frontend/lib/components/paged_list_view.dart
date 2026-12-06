@@ -26,7 +26,6 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
 import '../theme/child_theme.dart';
 
@@ -210,7 +209,7 @@ class _PagedListViewState extends State<PagedListView> {
       controller: _scrollController,
       padding: widget.padding,
       physics: widget.physics,
-      scrollCacheExtent: ScrollCacheExtent.pixels(widget.cacheExtent),
+      cacheExtent: widget.cacheExtent,
       itemCount: headerCount + loaded + skeletonRows + (showEndHint ? 1 : 0),
       itemBuilder: (context, index) {
         if (index < headerCount) return widget.header[index];

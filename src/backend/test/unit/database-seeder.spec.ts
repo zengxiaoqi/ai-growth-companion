@@ -7,7 +7,7 @@ describe('DatabaseSeederService', () => {
   let service: DatabaseSeederService;
   let seedUsers: jest.SpyInstance;
   let syncContents: jest.SpyInstance;
-  let logSpy: jest.SpyInstance;
+  let _logSpy: jest.SpyInstance;
 
   const setNodeEnv = (value?: string) => {
     if (value === undefined) delete process.env.NODE_ENV;
@@ -26,15 +26,18 @@ describe('DatabaseSeederService', () => {
     };
     service = new DatabaseSeederService(userRepository, contentRepository);
     seedUsers = jest.spyOn(service as any, 'seedUsers').mockResolvedValue(undefined);
+    // 77d81b9 起 seeder 私有方法 seedContents 改名 syncContents
     syncContents = jest.spyOn(service as any, 'syncContents').mockResolvedValue(undefined);
-    logSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    _logSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
     setNodeEnv(originalNodeEnv);
+    // restoreAllMocks 已覆盖 logSpy；之前多余的 logSpy.mockRestore() 在
+    // beforeEach 失败（spy 目标改名）时 logSpy 未赋值，afterEach 跟着抛错，
+    // 造成每个用例被报两次
     jest.restoreAllMocks();
-    logSpy.mockRestore();
   });
 
   it('never creates the well-known demo accounts in production', async () => {
@@ -54,12 +57,13 @@ describe('DatabaseSeederService', () => {
     expect(syncContents).toHaveBeenCalledTimes(1);
   });
 
-  it('skips demo users but still syncs curriculum when users already exist', async () => {
+  it('skips user seeding when users already exist, but still syncs content', async () => {
     setNodeEnv('production');
     userRepository.count.mockResolvedValue(1);
     await service.seed();
 
     expect(seedUsers).not.toHaveBeenCalled();
+    // 内容同步与用户种子独立：有数据也照样跑，保持课程库最新
     expect(syncContents).toHaveBeenCalledTimes(1);
   });
 

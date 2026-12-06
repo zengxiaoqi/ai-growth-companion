@@ -1,0 +1,29 @@
+[
+  {
+    "id": "S1",
+    "title": "Flutter Web rebuild — source is 1 week newer than deployed main.dart.js",
+    "description": "Deployed build/main.dart.js is dated 2026-11-21, but src/frontend/lib has changes committed 11-24/11-26 (theme files, main.dart, register_screen). Online users see stale UI. Rebuild + version-bump deploy per AGENTS.md: flutter build web && bash post-build-web.sh.",
+    "category": "deploy",
+    "estimated_complexity": "low",
+    "affected_area": "flutter-web",
+    "tier": 1
+  },
+  {
+    "id": "S2",
+    "title": "Drop 3 stale git stashes (stash@{0..2})",
+    "description": "stash@{0} (learning controller formatting), stash@{1} (voice/skill-registry formatting, base 2026-11-24; voice.controller.spec.ts since rewritten in 79a4df8), stash@{2} (WIP register_screen + pubspec.lock churn, base 2026-07-01; register_screen refactored since in feedd86c). All superseded by later commits. Follow-up of 11-26 suggestion #3 (which only recorded them).",
+    "category": "devops",
+    "estimated_complexity": "low",
+    "affected_area": "git",
+    "tier": 1
+  },
+  {
+    "id": "S3",
+    "title": "E2E verify Edge TTS V2 patch on real synthesis path",
+    "description": "11-26 report left P3 open: edge-tts-v2 unit tests pass but the WSS URL/token patch has not been exercised on a live TTS call. Verify with a real TTS request through backend; record result. Tier 1 (verification only, no code change unless broken — if broken, log a plan file instead).",
+    "category": "verification",
+    "estimated_complexity": "medium",
+    "affected_area": "backend-voice",
+    "tier": 1
+  }
+]

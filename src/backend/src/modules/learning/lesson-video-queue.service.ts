@@ -76,6 +76,7 @@ import {
   type BlenderPlannedScene,
   type BlenderScenePlan,
 } from './video/blender-eligibility';
+import { computeRenderMetrics, type RenderMetrics } from './video/render-metrics';
 import {
   BlenderWorkerClient,
   BlenderWorkerError,
@@ -592,6 +593,19 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       take: limit,
       skip: offset,
     });
+  }
+
+  /**
+   * 出片耗时 p50/p75/p95、失败率、降级率与最近失败证据。
+   * 只返回聚合值和失败摘要，不暴露其他孩子的请求内容。
+   */
+  async getRenderMetrics(days = 7): Promise<RenderMetrics> {
+    const windowDays = Math.min(90, Math.max(1, Math.round(Number(days) || 7)));
+    const tasks = await this.taskRepo.find({
+      order: { createdAt: 'DESC' },
+      take: 5000,
+    });
+    return computeRenderMetrics(tasks, { windowDays });
   }
 
   /**
@@ -3181,6 +3195,13 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       } catch {}
       return buffer;
     } catch (error: any) {
+      evidence.failure = {
+        code: error instanceof BlenderWorkerError ? error.code : this.videoErrorCode(error),
+        message: String(error?.message || error || 'blender render failed').slice(0, 1000),
+        at: new Date().toISOString(),
+        attemptToken: task.attemptToken || null,
+      };
+      await this.persistBlenderEvidence(task, evidence);
       if (isDeadlineError(error)) throw error;
       if (this.blenderFallbackEnabled() && this.isBlenderWorkerFailure(error)) {
         const reason = String(error?.message || 'unknown').slice(0, 300);

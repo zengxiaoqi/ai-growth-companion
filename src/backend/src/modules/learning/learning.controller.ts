@@ -807,6 +807,17 @@ export class LearningController {
     });
   }
 
+  // ─── GET /learning/video/render-metrics ───────────────────
+  // 出片耗时 p50/p75/p95、失败率、降级率与最近失败证据（仅聚合值）
+
+  @Get('video/render-metrics')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: '获取出片任务聚合指标与最近失败证据' })
+  async getRenderMetrics(@Query('days') days?: string) {
+    return this.lessonVideoQueue.getRenderMetrics(days ? +days : 7);
+  }
+
   // ─── GET /learning/video/quick-generate/tasks ────────────
   // 获取快速视频生成的历史任务列表
 

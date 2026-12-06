@@ -712,6 +712,8 @@ describe('AiController', () => {
         context: undefined,
         bookId: 5,
         bookTitle: '小王子',
+        mode: undefined,
+        regenerate: false,
       });
     });
 
@@ -743,6 +745,8 @@ describe('AiController', () => {
         context: undefined,
         bookId: 42,
         bookTitle: undefined,
+        mode: undefined,
+        regenerate: false,
       });
     });
 

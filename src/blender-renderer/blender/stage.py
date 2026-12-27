@@ -113,6 +113,177 @@ def plant_bounds() -> dict[str, float]:
         "maxY": PLANT["stem_top_y"] + PLANT["petal_len"] + 0.08,
     }
 
+
+# ---------------------------------------------------------------------------
+# Magnet setpiece. One deterministic attract action: iron objects resting on a
+# platform accelerate along a straight line to the pole faces of a horseshoe
+# magnet and stay attached. The magnet stands on the platform with its opening
+# towards +x, so a front-on camera reads the U shape and both poles at once.
+# Every dimension here is shared by the builder, the motion sampler and the
+# camera framing, exactly like the slide and plant constants.
+# ---------------------------------------------------------------------------
+
+MAGNET = {
+    # Platform: wide enough for the widest registry-legal start position
+    # (objects=3, distance=2.5 -> x 3.5), so no object ever starts off the edge.
+    "platform_top_y": 0.2,
+    "platform_min_x": -2.8,
+    "platform_max_x": 3.9,
+    "platform_half_depth": 1.3,
+    # Horseshoe magnet: arch on the left, two arms stacked vertically, pole
+    # faces at x = pole_x. Everything the objects touch stays at x > pole_x.
+    "arch_x": -2.4,
+    "bar_thickness": 0.5,
+    "arm_height": 0.56,
+    "arm_gap": 0.44,
+    "arm_depth": 0.6,
+    "pole_x": -0.3,
+    "tip_length": 0.42,
+    # Iron objects. The template always ships three; a job picks how many act.
+    "object_count": 3,
+    "object_half_x": (0.1, 0.17, 0.15),
+    "object_half_y": (0.1, 0.055, 0.112),
+    "nail_radius": 0.032,
+    "nail_head_flatten": 0.55,
+    "clip_minor_radius": 0.022,
+    # Contact slots: which pole an object sticks to and how far it sits from
+    # that arm's centre line. Three slots fit inside one arm without touching.
+    "lane_poles": (0, 1, 0),
+    "lane_offsets": (-0.14, 0.0, 0.14),
+    # Extra rest distance per object, so the starting row reads as "scattered".
+    "scatter": 0.5,
+    # Timeline: every object travels the same number of frames, stagger only
+    # delays the start, and the last frames hold the attached state.
+    "min_travel_frames": 12,
+    "hold_frames": 6,
+}
+
+
+def magnet_top_y() -> float:
+    return MAGNET["platform_top_y"] + MAGNET["arm_height"] * 2 + MAGNET["arm_gap"]
+
+
+def magnet_arm_center_y(pole: int) -> float:
+    """Height of one arm's centre line (0 = lower arm, 1 = upper arm)."""
+    base = MAGNET["platform_top_y"]
+    if pole == 0:
+        return base + MAGNET["arm_height"] / 2
+    return base + MAGNET["arm_height"] * 1.5 + MAGNET["arm_gap"]
+
+
+def magnet_contact_point(index: int) -> tuple[float, float, float]:
+    """Slot on the pole face where object `index` ends up, near edge at pole_x."""
+    half_x = MAGNET["object_half_x"][index]
+    center_y = magnet_arm_center_y(MAGNET["lane_poles"][index]) + MAGNET["lane_offsets"][index]
+    return (MAGNET["pole_x"] + half_x, center_y, 0.0)
+
+
+def magnet_start_point(index: int, distance: float) -> tuple[float, float, float]:
+    """Resting spot on the platform, `distance` in front of the pole face."""
+    half_x = MAGNET["object_half_x"][index]
+    half_y = MAGNET["object_half_y"][index]
+    x = MAGNET["pole_x"] + half_x + distance + index * MAGNET["scatter"]
+    return (x, MAGNET["platform_top_y"] + half_y, 0.0)
+
+
+def magnet_bounds() -> dict[str, float]:
+    """Bounding box of the platform and the magnet; objects never leave it."""
+    return {
+        "minX": MAGNET["platform_min_x"],
+        "maxX": MAGNET["platform_max_x"],
+        "minY": 0.0,
+        "maxY": magnet_top_y(),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Water-cycle setpiece. One deterministic cycle action: evaporation ->
+# condensation -> precipitation. The cloud starts over the sea (where the
+# vapour comes from) and drifts over the land while it grows, so the rain
+# falls on the slope the river runs down and the picture closes the loop.
+# Every dimension here is shared by the builder, the motion sampler and the
+# camera framing, exactly like the slide, plant and magnet constants.
+# ---------------------------------------------------------------------------
+
+WATER = {
+    # Sea surface is the ground line (y = 0) and runs to the horizon.
+    "sea_size": 200.0,
+    # Land slope rising from the shore; the river runs down the same line.
+    "land_start_x": 1.2,
+    "land_end_x": 5.0,
+    "land_top_y": 2.6,
+    "land_half_z": 3.0,
+    # Flat top behind the slope and how far the landmass is sunk below the sea,
+    # so the slope reads as solid ground instead of a floating slab.
+    "land_plateau": 0.6,
+    "land_base_y": -0.3,
+    "river_half_z": 0.35,
+    "river_thickness": 0.06,
+    "river_lift": 0.03,
+    # Hill behind the slope: depth cue that never hides the slope itself.
+    "hill_x": 4.6,
+    "hill_z": -3.2,
+    "hill_radius": 2.2,
+    "hill_height": 3.4,
+    # Sun over the sea: it is what drives the evaporation.
+    "sun_x": -4.6,
+    "sun_y": 4.3,
+    "sun_z": -3.4,
+    "sun_radius": 0.6,
+    # Cloud: over the sea during evaporation, over the land while it rains.
+    "cloud_start_x": -1.8,
+    "cloud_end_x": 2.6,
+    "cloud_y": 3.5,
+    "cloud_z": -0.4,
+    "cloud_min_scale": 0.35,
+    # (x, y, radius) of each puff, relative to the cloud centre at scale 1.
+    "cloud_puffs": (
+        (0.0, 0.0, 0.62),
+        (-0.62, -0.06, 0.46),
+        (0.66, -0.04, 0.5),
+        (-0.28, 0.24, 0.42),
+        (0.3, 0.22, 0.44),
+    ),
+    # Drops the template always ships; a job picks how many act.
+    "evap_count": 8,
+    "rain_count": 12,
+    "drop_radius": 0.11,
+    "evap_x_min": -3.4,
+    "evap_x_max": -0.2,
+    # Rain falls under the cloud once it has reached the land.
+    "rain_x_min": 1.8,
+    "rain_x_max": 3.4,
+    "evap_start_y": 0.12,
+    "evap_end_y": 3.0,
+    "rain_start_y": 3.1,
+    "rain_drop_stretch": 1.7,
+    # Timeline: three equal phases (evaporation / condensation / precipitation).
+    "phase_count": 3,
+    "evap_cycle_frames": 40,
+    "rain_cycle_frames": 26,
+    # Drops keep rising after their phase, at this scale, so the loop stays readable.
+    "idle_drop_scale": 0.5,
+}
+
+
+def water_land_y(x: float) -> float:
+    """Height of the slope surface at `x`; the sea (and anything left of the shore) is 0."""
+    if x <= WATER["land_start_x"]:
+        return 0.0
+    span = WATER["land_end_x"] - WATER["land_start_x"]
+    return min(WATER["land_top_y"], (x - WATER["land_start_x"]) * WATER["land_top_y"] / span)
+
+
+def water_bounds() -> dict[str, float]:
+    """Bounding box of the sun, the slope and the fully grown cloud."""
+    puff_top = max(puff[1] + puff[2] for puff in WATER["cloud_puffs"])
+    return {
+        "minX": WATER["sun_x"] - WATER["sun_radius"],
+        "maxX": WATER["land_end_x"] + WATER["land_plateau"],
+        "minY": 0.0,
+        "maxY": max(WATER["sun_y"] + WATER["sun_radius"], WATER["cloud_y"] + puff_top),
+    }
+
 # ---------------------------------------------------------------------------
 # Screen constants (stage-layout.ts STAGE)
 # ---------------------------------------------------------------------------

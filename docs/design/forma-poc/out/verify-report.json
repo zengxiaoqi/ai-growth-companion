@@ -1,0 +1,290 @@
+{
+  "ok": true,
+  "failures": [],
+  "report": {
+    "slider-frame": {
+      "glb": "slider-frame.glb",
+      "png": {
+        "file": "slider-frame.png",
+        "width": 512,
+        "height": 512
+      },
+      "nodes": [
+        "base_l",
+        "base_r",
+        "platform",
+        "post_bl",
+        "post_br",
+        "post_fl",
+        "post_fr",
+        "rail_post_l",
+        "rail_post_r",
+        "rail_top"
+      ],
+      "meshes": 10,
+      "sizeMeters": [
+        0.55,
+        0.99,
+        0.62
+      ],
+      "bboxMinY": 0,
+      "materials": {
+        "frame_blue": {
+          "color": "#388cd9",
+          "metallic": 0.1,
+          "roughness": 0.45
+        },
+        "platform_wood": {
+          "color": "#f2b852",
+          "metallic": 0,
+          "roughness": 0.6
+        },
+        "safety_yellow": {
+          "color": "#facc33",
+          "metallic": 0,
+          "roughness": 0.5
+        }
+      },
+      "motion": "slide",
+      "motionFrames": {
+        "0": {
+          "root": [
+            -2.76,
+            2.855,
+            0
+          ],
+          "rotZ": -0.281,
+          "worldMinY": 2.779
+        },
+        "15": {
+          "root": [
+            -2.384,
+            2.704,
+            0
+          ],
+          "rotZ": -0.281,
+          "worldMinY": 2.628
+        },
+        "30": {
+          "root": [
+            -1.697,
+            2.43,
+            0
+          ],
+          "rotZ": -0.281,
+          "worldMinY": 2.354
+        },
+        "45": {
+          "root": [
+            -0.808,
+            2.074,
+            0
+          ],
+          "rotZ": -0.281,
+          "worldMinY": 1.998
+        },
+        "60": {
+          "root": [
+            0.245,
+            1.653,
+            0
+          ],
+          "rotZ": -0.281,
+          "worldMinY": 1.577
+        },
+        "90": {
+          "root": [
+            3.7,
+            0.66,
+            0
+          ],
+          "rotZ": 0,
+          "worldMinY": 0.66
+        }
+      }
+    },
+    "ramp": {
+      "glb": "ramp.glb",
+      "png": {
+        "file": "ramp.png",
+        "width": 512,
+        "height": 512
+      },
+      "nodes": [
+        "deck",
+        "rail_l",
+        "rail_r"
+      ],
+      "meshes": 3,
+      "sizeMeters": [
+        0.42,
+        0.8695,
+        1.6821
+      ],
+      "bboxMinY": 0.006,
+      "materials": {
+        "slide_yellow": {
+          "color": "#facc33",
+          "metallic": 0,
+          "roughness": 0.5
+        },
+        "slide_blue": {
+          "color": "#388cd9",
+          "metallic": 0.1,
+          "roughness": 0.45
+        }
+      },
+      "motion": "dribble",
+      "motionFrames": {
+        "0": {
+          "root": [
+            0,
+            0.59,
+            0
+          ],
+          "rotZ": 0,
+          "worldMinY": 0.596
+        },
+        "15": {
+          "root": [
+            0,
+            0.625,
+            0
+          ],
+          "rotZ": 0,
+          "worldMinY": 0.631
+        },
+        "30": {
+          "root": [
+            0,
+            0.651,
+            0
+          ],
+          "rotZ": 0,
+          "worldMinY": 0.657
+        },
+        "45": {
+          "root": [
+            0,
+            0.66,
+            0
+          ],
+          "rotZ": 0,
+          "worldMinY": 0.666
+        },
+        "60": {
+          "root": [
+            0,
+            0.651,
+            0
+          ],
+          "rotZ": 0,
+          "worldMinY": 0.657
+        },
+        "90": {
+          "root": [
+            0,
+            0.59,
+            0
+          ],
+          "rotZ": 0,
+          "worldMinY": 0.596
+        }
+      }
+    },
+    "magnet": {
+      "glb": "magnet.glb",
+      "png": {
+        "file": "magnet.png",
+        "width": 512,
+        "height": 512
+      },
+      "nodes": [
+        "pole_n",
+        "pole_s",
+        "yoke"
+      ],
+      "meshes": 3,
+      "sizeMeters": [
+        0.184,
+        0.129,
+        0.044
+      ],
+      "bboxMinY": 0,
+      "materials": {
+        "pole_north": {
+          "color": "#e64038",
+          "metallic": 0.1,
+          "roughness": 0.4
+        },
+        "pole_south": {
+          "color": "#3373e6",
+          "metallic": 0.1,
+          "roughness": 0.4
+        },
+        "magnet_steel": {
+          "color": "#9ea8b8",
+          "metallic": 0.7,
+          "roughness": 0.35
+        }
+      },
+      "motion": "hand",
+      "motionFrames": {
+        "0": {
+          "root": [
+            0.72,
+            0.81,
+            0.26
+          ],
+          "rotZ": 0,
+          "worldMinY": 0.81
+        },
+        "15": {
+          "root": [
+            0.72,
+            0.99,
+            0.26
+          ],
+          "rotZ": 0,
+          "worldMinY": 0.99
+        },
+        "30": {
+          "root": [
+            0.72,
+            1.122,
+            0.26
+          ],
+          "rotZ": 0,
+          "worldMinY": 1.122
+        },
+        "45": {
+          "root": [
+            0.72,
+            1.17,
+            0.26
+          ],
+          "rotZ": 0,
+          "worldMinY": 1.17
+        },
+        "60": {
+          "root": [
+            0.72,
+            1.122,
+            0.26
+          ],
+          "rotZ": 0,
+          "worldMinY": 1.122
+        },
+        "90": {
+          "root": [
+            0.72,
+            0.81,
+            0.26
+          ],
+          "rotZ": 0,
+          "worldMinY": 0.81
+        }
+      }
+    }
+  }
+}

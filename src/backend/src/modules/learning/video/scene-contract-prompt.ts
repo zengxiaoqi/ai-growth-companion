@@ -8,7 +8,19 @@
  * 这里只写**声明方式**和组合规则，不写任何物品、场景、主题的词表。
  */
 import { VENUE_IDS } from './stage-pure/venue-ids';
-import { INTERACTION_VERBS } from './scene-interaction';
+import { DEFAULT_VISUAL_STYLE_ID, VISUAL_STYLE_IDS } from './visual-styles';
+import {
+  ACTION3D_MOTIONS,
+  ACTION3D_ONLY_VERBS,
+  INTERACTION_VERBS,
+  STAGE_3D_MOTIONS,
+  action3dPropsOf,
+} from './scene-interaction';
+
+/** 三维动作 -> 布景 mesh：与模板镜像表同源，提示词不另抄一份 */
+const ACTION3D_MESH_HINT = ACTION3D_MOTIONS.map(
+  (motion) => `${motion}->"${action3dPropsOf(motion).join(' / ')}"`,
+).join(', ');
 
 /** 场地 id 来自渲染层配方表（sync 生成），不在提示词里手抄一份 */
 const VENUE_PROMPT = VENUE_IDS.filter((id) => id !== 'night').join(' | ');
@@ -26,6 +38,9 @@ export const SCENE_CONTRACT_PROMPT = [
   '  schoolyard is still "playground" when the text also says 草地. Pick the venue the',
   '  narration actually describes; use "classroom" for indoor scenes. Do not use "night" as a',
   '  venue: darkness is timeOfDay, not a place.',
+  `- styleId: optional illustration style for generated assets: ${VISUAL_STYLE_IDS.join(' | ')}.`,
+  `  Omit for the default "${DEFAULT_VISUAL_STYLE_ID}". Style changes only how assets are`,
+  '  drawn — layout, safe areas, subtitles and camera movement stay identical.',
   '- props: 0-3 independent physical objects that must be visible in this scene.',
   '  * name: a concrete noun a child understands (<=12 chars), free-form; never a category',
   '    word or a pronoun. The same name means the same object across scenes.',
@@ -72,6 +87,14 @@ export const SCENE_CONTRACT_PROMPT = [
   '  sharing are not drawable relations. Do not narrate such a beat as something this',
   '  scene must show; express the feeling with a supported verb (hold, sit, cheer,',
   '  wave) or move the beat to another scene.',
+  '- action3d (optional, on a performance action): performance.actions[].action3d =',
+  `  { motion, actorId, propId? } with motion ${ACTION3D_MOTIONS.join(' / ')}. The stage mesh comes`,
+  `  from the motion (${ACTION3D_MESH_HINT}), so propId may be omitted. Never write coordinates,`,
+  '  heights, frame counts or model names: the asset registry fixes them.',
+  `- ${ACTION3D_ONLY_VERBS.join(' / ')} are 3D-only verbs: such an action must carry action3d, and only`,
+  `  the blender-3d engine can draw it (the default renderer plays ${STAGE_3D_MOTIONS.join(' / ')} in 3D`,
+  '  and falls back to a 2D picture for the rest, logging the reason). Declare them only when',
+  '  this lesson is rendered by blender-3d.',
   '- Only declared characters are drawn: the main actor performs, the other entries of',
   '  performance.actors stand beside it. A name that appears only in narration is text,',
   '  not picture.',
@@ -119,6 +142,7 @@ export const SCENE_CONTRACT_PROMPT = [
 /** JSON schema fragment for `setting` and the extended `props` fields */
 export const SCENE_CONTRACT_SCHEMA = [
   `"setting": { "timeOfDay": "day | dusk | night", "venue": "${VENUE_PROMPT}" },`,
+  `"styleId": "${VISUAL_STYLE_IDS.join(' | ')}",`,
   '"props": "[{ name, heightRatio, place, holder, anchor, affords, count, quote, state: { kind, pieces | shows | contents, from }, parts }]",',
   '"performance.actors": "[{ id, label, role, count?, quote? }] — count/quote only for one counted character",',
   '"animationTemplate.templateReason": "string (exact narration fragment, >=4 chars)"',

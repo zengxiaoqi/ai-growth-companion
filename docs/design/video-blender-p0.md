@@ -16,7 +16,7 @@ P0 的六项工作均已完成，生产链路未改动：
 6. 实测渲染耗时、内存、序列帧磁盘占用、确定性、关键帧质量，并校验 manifest 与预览编码。
 
 未完成的是必须由人给出的决策：A/B 盲评、单模板美术成本评估，以及据此决定是否进入 P1。
-P0-F（Forma 路线）与 P1 生产接入没有实施；P1 按方案要求必须先通过 P0 决策门槛。
+P0-F（Forma 路线）在本记录时点尚未实施，已于 2026-12-27 另行完成（见 `docs/design/video-blender-p0f-forma.md`）；P1 生产接入按方案要求先通过 P0 决策门槛。
 
 ## 2. 环境与版本
 
@@ -167,8 +167,7 @@ P0-F（Forma 路线）与 P1 生产接入没有实施；P1 按方案要求必须
   明显更优才进入 P1。
 - **成本门槛**：确认单模板（建模、绑骨、材质、动作、灯光）≤3 人日；若走外包，需要报价。
 - **P1 默认档位**：在目标 GPU 渲染机上复测 Eevee 与 Cycles 的耗时/质量，再定默认引擎与采样档。
-- **P0-F**：Forma v0.4.5 的许可证审查、刚体场景清单与建模耗时对比尚未开始；不达标则只保留为
-  内部静态预览工具。
+- **P0-F**：本记录时点尚未开始；2026-12-27 已完成许可证审查、刚体场景清单与建模耗时对比，结论采用 F1 离线构建期路线（见 `docs/design/video-blender-p0f-forma.md`）。
 
 ## 9. 复现命令
 
@@ -243,3 +242,37 @@ REMOTION_ENTRY=src/__preview3d/index.ts npx remotion render BlenderLessonPreview
 4. Remotion 以序列帧或代理视频接入现有 `SlideScene`，复用现有字幕条与转场。
 5. 补两模板的接触关系自动检查、黑帧/哈希门禁和视觉 QA 回归。
 6. 若 P0-F 达标，再加 `.forma → GLB` 的构建期生成与 CI 校验。
+
+## 12. 版本基线变更（2026-12-10：4.2.3 → 5.3.0）
+
+背景：Blender 5.x 移除了 `Action.fcurves`（改为 layered action / channelbag），并把 EEVEE 引擎 id
+由 `BLENDER_EEVEE_NEXT` 改为 `BLENDER_EEVEE`，P0 锁定的 4.2 脚本在 5.3 上直接崩在 `anim.py`。
+仓库内没有任何已部署的 4.2 worker（`deploy.sh` / `docker-compose*.yml` / `railway.json` /
+`.env.example` 均未引用），因此采用**单基线 5.3.x**，不做双版本兼容。
+
+改动：
+
+- `blender/anim.py`：fcurve 访问兼容两种 API；取不到 channelbag 时报错，不再静默跳过线性化
+  （跳过会让关键帧退回贝塞尔插值，破坏“每帧显式关键帧”的确定性前提）。
+- `blender/render_scene.py`：引擎按候选列表运行时解析（`cycles` → `CYCLES`；`eevee` 依次尝试
+  `BLENDER_EEVEE_NEXT` / `BLENDER_EEVEE`，都不可用则报错，不回落 Cycles）；新增模板构建版本校验；
+  manifest / `render.json` 记录 `templateBlenderVersion`。
+- `blender/build_templates.py`：模板写入 `p0_blender_version`；三个模板已用 5.3.0 重建。
+- `worker/server.ts`：版本闸门由“必须 4.2.”改为受支持基线集合（默认 `5.3.`，
+  `BLENDER_WORKER_SUPPORTED_VERSIONS` 覆盖，`BLENDER_WORKER_ALLOW_ANY_BLENDER=1` 仍为显式豁免）。
+- 后端：`BLENDER_PIPELINE_VERSION` 升为 `blender-pipeline-v2`；`blenderCacheSeed()` 增加
+  `blenderVersion`（`BLENDER_WORKER_BLENDER_VERSION`，取不到记 `unset`）。
+
+新增不变量：**模板必须由不高于运行时的 Blender 构建**。模板缺构建版本戳 →
+`TEMPLATE_METADATA_INVALID`；高于运行时 → `TEMPLATE_TOO_NEW`（退出码 3）。
+
+验证（Blender 5.3.0，CPU Cycles）：
+
+- 确定性：`smoke-bear-slide` / `smoke-bear-dribble` / `plant-growth`（640×360、8 samples、24 帧）
+  各渲染两次，`tools/compare_renders.py --all` 全部 `allEqual: true`、最大通道差 0。
+- 版本闸门：模板戳改为 `9.9.0` → `TEMPLATE_TOO_NEW`（exit 3）；改造前的 4.2 模板 →
+  `TEMPLATE_METADATA_INVALID`（exit 3）。
+- 耗时与成本系数重测见 `docs/design/video-blender-p1.md` §6。
+
+说明：本文档 §5 起的 4.2 实测数据（28.5 s/帧、A/B 对照等）保留为历史记录，不代表 5.3；
+5.3 只要求“同版本可复现”，不要求与 4.2 像素一致。

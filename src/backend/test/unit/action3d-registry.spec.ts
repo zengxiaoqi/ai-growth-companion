@@ -16,6 +16,11 @@ import {
   resolvePropMesh,
   resolvePuppetSequence,
 } from '../../src/modules/learning/video/action3d-registry';
+import {
+  BLENDER_TEMPLATES,
+  MOTION_CATALOG,
+  isDeclarable,
+} from '../../src/modules/learning/video/blender-templates';
 
 describe('resolveActorRig', () => {
   it('已登记角色返回自己的造型参数', () => {
@@ -47,6 +52,7 @@ describe('resolvePropMesh', () => {
   it('只认登记过的道具', () => {
     expect(resolvePropMesh('slide')).toBe('slide');
     expect(resolvePropMesh('BALL')).toBe('ball');
+    expect(resolvePropMesh('magnet')).toBe('magnet');
     expect(resolvePropMesh('cookie')).toBeNull();
     expect(resolvePropMesh(undefined)).toBeNull();
   });
@@ -95,6 +101,61 @@ describe('resolveAction3D', () => {
   it('滑梯的接触帧是落地点，即动作末帧', () => {
     const r = resolveAction3D({ renderer: '3d-procedural', motion: 'slide', actorId: 'bear' }, {});
     expect(r?.contactFrame).toBe(r?.durationFrames);
+  });
+
+  it('磁铁吸附只配 magnet 道具，声明里的参数不进入解析结果', () => {
+    const r = resolveAction3D(
+      {
+        renderer: '3d-procedural',
+        motion: 'attract',
+        actorId: 'magnet',
+        propId: 'magnet',
+        attract: { objects: 3, distance: 1.2, staggerFrames: 6 },
+      } as any,
+      {},
+    );
+    expect(r).toMatchObject({
+      motion: 'attract',
+      actorId: 'magnet',
+      propId: 'magnet',
+    });
+    expect(r).not.toHaveProperty('attract');
+    expect(r?.durationFrames).toBe(MOTION_DEFAULTS.attract.durationFrames);
+    // 到达帧由 Blender 的动作采样器给出，注册表不复制那份时间线公式
+    expect(r?.contactFrame).toBe(0);
+  });
+
+  it('磁铁吸附配错道具时整份拒绝', () => {
+    expect(
+      resolveAction3D({ renderer: '3d-procedural', motion: 'attract', actorId: 'magnet', propId: 'ball' }),
+    ).toBeNull();
+  });
+});
+
+/**
+ * 契约层不再手抄 per-motion 数字：每个动作的 prop、默认几何与时长都来自模板目录。
+ * 这里对目录里的每个动作跑同一组断言——镜像表加一行就自动被覆盖。
+ */
+describe('resolveAction3D 按模板目录逐项', () => {
+  const declarable = BLENDER_TEMPLATES.filter(isDeclarable);
+
+  it.each(declarable.map((template) => [template.id, template] as const))(
+    '%s 的 prop、默认几何与时长来自模板目录',
+    (_id, template) => {
+      const entry = MOTION_CATALOG.find((candidate) => candidate.motion === template.motion)!;
+      const resolved = resolveAction3D({ motion: template.motion, actorId: template.actorId }, {});
+      expect(resolved).toMatchObject({ motion: template.motion, actorId: template.actorId });
+      expect(entry.propIds).toContain(resolved!.propId);
+      expect(resolved!.start).toEqual(entry.start);
+      expect(resolved!.end).toEqual(entry.end);
+      expect(resolved!.durationFrames).toBe(entry.durationFrames);
+    },
+  );
+
+  it('未暴露给分镜的动作解析不出来', () => {
+    for (const template of BLENDER_TEMPLATES.filter((item) => !isDeclarable(item))) {
+      expect(resolveAction3D({ motion: template.motion, actorId: template.actorId }, {})).toBeNull();
+    }
   });
 });
 

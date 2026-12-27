@@ -6,7 +6,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
-    "validate": "python3 blender/validate_scene.py"
+    "validate": "python3 blender/validate_scene.py",
+    "check:contract": "node tools/check-contract-cases.js"
   },
   "dependencies": {
     "zod": "^3.24.2"

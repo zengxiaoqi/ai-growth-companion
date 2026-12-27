@@ -1,4 +1,5 @@
 import { inferWatchTemplateHint, sanitizeSceneDocument } from './lesson-scene';
+import { declaredAction3D } from './video/scene-interaction';
 
 export const MATH_WHITEBOARD_TEMPLATE_ID = 'math.whiteboard-explain';
 export const SCIENCE_WHITEBOARD_TEMPLATE_ID = 'science.whiteboard-process';
@@ -989,8 +990,8 @@ export function ensureTeachingWhiteboards(pack: Record<string, any>): Record<str
   const shots = Array.isArray(pack.videoLesson?.shots) ? pack.videoLesson.shots : [];
   if (scenes.length === 0 && shots.length === 0) return pack;
   // 显式声明三维动作的课程由 Blender 接管，白板归一化会改写旁白和场景字段，
-  // 把 interaction.action3d 丢掉，导致资格判定看不到可渲染的 3D 幕。
-  if ([...scenes, ...shots].some((scene) => scene?.interaction?.action3d)) return pack;
+  // 把声明的 action3d 丢掉，导致资格判定看不到可渲染的 3D 幕。
+  if ([...scenes, ...shots].some((scene) => declaredAction3D(scene))) return pack;
 
   const aligned = alignScenesAndShots(scenes, shots);
   // 白板/回顾卡会改写旁白；改写前的旁白用来判定哪些幕的画面声明已经失效

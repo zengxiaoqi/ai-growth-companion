@@ -1,0 +1,8 @@
+units("mm")
+# 蹄形磁铁：半圆环 + 两条直腿 + 红/蓝磁极帽（刚体，适合吸附/移动演示）
+_yoke = arc_tube(center=(0, 0, 2), rx=70, rz=70, start=0, end=180, r=18)
+_yoke_leg_l = cyl(18, 110, segs=24, at=(-70, 0, 55))
+_yoke_leg_r = cyl(18, 110, segs=24, at=(70, 0, 55))
+yoke = _yoke | add(_yoke_leg_l) | add(_yoke_leg_r) | mat("magnet_steel", color=(0.62, 0.66, 0.72), metallic=0.7, roughness=0.35)
+pole_n = cyl(22, 26, segs=24, at=(-70, 0, 116)) | mat("pole_north", color=(0.90, 0.25, 0.22), metallic=0.1, roughness=0.4)
+pole_s = cyl(22, 26, segs=24, at=(70, 0, 116)) | mat("pole_south", color=(0.20, 0.45, 0.90), metallic=0.1, roughness=0.4)

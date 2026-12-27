@@ -1,6 +1,6 @@
 # 高质量课程视频生成方案（Blender / Forma / Lemo-Opuscar）
 
-> 状态：P0-A（声音栈与确定性门禁）已实施并验收；P0 单场景样片已实施（2026-12-06），待人工盲评与成本门槛；P1 最小可用引擎已实施（2026-12-06，CPU Cycles 路径），真实 worker 720p E2E 已补测，GPU/全分辨率仍待验收；P2 部分实施（2026-12-06，模板/混合标记/指标/回归/成本门禁）；P0-F 与 P3 仍为方案稿
+> 状态：P0-A（声音栈与确定性门禁）已实施并验收；P0 单场景样片已实施（2026-12-06），待人工盲评与成本门槛；P1 最小可用引擎已实施（2026-12-06，CPU Cycles 路径），真实 worker 720p E2E 已补测，GPU/全分辨率仍待验收；P2 部分实施（2026-12-06，模板/混合标记/指标/回归/成本门禁）；P0-F 已完成（2026-12-27，Forma 离线资产路线 F1）；P1-A / P2-A 已完成（2026-12-27，时间轴单一真源、声明式镜头语法与风格维度）；P3 仍为方案稿
 > 日期：2026-11-28
 > 修订：2026-11-30 — 中间片改为 PNG 序列帧；引擎接入按 6 处同步点重估；P0 增加美术成本与视觉增益决策门槛。
 > 修订：2026-12-05 — 增加 Forma 能力评估与快速资产编译路线，明确其不能直接替代 Blender 动画视频渲染。
@@ -9,6 +9,11 @@
 > 修订：2026-12-06 — P0 单场景样片已实施：完成滑梯 / 拍球两模板、受限 CLI、独立 worker 预研、A/B 对照与 Remotion + 真实 TTS 合成；实测、偏差与待人工决策见 `docs/design/video-blender-p0.md`。
 > 修订：2026-12-06 — P1 最小可用引擎已实施：Job/manifest 校验、worker 客户端、6 处引擎同步点、资格判定、队列分支、缓存/QA/显式回退和 Remotion 序列帧合成完成；CPU Cycles 路径与低分辨率混合合成已验证，GPU/Eevee、全分辨率与真实 worker E2E 仍待补测。详见 `docs/design/video-blender-p1.md`。
 > 修订：2026-12-06 — P2 部分实施：plant-growth 模板、混合场景来源标记、渲染指标/失败证据、五类课程回归样片库、成本门禁；真实 API 路径 Blender 720p E2E 通过。磁铁/水循环模板与视觉 QA 未做。
+> 修订：2026-12-10 — Blender 版本基线由 4.2.x 升为单基线 5.3.x：三个模板用 5.3 重建并在模板内记录构建版本；worker 闸门改为受支持基线集合（默认 `5.3.`，`BLENDER_WORKER_SUPPORTED_VERSIONS` 可覆盖）；新增"模板构建版本不得高于运行时"的不变量；缓存 pipeline 升为 `blender-pipeline-v2` 且 Blender 版本进入缓存键。详见 `docs/design/video-blender-p2-templates.md` §4。
+> 修订：2026-12-12 — `magnet-attract` 模板已实施（注册表单一真源 + 显式 dispatch + worker 低清 E2E）；声明面已统一（`performance.actions[].action3d` 与 legacy `interaction.action3d` 都能进入 Blender 资格判定）；`water-cycle` 已出 3D 草稿与 2D 对照的 A/B 材料，契约层刻意未接线，实施或放弃待人工判断。详见 `docs/design/video-blender-p2-templates.md` §5 / §6 / §7。
+> 修订：2026-12-15 — 三维动作契约通用化已实施：声明面只留意图（`renderer` / `motion` / `actorId` / `propId?` / `clip?`），动作词表、动作→布景、默认几何、时长与 Job 参数全部由后端镜像表 `video/blender-templates.ts` 派生（与 `registry.json` 逐项对账）；新增模板只改数据，不再改契约代码。`water-cycle` 以镜像表的 `declarable: false` 保持未接线（数据开关）。详见 `docs/design/video-blender-action3d-contract-generalization.md`。
+> 修订：2026-12-27 — P0-F 已完成：固定 Forma `0.4.5` / tag `afa9ca56b33616542f741b6ebda256ad27cc92d1`，产出滑梯支架、斜坡、蹄形磁铁 `.forma` 源、GLB 与 4-view PNG；Three.js 与 Blender 5.3 导入验证通过，完成 GPL-3.0-or-later 审查、刚体/有机场景清单与决策（采用 F1 离线构建期路线，F2 保留备选）。详见 `docs/design/video-blender-p0f-forma.md`。
+> 修订：2026-12-27 — P1-A / P2-A 已完成：时间轴收敛为 `scene-timeline` 两阶段纯函数，镜头语法声明式化并由 `sync-three-stage` 同步；新增 3 个儿童向风格规格、契约 `styleId` 与队列缓存维度，未声明风格时输出与缓存键保持旧口径。详见 `docs/design/video-blender-p1a-p2a-timeline-style.md`。
 > 适用代码：当前工作区。文中“现有”均对应已读取代码，“拟新增”均为后续改造建议。
 
 ## 1. 结论
@@ -139,6 +144,7 @@ Lemo-Opuscar 的高质量不来自渲染器，而来自“每部片由强模型�
 - P1 默认质量：仍以 Eevee 为稳定基线，避免首版被不可控的 Cycles 耗时拖垮。
 - P2 精品课程：对少量英雄场景启用 Cycles，比较实际耗时和视觉收益后决定默认值。
 - Blender 具体版本在 P0 锁定，worker 镜像和场景模板记录版本；不在生产环境自动升级 Blender。
+- 版本基线自 2026-12-10 起为 **Blender 5.3.x 单基线**（原 4.2.x）：worker 启动时校验运行时属于受支持基线集合，渲染时校验模板的构建版本不高于运行时；升级 Blender 必须同步重建模板并升级缓存 pipeline 版本。
 
 ### 4.2 Forma 能力快照
 
@@ -348,6 +354,7 @@ Forma 不进入上面的视频渲染 worker 协议。F1 路线在构建期或独
 约束：
 
 - `jobId` 由后端生成，worker 用它做幂等，不接受调用方指定输出路径。
+- 后端**不发送** `action.params`：模板参数一律取 worker 注册表默认值（省略即默认）。参数覆盖只留在 Job 层，供运维 / QA 使用；声明面不向 LLM 暴露数字。
 - 时间统一使用帧号，场景内从 1 开始，避免秒数换算造成累积误差。
 - `fps / width / height / durationFrames` 必须与 Remotion composition 完全一致。
 - 第一版只输出不透明背景的无声 PNG 序列，不处理透明通道和 HDR；不使用 MP4 作中间片，避免 Blender → Remotion → 终局转码的多代编码损失和 H.264 seek 漂移。
@@ -627,6 +634,8 @@ src/blender-renderer/
 
 估算：1–2 个工作日，不含正式美术资产。
 
+实施状态（2026-12-27）：已完成。Forma `0.4.5` / tag `afa9ca56b33616542f741b6ebda256ad27cc92d1` 的 WASM CLI 离线导出滑梯支架、斜坡、蹄形磁铁，全部 `WT=ok NM=0` 且重复导出 SHA-256 一致；Three.js 加载 GLB 验证比例/朝向/材质与现有 `slide`/`dribble`/`hand` 动作驱动（`ok: true`），Blender 5.3.0 导入及模板副本验证坐标/尺寸/材质稳定；完成 GPL-3.0-or-later 在离线资产生成/后端运行/分发场景的义务审查、刚体场景与不适合有机角色/复杂动作清单。决策：**采用 F1（离线构建期 `.forma → GLB`）**，F2 保留备选；不新增运行时引擎、不在后端执行 `.forma`、不打包分发 Forma。未执行项：Blender 手工 GUI 建模人工计时与美术观感评分。详见 `docs/design/video-blender-p0f-forma.md`。
+
 ### P0-A：声音栈与确定性门禁（与 Blender P0 并行、互不依赖）
 
 实施结果（2026-12-05）：已实施并验收，范围只含声音栈与确定性门禁，不含 Blender / Forma。改动清单、on / off 两条路径的真实重放证据、声音栈降级根因与未覆盖路径见 `docs/design/video-audio-stack-p0a.md` §9（验收）与 §10（实施记录）。下文的工作项、退出条件与决策门槛保留为原始方案口径。
@@ -678,6 +687,8 @@ src/blender-renderer/
 
 估算：P1-A 约 3–5 个工作日；P2-A 取决于风格数量，按每风格 1–2 人日估算。
 
+实施状态（2026-12-27）：已完成。P1-A 新增 `scene-timeline.ts` 两阶段纯函数，字幕页/停留/动作锚点/拍/镜头 cue 统一从时间轴派生；镜头语法改为 `CAMERA_MOTION_RULES` 声明式规则表 + 纯函数 `deriveCameraCues`/`cameraCuePushAt`，保留 3–6 岁幅度上限，经 `sync-three-stage` 同步且修复了 `SubtitleBar.tsx` 缺失导致的同步失败；未声明风格时输出不变。P2-A 新增 `visual-styles.ts`（`flat-outline` / `crayon-story` / `paper-cut`），落入 asset-gen 缓存键/提示词/vision 验收、场景契约 `styleId`（非法值记 `style-invalid`）与队列缓存维度，仅非默认风格改变缓存键。8 个相关 spec 共 220 测试通过。详见 `docs/design/video-blender-p1a-p2a-timeline-style.md`。
+
 ### P1：最小可用引擎
 
 工作：
@@ -701,7 +712,7 @@ src/blender-renderer/
 
 估算：5–7 个工作日（引擎枚举接入与回归约 1–1.5 人日，覆盖 6 处同步点），需要 1 名后端和 1 名 Blender/技术美术协作。
 
-实施状态（2026-12-06）：已按 CPU Cycles 路径完成上述 1–6 项；第 7 项因 P0-F 未选择 F1 不适用。验证证据、偏差、环境变量与待办见 `docs/design/video-blender-p1.md`。
+实施状态（2026-12-06）：已按 CPU Cycles 路径完成上述 1–6 项；第 7 项当时因 P0-F 未选择 F1 不适用。2026-12-27 P0-F 决策采用 F1 离线构建期路线，构建期 `.forma → GLB` 生成与 CI 校验留待按 P1 第 7 项单独实施，当前尚未接入课程模板资产目录。验证证据、偏差、环境变量与待办见 `docs/design/video-blender-p1.md`。
 
 ### P2：模板扩展与生产化
 
@@ -723,6 +734,8 @@ src/blender-renderer/
 估算：1–2 周，主要取决于资产数量与美术质量。
 
 实施状态（2026-12-06）：已完成第 2–5 项的可实施部分——混合场景来源标记、渲染指标与失败证据、五类课程回归样片库、Blender 成本门禁（GPU 等价估算）；第 1 项完成 `plant-growth` 模板与 `grow` 动作（建模/材质/动作/灯光/registry/资格判定/Remotion 合成），磁铁与水循环模板未做。真实 API 路径的 Blender 720p 混合成片已验证（task 23）；视觉 QA 模型未配置，因此“最终成片通过质量门禁”目前只覆盖技术质量校验。剩余：磁铁/水循环模板、资产授权与模板版本库、视觉 QA、GPU 实测与 1080p 正式片。详见 `docs/design/video-blender-p1.md`、`docs/design/video-regression-samples.md`。
+
+实施状态（2026-12-12）：第 1 项的磁铁模板已做——`magnet-attract`（`motion attract` / `actorId magnet` / `assetSetVersion magnet-v1`）走完注册表、Blender 侧动作与几何、worker 与后端契约，worker 低清 E2E 出片并通过接触帧检查；模板知识由 `registry.json` 单一真源派生，未知动作不再静默落到其他模板。声明面已统一：`performance.actions[].action3d` 与 legacy `interaction.action3d` 都能进入 Blender 资格判定，三维独占动词（`grow` / `attract`）必须与 `action3d` 一起声明。水循环模板只做到 A/B 材料：3D 草稿（`water-cycle` / `motion cycle` / `assetSetVersion water-v1`）已在注册表机制内可渲染，契约层刻意未接线，是否实施待人工判断。剩余未变：资产授权与模板版本库、视觉 QA、GPU 实测与 1080p 正式片、默认引擎链全链回归。详见 `docs/design/video-blender-p2-templates.md` §5 / §6 / §7。
 
 ### P3：灰度上线
 

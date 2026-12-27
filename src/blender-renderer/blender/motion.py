@@ -10,7 +10,19 @@ from __future__ import annotations
 
 import math
 
-from stage import BALL_RADIUS, PLANT, SLIDE_SEAT_LIFT, SLIDE_STAND_AHEAD, SPEC, actor_head_top
+from stage import (
+    BALL_RADIUS,
+    MAGNET,
+    PLANT,
+    SLIDE_SEAT_LIFT,
+    SLIDE_STAND_AHEAD,
+    SPEC,
+    WATER,
+    actor_head_top,
+    magnet_contact_point,
+    magnet_start_point,
+    water_land_y,
+)
 
 
 def smooth(t: float) -> float:
@@ -83,10 +95,9 @@ def slide_pose(start, end, frame: int, duration_frames: int) -> dict:
     }
 
 
-def dribble_pose(bounce: dict | None, ball_rest_y: float, frame: int) -> dict:
-    bounce = bounce or {}
-    period = max(6, int(bounce.get("periodFrames", 18)))
-    height = max(0.2, float(bounce.get("height", 0.62)))
+def dribble_pose(bounce: dict, ball_rest_y: float, frame: int) -> dict:
+    period = int(bounce["periodFrames"])
+    height = float(bounce["height"])
     rest = float(ball_rest_y)
     radius = BALL_RADIUS
 
@@ -126,7 +137,7 @@ def dribble_pose(bounce: dict | None, ball_rest_y: float, frame: int) -> dict:
     }
 
 
-def dribble_bounds(bounce: dict | None, ball_rest_y: float, duration_frames: int, scale: float = 1.0) -> dict[str, float]:
+def dribble_bounds(bounce: dict, ball_rest_y: float, duration_frames: int, scale: float = 1.0) -> dict[str, float]:
     half = SPEC["torso_r"] * scale
     min_x = math.inf
     max_x = -math.inf
@@ -144,7 +155,7 @@ def dribble_bounds(bounce: dict | None, ball_rest_y: float, duration_frames: int
 def plant_growth_pose(
     frame: int,
     duration_frames: int,
-    params: dict | None = None,
+    params: dict,
 ) -> dict:
     """Deterministic seed-to-bloom timeline.
 
@@ -159,9 +170,7 @@ def plant_growth_pose(
     def stage(start: float, end: float) -> float:
         return smooth(min(1.0, max(0.0, (u - start) / (end - start))))
 
-    bloom_enabled = True
-    if isinstance(params, dict) and "bloom" in params:
-        bloom_enabled = bool(params.get("bloom"))
+    bloom_enabled = bool(params["bloom"])
 
     stem_progress = stage(0.06, 0.72)
     stem_height = PLANT["stem_base_y"] + (PLANT["stem_top_y"] - PLANT["stem_base_y"]) * stem_progress
@@ -186,3 +195,133 @@ def plant_growth_pose(
         "bloom": bloom_scale,
         "flower_y": max(stem_height, PLANT["stem_base_y"]),
     }
+
+
+# Objects a job does not use stay in the file but must not be visible; a
+# negligible scale keeps them out of the frame without deleting template parts.
+HIDDEN_SCALE = 0.0001
+
+
+def _attract_timeline(objects: int, stagger_frames: int, duration_frames: int) -> tuple[list[int], int]:
+    """Per-object start frames plus the shared travel length.
+
+    Stagger only delays the start: every object travels the same number of
+    frames and lands inside the window, leaving `hold_frames` of attached state
+    at the end. A short window collapses the stagger instead of pushing an
+    arrival past the last frame.
+    """
+    window = max(1, int(duration_frames))
+    count = max(1, min(MAGNET["object_count"], int(objects)))
+    hold = min(MAGNET["hold_frames"], max(0, window - 1))
+    latest = window - 1 - hold
+    min_travel = min(MAGNET["min_travel_frames"], max(1, latest))
+    stagger = max(0, int(stagger_frames))
+    starts = [max(0, min(index * stagger, latest - min_travel)) for index in range(count)]
+    travel = max(1, latest - starts[-1])
+    return starts, travel
+
+
+def attract_arrival_frames(objects: int, stagger_frames: int, duration_frames: int) -> list[int]:
+    """Frame inside the action window at which each object reaches its pole."""
+    starts, travel = _attract_timeline(objects, stagger_frames, duration_frames)
+    return [start + travel for start in starts]
+
+
+def attract_pose(
+    objects: int,
+    distance: float,
+    stagger_frames: int,
+    frame: int,
+    duration_frames: int,
+) -> dict:
+    """Deterministic attraction timeline for one frame.
+
+    Each object accelerates (u**2) along a straight line from its resting spot
+    to its contact slot and stays attached from then on. Objects the job does
+    not use stay parked at their start with a negligible scale.
+    """
+    starts, travel = _attract_timeline(objects, stagger_frames, duration_frames)
+    items = []
+    for index in range(MAGNET["object_count"]):
+        start = magnet_start_point(index, float(distance))
+        if index >= len(starts):
+            items.append({"index": index, "position": start, "scale": HIDDEN_SCALE, "progress": 0.0})
+            continue
+        u = min(1.0, max(0.0, (frame - starts[index]) / travel))
+        progress = u * u
+        items.append(
+            {
+                "index": index,
+                "position": mix3(start, magnet_contact_point(index), progress),
+                "scale": 1.0,
+                "progress": progress,
+            }
+        )
+    return {"items": items}
+
+
+def water_cycle_pose(frame: int, duration_frames: int, params: dict) -> dict:
+    """Deterministic evaporation -> condensation -> precipitation timeline.
+
+    The phase clock is the only input. Vapour rises from the sea during the
+    first phase, the cloud grows and drifts from the sea to the land during the
+    second, and rain exists only once the cloud is over the slope, so the drops
+    always land on the ground instead of falling through it. Nothing here reads
+    the wall clock or uses randomness, so re-baking the same window is identical.
+    """
+    dur = max(24, int(duration_frames))
+    u = min(1.0, max(0.0, frame / dur))
+    phase = u * WATER["phase_count"]
+    index = min(WATER["phase_count"] - 1, int(phase))
+    local = min(1.0, max(0.0, phase - index))
+
+    growth = smooth(local) if index == 1 else (0.0 if index == 0 else 1.0)
+    cloud = {
+        "position": (
+            lerp(WATER["cloud_start_x"], WATER["cloud_end_x"], growth),
+            WATER["cloud_y"],
+            WATER["cloud_z"],
+        ),
+        "scale": lerp(WATER["cloud_min_scale"], 1.0, growth),
+    }
+
+    evap_count = max(1, min(WATER["evap_count"], int(params["drops"])))
+    rain_count = max(1, min(WATER["rain_count"], int(params["rain"])))
+    evap_scale = 1.0 if index == 0 else WATER["idle_drop_scale"]
+
+    evap = []
+    for item in range(WATER["evap_count"]):
+        if item >= evap_count:
+            evap.append({"index": item, "position": (0.0, WATER["evap_start_y"], 0.0), "scale": HIDDEN_SCALE})
+            continue
+        cycle = WATER["evap_cycle_frames"]
+        progress = ((frame + item * cycle / evap_count) % cycle) / cycle
+        x = lerp(WATER["evap_x_min"], WATER["evap_x_max"], (item + 0.5) / evap_count)
+        x += math.sin(frame / 6 + item) * 0.08
+        fade = min(1.0, progress / 0.1, (1.0 - progress) / 0.1)
+        evap.append(
+            {
+                "index": item,
+                "position": (x, lerp(WATER["evap_start_y"], WATER["evap_end_y"], progress), 0.0),
+                "scale": max(HIDDEN_SCALE, evap_scale * fade),
+            }
+        )
+
+    rain = []
+    for item in range(WATER["rain_count"]):
+        if index < 2 or item >= rain_count:
+            rain.append({"index": item, "position": (0.0, WATER["rain_start_y"], 0.0), "scale": HIDDEN_SCALE})
+            continue
+        cycle = WATER["rain_cycle_frames"]
+        progress = ((frame + item * cycle / rain_count) % cycle) / cycle
+        x = lerp(WATER["rain_x_min"], WATER["rain_x_max"], (item + 0.5) / rain_count)
+        fade = min(1.0, progress / 0.1, (1.0 - progress) / 0.1)
+        rain.append(
+            {
+                "index": item,
+                "position": (x, lerp(WATER["rain_start_y"], water_land_y(x) + 0.1, progress), 0.0),
+                "scale": max(HIDDEN_SCALE, fade),
+            }
+        )
+
+    return {"phase": index, "cloud": cloud, "evap": evap, "rain": rain}

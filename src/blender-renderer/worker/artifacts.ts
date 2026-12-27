@@ -11,6 +11,7 @@ export type BlenderManifest = {
   templateId: string;
   assetSetVersion: string;
   blenderVersion: string;
+  templateBlenderVersion?: string;
   engine: string;
   samples: number;
   seed: number;

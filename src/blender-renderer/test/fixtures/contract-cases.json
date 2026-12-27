@@ -1,0 +1,876 @@
+{
+  "schemaVersion": 1,
+  "comment": "Shared job-contract corpus. Python (tools/check_contract_cases.py), the worker (tools/check-contract-cases.js) and the backend (blender-registry.spec.ts) must agree on expectValid for every case; message wording is free.",
+  "cases": [
+    {
+      "name": "slide-valid",
+      "expectValid": true,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-slide",
+        "sceneId": "scene-1",
+        "templateId": "bear-slide",
+        "assetSetVersion": "bear-v1",
+        "action": {
+          "kind": "slide",
+          "actorId": "bear",
+          "propId": "slide",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": { "start": [0.66, 2.6, 0], "end": [4.26, 0.3, 0] }
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "slide-params-omitted",
+      "expectValid": true,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-slide-defaults",
+        "sceneId": "scene-1",
+        "templateId": "bear-slide",
+        "assetSetVersion": "bear-v1",
+        "action": {
+          "kind": "slide",
+          "actorId": "bear",
+          "propId": "slide",
+          "startFrame": 1,
+          "endFrame": 24
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "dribble-valid",
+      "expectValid": true,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-dribble",
+        "sceneId": "scene-2",
+        "templateId": "bear-dribble",
+        "assetSetVersion": "bear-v1",
+        "action": {
+          "kind": "dribble",
+          "actorId": "bear",
+          "propId": "ball",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": { "bounce": { "periodFrames": 18, "height": 0.62 }, "ballRestY": 0.27 }
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "grow-valid",
+      "expectValid": true,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-grow",
+        "sceneId": "scene-3",
+        "templateId": "plant-growth",
+        "assetSetVersion": "plant-v1",
+        "action": {
+          "kind": "grow",
+          "actorId": "plant",
+          "propId": "pot",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": { "bloom": true }
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "attract-valid",
+      "expectValid": true,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-attract",
+        "sceneId": "scene-4",
+        "templateId": "magnet-attract",
+        "assetSetVersion": "magnet-v1",
+        "action": {
+          "kind": "attract",
+          "actorId": "magnet",
+          "propId": "magnet",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": { "objects": 2, "distance": 1.6, "staggerFrames": 12 }
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "attract-params-omitted",
+      "expectValid": true,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-attract-defaults",
+        "sceneId": "scene-4",
+        "templateId": "magnet-attract",
+        "assetSetVersion": "magnet-v1",
+        "action": {
+          "kind": "attract",
+          "actorId": "magnet",
+          "propId": "magnet",
+          "startFrame": 1,
+          "endFrame": 24
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "unknown-template",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-unknown-template",
+        "sceneId": "scene-1",
+        "templateId": "bear-jump",
+        "assetSetVersion": "bear-v1",
+        "action": {
+          "kind": "slide",
+          "actorId": "bear",
+          "propId": "slide",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": {}
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "template-action-mismatch",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-mismatch",
+        "sceneId": "scene-1",
+        "templateId": "bear-dribble",
+        "assetSetVersion": "bear-v1",
+        "action": {
+          "kind": "slide",
+          "actorId": "bear",
+          "propId": "slide",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": { "start": [0.66, 2.6, 0], "end": [4.26, 0.3, 0] }
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "asset-set-mismatch",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-asset-set",
+        "sceneId": "scene-1",
+        "templateId": "bear-slide",
+        "assetSetVersion": "plant-v1",
+        "action": {
+          "kind": "slide",
+          "actorId": "bear",
+          "propId": "slide",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": {}
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "unknown-top-level-field",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-extra-field",
+        "sceneId": "scene-1",
+        "templateId": "bear-slide",
+        "assetSetVersion": "bear-v1",
+        "extra": true,
+        "action": {
+          "kind": "slide",
+          "actorId": "bear",
+          "propId": "slide",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": {}
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "unknown-action-field",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-action-field",
+        "sceneId": "scene-1",
+        "templateId": "bear-slide",
+        "assetSetVersion": "bear-v1",
+        "action": {
+          "kind": "slide",
+          "actorId": "bear",
+          "propId": "slide",
+          "startFrame": 1,
+          "endFrame": 24,
+          "easing": "ease-in",
+          "params": {}
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "unsafe-job-id",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "../escape",
+        "sceneId": "scene-1",
+        "templateId": "bear-slide",
+        "assetSetVersion": "bear-v1",
+        "action": {
+          "kind": "slide",
+          "actorId": "bear",
+          "propId": "slide",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": {}
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "scene-id-too-long",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-scene-id",
+        "sceneId": "s1234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890",
+        "templateId": "bear-slide",
+        "assetSetVersion": "bear-v1",
+        "action": {
+          "kind": "slide",
+          "actorId": "bear",
+          "propId": "slide",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": {}
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "slide-unknown-param",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-slide-param",
+        "sceneId": "scene-1",
+        "templateId": "bear-slide",
+        "assetSetVersion": "bear-v1",
+        "action": {
+          "kind": "slide",
+          "actorId": "bear",
+          "propId": "slide",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": { "start": [0.66, 2.6, 0], "end": [4.26, 0.3, 0], "speed": 2 }
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "slide-out-of-bounds",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-slide-bounds",
+        "sceneId": "scene-1",
+        "templateId": "bear-slide",
+        "assetSetVersion": "bear-v1",
+        "action": {
+          "kind": "slide",
+          "actorId": "bear",
+          "propId": "slide",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": { "start": [9, 2.6, 0], "end": [4.26, 0.3, 0] }
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "slide-too-close",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-slide-distance",
+        "sceneId": "scene-1",
+        "templateId": "bear-slide",
+        "assetSetVersion": "bear-v1",
+        "action": {
+          "kind": "slide",
+          "actorId": "bear",
+          "propId": "slide",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": { "start": [1, 1, 0], "end": [1.5, 1, 0] }
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "dribble-bounce-missing-field",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-bounce-partial",
+        "sceneId": "scene-2",
+        "templateId": "bear-dribble",
+        "assetSetVersion": "bear-v1",
+        "action": {
+          "kind": "dribble",
+          "actorId": "bear",
+          "propId": "ball",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": { "bounce": { "periodFrames": 18 } }
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "dribble-bounce-out-of-range",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-bounce-range",
+        "sceneId": "scene-2",
+        "templateId": "bear-dribble",
+        "assetSetVersion": "bear-v1",
+        "action": {
+          "kind": "dribble",
+          "actorId": "bear",
+          "propId": "ball",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": { "bounce": { "periodFrames": 2, "height": 2 }, "ballRestY": 1 }
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "grow-bloom-wrong-type",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-bloom",
+        "sceneId": "scene-3",
+        "templateId": "plant-growth",
+        "assetSetVersion": "plant-v1",
+        "action": {
+          "kind": "grow",
+          "actorId": "plant",
+          "propId": "pot",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": { "bloom": "yes" }
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "attract-objects-out-of-range",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-attract-objects",
+        "sceneId": "scene-4",
+        "templateId": "magnet-attract",
+        "assetSetVersion": "magnet-v1",
+        "action": {
+          "kind": "attract",
+          "actorId": "magnet",
+          "propId": "magnet",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": { "objects": 5 }
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "attract-stagger-not-integer",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-attract-stagger",
+        "sceneId": "scene-4",
+        "templateId": "magnet-attract",
+        "assetSetVersion": "magnet-v1",
+        "action": {
+          "kind": "attract",
+          "actorId": "magnet",
+          "propId": "magnet",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": { "staggerFrames": 12.5 }
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "attract-unknown-param",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-attract-param",
+        "sceneId": "scene-4",
+        "templateId": "magnet-attract",
+        "assetSetVersion": "magnet-v1",
+        "action": {
+          "kind": "attract",
+          "actorId": "magnet",
+          "propId": "magnet",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": { "objects": 2, "speed": 2 }
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "odd-output-width",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-odd-width",
+        "sceneId": "scene-1",
+        "templateId": "bear-slide",
+        "assetSetVersion": "bear-v1",
+        "action": {
+          "kind": "slide",
+          "actorId": "bear",
+          "propId": "slide",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": {}
+        },
+        "output": {
+          "width": 641,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "output-aspect-not-16-9",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-aspect",
+        "sceneId": "scene-1",
+        "templateId": "bear-slide",
+        "assetSetVersion": "bear-v1",
+        "action": {
+          "kind": "slide",
+          "actorId": "bear",
+          "propId": "slide",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": {}
+        },
+        "output": {
+          "width": 1000,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "duration-too-short",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-duration",
+        "sceneId": "scene-1",
+        "templateId": "bear-slide",
+        "assetSetVersion": "bear-v1",
+        "action": {
+          "kind": "slide",
+          "actorId": "bear",
+          "propId": "slide",
+          "startFrame": 1,
+          "endFrame": 12,
+          "params": {}
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 12,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "action-beyond-duration",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-frame-range",
+        "sceneId": "scene-1",
+        "templateId": "bear-slide",
+        "assetSetVersion": "bear-v1",
+        "action": {
+          "kind": "slide",
+          "actorId": "bear",
+          "propId": "slide",
+          "startFrame": 1,
+          "endFrame": 30,
+          "params": {}
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "action-end-not-after-start",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-frame-order",
+        "sceneId": "scene-1",
+        "templateId": "bear-slide",
+        "assetSetVersion": "bear-v1",
+        "action": {
+          "kind": "slide",
+          "actorId": "bear",
+          "propId": "slide",
+          "startFrame": 10,
+          "endFrame": 10,
+          "params": {}
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "unknown-render-engine",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-engine",
+        "sceneId": "scene-1",
+        "templateId": "bear-slide",
+        "assetSetVersion": "bear-v1",
+        "action": {
+          "kind": "slide",
+          "actorId": "bear",
+          "propId": "slide",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": {}
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "workbench", "seed": 20261128, "samples": 8 }
+      }
+    },
+    {
+      "name": "samples-out-of-range",
+      "expectValid": false,
+      "job": {
+        "schemaVersion": 1,
+        "jobId": "case-samples",
+        "sceneId": "scene-1",
+        "templateId": "bear-slide",
+        "assetSetVersion": "bear-v1",
+        "action": {
+          "kind": "slide",
+          "actorId": "bear",
+          "propId": "slide",
+          "startFrame": 1,
+          "endFrame": 24,
+          "params": {}
+        },
+        "output": {
+          "width": 640,
+          "height": 360,
+          "fps": 30,
+          "durationFrames": 24,
+          "format": "png",
+          "bitDepth": 8,
+          "framePattern": "frame-%04d.png",
+          "colorSpace": "srgb"
+        },
+        "render": { "quality": "draft", "engine": "cycles", "seed": 20261128, "samples": 0 }
+      }
+    }
+  ]
+}

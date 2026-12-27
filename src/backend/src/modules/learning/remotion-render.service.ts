@@ -17,13 +17,15 @@ import {
   WHITEBOARD_TEMPLATE_ID,
   type ResolvedWhiteboardConfig,
 } from './whiteboard';
-import { auditFlowOrder, buildActionAnchors, summarizeActionAnchors } from './action-anchors';
 import { ART_WHITEBOARD_TEMPLATE_ID, buildArtWhiteboardParams } from './art-whiteboard-demo';
 import { MATH_WHITEBOARD_TEMPLATE_ID, SCIENCE_WHITEBOARD_TEMPLATE_ID } from './teaching-whiteboard';
 import { ART_EXPLANATION_TEMPLATE_ID } from './lesson-scene';
-import { beatFramesFromSpeech } from './video/choreography';
 import { buildAudioCueSheet, type AudioCueSheet } from './video/audio-cue-sheet';
-import { planSubtitleHolds, type SubtitleHoldPlan } from './video/subtitle-hold';
+import {
+  finalizeSceneTimeline,
+  planSceneTimeline,
+  type TimelineBeat,
+} from './video/scene-timeline';
 import { spliceNarrationSilence } from './video/narration-splice';
 import { toText } from './video/text';
 import type { VideoGenerationTask } from '../../database/entities/video-generation-task.entity';
@@ -2407,45 +2409,43 @@ export class RemotionRenderService implements OnModuleInit {
       const hash = createHash('sha1').update(`${index}:${narration}`).digest('hex').slice(0, 12);
       const filename = `narration-${index + 1}-${hash}.mp3`;
 
-      // 字幕逐字时间轴：把 TTS 词边界映射成"每个字在第几帧点亮"。
-      // 对齐失败（覆盖率 <60%）时不下发 subtitlePages，模板自动回退到按字数估算。
-      const cues = buildSubtitleCues(narration, audio.wordBoundaries, {
+      // 场景时间轴：字幕页、停留、锚点、拍定时、镜头 cue 全部从这一份规划派生
+      // （见 video/scene-timeline.ts）。对齐失败（覆盖率 <60%）时 cues 为空，
+      // 模板自动回退到按字数估算。
+      const estimatedDurationFrames = Number(scene.durationFrames) || 0;
+      const draft = planSceneTimeline({
+        narration,
+        boundaries: audio.wordBoundaries,
+        audioDurationFrames: audio.durationFrames,
+        estimatedDurationFrames,
+        holdEnabled: this.subtitleHoldEnabled(),
         fps: 30,
-        sceneFrames: audio.durationFrames,
       });
+      const cues = draft.cues;
 
       // 字幕停留：每屏要停够"孩子能读完"的时间，差的时长靠页与页之间插静音补。
       // 拼接失败时整条退回原始时间轴——绝不能下发一份假设音频已经变长的字幕。
       let narrationBuffer = audio.buffer;
-      let wordBoundaries = audio.wordBoundaries;
       let audioFrames = audio.durationFrames;
-      let holdPlan: SubtitleHoldPlan | null = null;
+      let holdApplied = false;
       let spliced = false;
-      if (cues && this.subtitleHoldEnabled()) {
-        const plan = planSubtitleHolds({
-          pages: cues.pages,
-          words: cues.words,
-          boundaries: audio.wordBoundaries,
-          fps: 30,
-          durationFrames: audio.durationFrames,
-        });
-        if (plan.cuts.length > 0) {
+      if (draft.hold) {
+        if (draft.hold.cuts.length > 0) {
           try {
-            narrationBuffer = await spliceNarrationSilence(audio.buffer, plan.cuts, {
+            narrationBuffer = await spliceNarrationSilence(audio.buffer, draft.hold.cuts, {
               fps: 30,
               workDir: publicTaskDir,
               signal,
             });
-            wordBoundaries = plan.boundaries;
-            holdPlan = plan;
+            holdApplied = true;
             spliced = true;
           } catch (error: any) {
             this.logger.warn(
               `[renderGeneratedComposition] taskId=${taskId} subtitleHold scene="${scene?.title || index + 1}" splice failed — 保留原始时间轴: ${error?.message || error}`,
             );
           }
-        } else if (plan.tailFrames > 0 || plan.unsafeBoundaries.length > 0) {
-          holdPlan = plan;
+        } else {
+          holdApplied = true;
         }
       }
 
@@ -2460,24 +2460,38 @@ export class RemotionRenderService implements OnModuleInit {
       speechFrames[index] = audioFrames;
       scene.audioSrc = `${publicTaskRel}/${filename}`;
 
-      // 时长：拿到时间轴后以语音为准（语音 + 0.3s 入画 + 0.5s 收尾，且不低于 6s）。
-      // 旧口径是 max(分镜估算, 语音)，估算偏长就在句末留下"念完了字幕不动"的死等。
-      // 拿不到时间戳时不动时长——那时字幕还在按整屏估算铺满，画面提前切走会更错。
-      const baseDuration = cues
-        ? Math.max(90, audioFrames)
-        : Math.max(Number(scene.durationFrames) || 0, audioFrames);
-      scene.durationFrames = holdPlan
-        ? Math.max(baseDuration, holdPlan.minDurationFrames)
-        : baseDuration;
+      const graphNodes = Array.isArray((scene as any)?.sceneGraph?.nodes)
+        ? ((scene as any).sceneGraph.nodes as Array<{
+            id: string;
+            label?: string;
+            subject?: string;
+          }>)
+        : [];
+      const sourceBeats = Array.isArray((scene as any)?.choreography?.beats)
+        ? ((scene as any).choreography.beats as TimelineBeat[])
+        : [];
+      const timeline = finalizeSceneTimeline(draft, {
+        audioDurationFrames: audioFrames,
+        holdApplied,
+        graphNodes,
+        graphRelation: String((scene as any)?.sceneGraph?.relation || ''),
+        beats: sourceBeats,
+        ageAmplitude: (scene as any)?.choreography?.profile?.amplitude,
+      });
+      scene.durationFrames = timeline.durationFrames;
+      if (timeline.cameraCues.length > 0) {
+        scene.cameraCues = timeline.cameraCues;
+      }
 
       if (cues) {
-        const subtitlePages = holdPlan ? holdPlan.pages : cues.pages;
+        const subtitlePages = timeline.subtitlePages;
         scene.subtitlePages = subtitlePages;
         cueCount += 1;
         shiftSum += cues.shiftFrames.avg;
         shiftMax = Math.max(shiftMax, cues.shiftFrames.max);
 
-        if (holdPlan) {
+        if (timeline.hold) {
+          const holdPlan = timeline.hold;
           const inserted = holdPlan.cuts.reduce((sum, cut) => sum + cut.gapFrames, 0);
           this.logger.log(
             `[renderGeneratedComposition] taskId=${taskId} subtitleHold scene="${scene?.title || index + 1}" cuts=${holdPlan.cuts.length} inserted=${inserted}f (${(inserted / 30).toFixed(2)}s) tail=${holdPlan.tailFrames}f duration=${scene.durationFrames}` +
@@ -2488,83 +2502,48 @@ export class RemotionRenderService implements OnModuleInit {
         }
 
         // 语义动作锚点：让"水汽上升""云越积越厚"只在旁白讲到它的那一段发生。
-        // 只在有词边界时才有锚点，命中不了（旁白没念到该节点）就整条不下发，
-        // 模板回退 storyProgress —— 不做部分下发，否则同一屏会出现两套时间轴。
-        const graphNodes = Array.isArray((scene as any)?.sceneGraph?.nodes)
-          ? ((scene as any).sceneGraph.nodes as Array<{
-              id: string;
-              label?: string;
-              subject?: string;
-            }>)
-          : [];
-        if (graphNodes.length > 0) {
-          const anchors = buildActionAnchors(graphNodes, subtitlePages, {
-            durationFrames: scene.durationFrames,
-            // 词边界：单字标签（云/风/雨）靠它判断"这个字有没有独立成词"，
-            // 否则「水」会被「水果」里的那个字骗到。插过静音时必须用位移后的边界。
-            boundaries: wordBoundaries,
-            fps: 30,
-          });
-          const anchorStats = summarizeActionAnchors(graphNodes, anchors);
-          if (anchorStats.anchored > 0) {
-            scene.actionAnchors = anchors;
-            anchorCovered += anchorStats.anchored;
-            anchorTotal += anchorStats.total;
-            this.logger.log(
-              `[renderGeneratedComposition] taskId=${taskId} actionAnchors scene="${scene?.title || index + 1}" anchored=${anchorStats.anchored}/${anchorStats.total} missed=${anchorStats.missed.join('/') || '-'} window=${Object.values(
-                anchors,
-              )
-                .map((a) => `${a.matched}:${a.start}-${a.end}`)
-                .join(',')}`,
-            );
-            // 光点挂词要求"图上节点顺序 = 旁白顺序"，不一致时整条路径会静默回退时钟。
-            // 降级本身不影响出片，但要能在日志里看见，否则只能靠人眼发现"这次又没对上"。
-            // 星形拓扑（split/group）不受这条约束，auditFlowOrder 会直接跳过。
-            const flowOrder = auditFlowOrder(graphNodes, anchors, {
-              relation: String((scene as any)?.sceneGraph?.relation || ''),
-            });
-            if (flowOrder.drift.length > 0) {
-              this.logger.warn(
-                `[renderGeneratedComposition] taskId=${taskId} flowAnchors scene="${scene?.title || index + 1}" graph order != narration order (${flowOrder.drift.join(' / ')}) — flow falls back to clock`,
-              );
-            }
-          } else if (anchorStats.total > 0) {
+        // 命中不了（旁白没念到该节点）就整条不下发，模板回退 storyProgress。
+        if (timeline.actionAnchors && timeline.anchorStats) {
+          const anchors = timeline.actionAnchors;
+          const anchorStats = timeline.anchorStats;
+          scene.actionAnchors = anchors;
+          anchorCovered += anchorStats.anchored;
+          anchorTotal += anchorStats.total;
+          this.logger.log(
+            `[renderGeneratedComposition] taskId=${taskId} actionAnchors scene="${scene?.title || index + 1}" anchored=${anchorStats.anchored}/${anchorStats.total} missed=${anchorStats.missed.join('/') || '-'} window=${Object.values(
+              anchors,
+            )
+              .map((a) => `${a.matched}:${a.start}-${a.end}`)
+              .join(',')}`,
+          );
+          // 光点挂词要求"图上节点顺序 = 旁白顺序"，不一致时整条路径会静默回退时钟。
+          // 降级本身不影响出片，但要能在日志里看见。
+          if (timeline.flowDrift.length > 0) {
             this.logger.warn(
-              `[renderGeneratedComposition] taskId=${taskId} actionAnchors scene="${scene?.title || index + 1}" no anchor matched (${anchorStats.missed.join('/')}) — storyProgress fallback`,
+              `[renderGeneratedComposition] taskId=${taskId} flowAnchors scene="${scene?.title || index + 1}" graph order != narration order (${timeline.flowDrift.join(' / ')}) — flow falls back to clock`,
             );
           }
+        } else if (timeline.anchorStats && timeline.anchorStats.total > 0) {
+          this.logger.warn(
+            `[renderGeneratedComposition] taskId=${taskId} actionAnchors scene="${scene?.title || index + 1}" no anchor matched (${timeline.anchorStats.missed.join('/')}) — storyProgress fallback`,
+          );
         }
 
-        // 拍的定时：有词边界就按"这句话真正说了多久"排，而不是按句字数占全篇的比例
-        // 切场景时长。字数比例在中文里会明显失真（长句读得快、短句念得慢），
-        // 拍界落不在两句之间的停顿上——焦点在上一句还没说完时就跳走。
-        // 对不上就整体保留原分配，不做部分重排。
-        const beats = (scene as any)?.choreography?.beats;
-        if (Array.isArray(beats) && beats.length > 0) {
-          const retimed = beatFramesFromSpeech(
-            beats,
-            String(scene.narration || ''),
-            wordBoundaries,
-            {
-              sceneFrames: scene.durationFrames,
-            },
-          );
-          if (retimed) {
-            const shift = beats.reduce(
+        // 拍的定时：有词边界就按"这句话真正说了多久"排；对不上就整体保留原分配。
+        if (sourceBeats.length > 0) {
+          if (timeline.beatRetimed) {
+            const shift = sourceBeats.reduce(
               (max, beat, i) =>
-                Math.max(max, Math.abs(Number(beat.startFrame) - retimed[i].startFrame)),
+                Math.max(max, Math.abs(Number(beat.startFrame) - timeline.beats[i].startFrame)),
               0,
             );
-            beats.forEach((beat, i) => {
-              beat.startFrame = retimed[i].startFrame;
-              beat.endFrame = retimed[i].endFrame;
-            });
+            (scene as any).choreography.beats = timeline.beats;
             this.logger.log(
-              `[renderGeneratedComposition] taskId=${taskId} beatTiming scene="${scene?.title || index + 1}" beats=${beats.length} maxShift=${shift}f (${(shift / 30).toFixed(2)}s)`,
+              `[renderGeneratedComposition] taskId=${taskId} beatTiming scene="${scene?.title || index + 1}" beats=${timeline.beats.length} maxShift=${shift}f (${(shift / 30).toFixed(2)}s)`,
             );
           } else {
             this.logger.warn(
-              `[renderGeneratedComposition] taskId=${taskId} beatTiming scene="${scene?.title || index + 1}" beats=${beats.length} 对不上词边界 — 保留字数比例分配`,
+              `[renderGeneratedComposition] taskId=${taskId} beatTiming scene="${scene?.title || index + 1}" beats=${sourceBeats.length} 对不上词边界 — 保留字数比例分配`,
             );
           }
         }

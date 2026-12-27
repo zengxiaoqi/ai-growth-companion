@@ -8,18 +8,23 @@
  */
 
 import {
+  ACTION3D_ONLY_VERBS,
   action3dPropViolation,
   action3dPropViolations,
   composePerformance,
+  declaredAction3D,
   deriveInteractionFromText,
   droppedPerformanceVerbs,
   actorInstanceCount,
   ENSEMBLE_VERBS,
+  isDefaultEnginePlayable,
   isEnsembleVerb,
   SOLO_VERBS,
+  STAGE_3D_MOTIONS,
   TERMINAL_VERBS,
   hasAnyMotionCue,
   hasThreeMotionCue,
+  normalizeAction3D,
   normalizeSceneInteraction,
   normalizeScenePerformance,
 } from '../../src/modules/learning/video/scene-interaction';
@@ -200,27 +205,21 @@ describe('normalizeSceneInteraction', () => {
     expect(normalizeSceneInteraction({ verb: 'handover', actors: [] })).toBeNull();
   });
 
-  it('透传合法的 action3d，并丢弃越界坐标（防止 NaN 进几何体）', () => {
+  it('只保留意图字段：声明里的坐标与参数块一律不进契约', () => {
     const ok = normalizeSceneInteraction({
       verb: 'slide',
       actors: [{ id: 'bear', label: '小熊', role: 'helper' }],
       propId: 'slide',
-      action3d: { motion: 'slide', actorId: 'BEAR', renderer: '3d-glb', start: [0, 3, 0], end: [4, 0, 0] },
+      action3d: {
+        motion: 'slide',
+        actorId: 'BEAR',
+        renderer: '3d-glb',
+        start: [0, 9999, 0],
+        end: [4, 0, 0],
+        bounce: { periodFrames: 99, height: 9 },
+      },
     });
-    expect(ok?.action3d).toMatchObject({
-      motion: 'slide',
-      actorId: 'bear',
-      renderer: '3d-glb',
-      start: [0, 3, 0],
-      end: [4, 0, 0],
-    });
-
-    const dirty = normalizeSceneInteraction({
-      verb: 'slide',
-      actors: [{ id: 'bear', label: '小熊', role: 'helper' }],
-      action3d: { motion: 'slide', actorId: 'bear', start: [0, 9999, 0] },
-    });
-    expect(dirty?.action3d?.start).toBeUndefined();
+    expect(ok?.action3d).toEqual({ renderer: '3d-glb', motion: 'slide', actorId: 'bear' });
 
     const badMotion = normalizeSceneInteraction({
       verb: 'slide',
@@ -228,6 +227,47 @@ describe('normalizeSceneInteraction', () => {
       action3d: { motion: 'teleport', actorId: 'bear' },
     });
     expect(badMotion?.action3d).toBeUndefined();
+  });
+});
+
+/**
+ * 声明面只有意图。
+ *
+ * 坐标、弹跳、吸附参数这些 per-motion 数字全部由模板注册表决定（blender-templates.ts），
+ * 契约层不读也不透传：分镜里写了只是被丢掉，而不是"校验后带一半进渲染器"——
+ * 半截参数比没写更糟，它会让渲染器拿到一个既不是声明值也不是默认值的数。
+ */
+describe('normalizeAction3D 的声明面', () => {
+  const base = { motion: 'attract', actorId: 'magnet', propId: 'magnet' };
+
+  it('任何 per-motion 参数块都不进契约', () => {
+    expect(
+      normalizeAction3D({
+        ...base,
+        start: [0, 9999, 0],
+        end: [4, 0, 0],
+        durationFrames: 999,
+        bounce: { periodFrames: 99, height: 9 },
+        attract: { objects: 3, distance: 1.2, staggerFrames: 6 },
+      }),
+    ).toEqual({ renderer: '3d-procedural', motion: 'attract', actorId: 'magnet', propId: 'magnet' });
+  });
+
+  it('clip 是 glb 渲染器的意图字段：保留并截断', () => {
+    expect(normalizeAction3D({ ...base, renderer: '3d-glb', clip: '  wave-hello  ' })).toEqual({
+      renderer: '3d-glb',
+      motion: 'attract',
+      actorId: 'magnet',
+      propId: 'magnet',
+      clip: 'wave-hello',
+    });
+    expect(normalizeAction3D({ ...base, clip: 'x'.repeat(80) })?.clip).toHaveLength(48);
+  });
+
+  it('未知渲染器回落 procedural，未知动作整份丢弃', () => {
+    expect(normalizeAction3D({ ...base, renderer: '3d-voxel' })?.renderer).toBe('3d-procedural');
+    expect(normalizeAction3D({ ...base, motion: 'teleport' })).toBeNull();
+    expect(normalizeAction3D({ ...base, actorId: '  ' })).toBeNull();
   });
 });
 
@@ -659,5 +699,215 @@ describe('演员群像 count/quote 归一化', () => {
     expect(actorInstanceCount(undefined)).toBe(1);
     expect(ENSEMBLE_VERBS.every((verb) => isEnsembleVerb(verb))).toBe(true);
     expect(isEnsembleVerb('handover')).toBe(false);
+  });
+});
+
+const MAGNET_ACTION = {
+  motion: 'attract',
+  actorId: 'magnet',
+  propId: 'magnet',
+};
+
+const MAGNET_ACTORS = [{ id: 'magnet', label: '磁铁', role: 'helper' }];
+
+describe('三维独占动词的契约', () => {
+  it('只列默认引擎三维舞台不认识的动作', () => {
+    expect(ACTION3D_ONLY_VERBS).toEqual(['grow', 'attract']);
+    expect(STAGE_3D_MOTIONS).toEqual(['slide', 'dribble']);
+  });
+
+  it('接受带 action3d 的三维独占动词', () => {
+    const action = normalizeSceneInteraction({
+      verb: 'attract',
+      actors: MAGNET_ACTORS,
+      action3d: MAGNET_ACTION,
+    });
+
+    expect(action).toMatchObject({
+      verb: 'attract',
+      action3d: { motion: 'attract', actorId: 'magnet' },
+    });
+  });
+
+  it('拒绝没有 action3d 的三维独占动词', () => {
+    expect(normalizeSceneInteraction({ verb: 'attract', actors: MAGNET_ACTORS })).toBeNull();
+    expect(normalizeSceneInteraction({ verb: 'grow', actors: MAGNET_ACTORS })).toBeNull();
+  });
+
+  it('仍然拒绝白名单外的动词', () => {
+    expect(
+      normalizeSceneInteraction({ verb: 'hug', actors: MAGNET_ACTORS, action3d: MAGNET_ACTION }),
+    ).toBeNull();
+  });
+
+  it('三维独占动作不会被当成会被丢弃的动作', () => {
+    const performance = {
+      actors: MAGNET_ACTORS,
+      actions: [{ verb: 'attract', action3d: MAGNET_ACTION }],
+    };
+
+    expect(droppedPerformanceVerbs(performance)).toEqual([]);
+    const composed = composePerformance(normalizeScenePerformance(performance)!);
+    expect(composed.primary.verb).toBe('attract');
+    expect(composed.motions).toEqual([]);
+  });
+
+  it('三维独占动作同幕的其它动作照常报告为被丢弃', () => {
+    const performance = {
+      actors: MAGNET_ACTORS,
+      actions: [{ verb: 'point', propId: 'magnet' }, { verb: 'attract', action3d: MAGNET_ACTION }],
+    };
+
+    expect(droppedPerformanceVerbs(performance)).toEqual(['point']);
+  });
+});
+
+describe('declaredAction3D', () => {
+  it('优先读 performance 动作上的声明', () => {
+    const scene = {
+      interaction: { verb: 'slide', action3d: { motion: 'slide', actorId: 'bear' } },
+      performance: {
+        actors: MAGNET_ACTORS,
+        actions: [
+          { verb: 'point', propId: 'magnet' },
+          { verb: 'attract', action3d: MAGNET_ACTION },
+        ],
+      },
+    };
+
+    const declared = declaredAction3D(scene);
+
+    expect(declared?.action.verb).toBe('attract');
+    expect(declared?.action3d).toMatchObject({ motion: 'attract', actorId: 'magnet' });
+  });
+
+  it('performance 没有声明时退回 interaction', () => {
+    const declared = declaredAction3D({
+      performance: { actions: [{ verb: 'point', propId: 'magnet' }] },
+      interaction: { verb: 'slide', action3d: { motion: 'slide', actorId: 'bear' } },
+    });
+
+    expect(declared?.action3d).toMatchObject({ motion: 'slide', actorId: 'bear' });
+  });
+
+  it('接受裸数组形态的 performance', () => {
+    const declared = declaredAction3D({ performance: [{ verb: 'attract', action3d: MAGNET_ACTION }] });
+
+    expect(declared?.action3d.motion).toBe('attract');
+  });
+
+  it('返回原文：声明了但字段不合法时不能静默变成"没声明"', () => {
+    const declared = declaredAction3D({
+      interaction: { action3d: { motion: 'jump', actorId: 'bear' } },
+    });
+
+    expect(declared?.action3d).toEqual({ motion: 'jump', actorId: 'bear' });
+  });
+
+  it('没有声明时返回 null', () => {
+    expect(declaredAction3D({ interaction: { verb: 'point' } })).toBeNull();
+    expect(declaredAction3D({ performance: { actions: [{ verb: 'point' }] } })).toBeNull();
+    expect(declaredAction3D({ interaction: { action3d: 'slide' } })).toBeNull();
+    expect(declaredAction3D(null)).toBeNull();
+  });
+});
+
+describe('isDefaultEnginePlayable', () => {
+  const action = (raw: Record<string, unknown>) => normalizeSceneInteraction(raw)!;
+
+  it('三维独占动作在默认引擎里演不出来', () => {
+    expect(
+      isDefaultEnginePlayable(action({ verb: 'attract', actors: MAGNET_ACTORS, action3d: MAGNET_ACTION })),
+    ).toBe(false);
+    expect(
+      isDefaultEnginePlayable(
+        action({
+          verb: 'grow',
+          actors: [{ id: 'plant', label: '植物', role: 'helper' }],
+          action3d: { motion: 'grow', actorId: 'plant', propId: 'pot' },
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it('默认引擎三维舞台认识的动作照常可演', () => {
+    expect(
+      isDefaultEnginePlayable(
+        action({
+          verb: 'slide',
+          actors: [{ id: 'bear', label: '小熊', role: 'helper' }],
+          action3d: { motion: 'slide', actorId: 'bear', propId: 'slide' },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isDefaultEnginePlayable(action({ verb: 'slide', actors: [{ id: 'bear', label: '小熊', role: 'helper' }] })),
+    ).toBe(true);
+  });
+
+  it('二维动词或双人动词兜得住不认识的三维动作', () => {
+    expect(
+      isDefaultEnginePlayable(
+        action({
+          verb: 'hold',
+          propId: 'pot',
+          actors: [{ id: 'bear', label: '小熊', role: 'helper' }],
+          action3d: { motion: 'grow', actorId: 'plant' },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isDefaultEnginePlayable(
+        action({
+          verb: 'handover',
+          propId: 'magnet',
+          actors: [
+            { id: 'bear', label: '小熊', role: 'giver' },
+            { id: 'rabbit', label: '小兔', role: 'receiver' },
+          ],
+          action3d: { motion: 'attract', actorId: 'magnet' },
+        }),
+      ),
+    ).toBe(true);
+  });
+});
+
+describe('三维动作道具回喂（以 action3d.motion 为准）', () => {
+  it('按 action3d.motion 判定，并报告三维独占动作的悬空引用', () => {
+    const scene = {
+      props: [{ name: '花盆' }],
+      performance: {
+        actors: MAGNET_ACTORS,
+        actions: [{ verb: 'attract', action3d: { ...MAGNET_ACTION, propId: '苹果' } }],
+      },
+    };
+
+    expect(action3dPropViolations(scene)).toEqual(['attract:苹果']);
+  });
+
+  it('动作写了另一个布景 mesh 仍算冲突', () => {
+    const scene = {
+      performance: {
+        actors: MAGNET_ACTORS,
+        actions: [{ verb: 'attract', propId: 'ball', action3d: MAGNET_ACTION }],
+      },
+    };
+
+    expect(action3dPropViolations(scene)).toEqual(['attract:ball']);
+  });
+
+  it('引用本幕声明的道具或自己的 mesh 不算问题', () => {
+    const scene = {
+      props: [{ name: '铁钉' }],
+      performance: {
+        actors: MAGNET_ACTORS,
+        actions: [
+          { verb: 'attract', propId: '铁钉', action3d: MAGNET_ACTION },
+          { verb: 'point', propId: 'magnet' },
+        ],
+      },
+    };
+
+    expect(action3dPropViolations(scene)).toEqual([]);
   });
 });

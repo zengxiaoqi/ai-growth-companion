@@ -2,7 +2,8 @@ import http from 'http';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { randomUUID, timingSafeEqual } from 'crypto';
-import { renderJobSchema, formatIssues, type RenderJob } from './job-schema';
+import { JOB_ID_PATTERN, renderJobSchema, formatIssues, type RenderJob } from './job-schema';
+import { TEMPLATES, WORKER_ROOT } from './registry';
 import { runProcess, ProcessCancelledError } from './runner';
 import {
   encodePreview,
@@ -16,15 +17,9 @@ import {
 
 export const WORKER_VERSION = '1';
 
-const WORKER_ROOT = path.resolve(__dirname, '..');
 const BLENDER_SCRIPT = path.join(WORKER_ROOT, 'blender', 'render_scene.py');
 const VALIDATOR = path.join(WORKER_ROOT, 'blender', 'validate_scene.py');
 const TEMPLATES_DIR = path.join(WORKER_ROOT, 'templates');
-const TEMPLATE_FILES: Record<string, string> = {
-  'bear-slide': 'bear-slide.blend',
-  'bear-dribble': 'bear-dribble.blend',
-  'plant-growth': 'plant-growth.blend',
-};
 
 const HOST = (process.env.BLENDER_WORKER_HOST || '127.0.0.1').trim();
 const PORT = Number(process.env.BLENDER_WORKER_PORT || 3103);
@@ -42,6 +37,10 @@ const MIN_FREE_BYTES = Number(process.env.BLENDER_WORKER_MIN_FREE_MB || 2048) * 
 const THREADS = Number(process.env.BLENDER_WORKER_THREADS || 0);
 const VERIFY_HASHES = (process.env.BLENDER_WORKER_VERIFY_HASHES || '1') !== '0';
 const ALLOW_ANY_BLENDER = (process.env.BLENDER_WORKER_ALLOW_ANY_BLENDER || '0') === '1';
+const SUPPORTED_BLENDER_VERSIONS = (process.env.BLENDER_WORKER_SUPPORTED_VERSIONS || '5.3.')
+  .split(',')
+  .map((prefix) => prefix.trim())
+  .filter(Boolean);
 const KEEP_FAILED_WORKDIRS = Number(process.env.BLENDER_WORKER_KEEP_FAILED || 5);
 
 class HttpError extends Error {
@@ -284,8 +283,9 @@ async function startJob(job: RenderJob): Promise<JobRecord> {
   if (await publishedResult(job.jobId)) throw new HttpError(409, `job already published: ${job.jobId}`);
   if (await fs.stat(finalDir).catch(() => null)) throw new HttpError(409, `artifact directory already exists: ${job.jobId}`);
 
-  const templateFile = TEMPLATE_FILES[job.templateId];
-  const templatePath = path.join(TEMPLATES_DIR, templateFile);
+  const template = TEMPLATES.get(job.templateId);
+  if (!template) throw new HttpError(400, `unknown template: ${job.templateId}`);
+  const templatePath = path.join(TEMPLATES_DIR, template.blend);
   await fs.access(templatePath).catch(() => {
     throw new HttpError(400, `template not installed: ${job.templateId}`);
   });
@@ -437,8 +437,6 @@ async function startJob(job: RenderJob): Promise<JobRecord> {
   return record;
 }
 
-const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
-
 async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const segments = url.pathname.split('/').filter(Boolean);
@@ -482,7 +480,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
 
   if (segments.length === 3 && (method === 'GET' || method === 'DELETE')) {
     const id = segments[2];
-    if (!JOB_ID.test(id)) throw new HttpError(400, 'invalid job id');
+    if (!JOB_ID_PATTERN.test(id)) throw new HttpError(400, 'invalid job id');
     const job = jobs.get(id);
     if (method === 'GET') {
       if (job) {
@@ -530,9 +528,9 @@ async function verifyToolchain(): Promise<void> {
       throw new Error(`missing worker script: ${file}`);
     });
   }
-  for (const [templateId, file] of Object.entries(TEMPLATE_FILES)) {
-    await fs.access(path.join(TEMPLATES_DIR, file)).catch(() => {
-      throw new Error(`missing template for ${templateId}: ${path.join(TEMPLATES_DIR, file)}`);
+  for (const template of TEMPLATES.values()) {
+    await fs.access(path.join(TEMPLATES_DIR, template.blend)).catch(() => {
+      throw new Error(`missing template for ${template.id}: ${path.join(TEMPLATES_DIR, template.blend)}`);
     });
   }
 
@@ -542,8 +540,11 @@ async function verifyToolchain(): Promise<void> {
   const version = /^Blender\s+(\d+\.\d+\.\d+)/.exec(firstLine);
   if (!version) throw new Error(`cannot parse Blender version from: ${firstLine}`);
   blenderVersion = version[1];
-  if (!ALLOW_ANY_BLENDER && !blenderVersion.startsWith('4.2.')) {
-    throw new Error(`Blender 4.2.x is required (found ${blenderVersion}); set BLENDER_WORKER_ALLOW_ANY_BLENDER=1 to override`);
+  if (!ALLOW_ANY_BLENDER && !SUPPORTED_BLENDER_VERSIONS.some((prefix) => blenderVersion.startsWith(prefix))) {
+    throw new Error(
+      `Blender ${SUPPORTED_BLENDER_VERSIONS.join(' / ')}x is required (found ${blenderVersion}); ` +
+        'set BLENDER_WORKER_SUPPORTED_VERSIONS or BLENDER_WORKER_ALLOW_ANY_BLENDER=1 to override',
+    );
   }
 
   const ffmpeg = await runProcess(FFMPEG, ['-version'], { timeoutMs: 30_000, maxOutputBytes: 64 * 1024 });

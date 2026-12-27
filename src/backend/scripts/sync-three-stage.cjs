@@ -71,6 +71,8 @@ const SOURCES = [
   ['theme/fonts.ts', path.join(remotionSrc, 'theme', 'fonts.ts')],
   ['data/topic-video.ts', path.join(remotionSrc, 'data', 'topic-video.ts')],
   ['components/BackgroundBubbles.tsx', path.join(remotionSrc, 'components', 'BackgroundBubbles.tsx')],
+  // 共享字幕条：SlideScene 与 Blender 帧序列合成共用，漏同步会让任务目录缺 import
+  ['components/SubtitleBar.tsx', path.join(remotionSrc, 'components', 'SubtitleBar.tsx')],
   ['utils/animation-helpers.ts', path.join(remotionSrc, 'utils', 'animation-helpers.ts')],
   ['scenes/animated/math/CountingObjectsScene.tsx', path.join(remotionSrc, 'scenes', 'animated', 'math', 'CountingObjectsScene.tsx')],
   ['scenes/animated/math/ShapeBuilderScene.tsx', path.join(remotionSrc, 'scenes', 'animated', 'math', 'ShapeBuilderScene.tsx')],

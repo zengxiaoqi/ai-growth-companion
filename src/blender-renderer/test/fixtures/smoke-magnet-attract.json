@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "jobId": "smoke-magnet-attract",
+  "sceneId": "scene-2",
+  "templateId": "magnet-attract",
+  "assetSetVersion": "magnet-v1",
+  "action": {
+    "kind": "attract",
+    "actorId": "magnet",
+    "propId": "magnet",
+    "startFrame": 1,
+    "endFrame": 48,
+    "params": {
+      "objects": 3,
+      "distance": 1.6,
+      "staggerFrames": 12
+    }
+  },
+  "output": {
+    "width": 640,
+    "height": 360,
+    "fps": 30,
+    "durationFrames": 48,
+    "format": "png",
+    "bitDepth": 8,
+    "framePattern": "frame-%04d.png",
+    "colorSpace": "srgb"
+  },
+  "render": {
+    "quality": "draft",
+    "engine": "cycles",
+    "seed": 20261128,
+    "samples": 8
+  }
+}

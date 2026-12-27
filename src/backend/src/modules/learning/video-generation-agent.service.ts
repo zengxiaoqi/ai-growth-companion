@@ -37,13 +37,18 @@ import { resolveSceneMood } from './video/mood-arc';
 import { normalizeFigureSpec, normalizeRenderableFigure } from './video/figure-spec';
 import { repairSceneSubjectCoverage } from './video/scene-subject-coverage';
 import {
+  ACTION3D_MOTIONS,
   CARRY_VERBS,
+  STAGE_3D_MOTIONS,
   VERB_AS_MOTION,
   actorInstanceCount,
   composePerformance,
+  declaredAction3D,
   deriveInteractionFromText,
   hasAnyMotionCue,
   hasThreeMotionCue,
+  isDefaultEnginePlayable,
+  isStage3DMotion,
   normalizeSceneInteraction,
   normalizeScenePerformance,
   type InteractionVerb,
@@ -948,6 +953,7 @@ export class VideoGenerationAgentService {
       const payloadScene = alignedPackScenes[index];
       const contractSource = {
         setting: scene?.setting ?? payloadScene?.setting ?? payloadScene?.visual?.setting,
+        styleId: scene?.styleId ?? payloadScene?.styleId ?? payloadScene?.visual?.styleId,
         props: scene?.props ?? payloadScene?.props ?? payloadScene?.visual?.props,
         track: scene?.track ?? payloadScene?.track ?? payloadScene?.visual?.track,
         animationTemplate:
@@ -999,10 +1005,21 @@ export class VideoGenerationAgentService {
         : null;
       const composed = performance ? composePerformance(performance) : null;
       const declaredInteraction = normalizeSceneInteraction(scene?.interaction);
+      /**
+       * 默认引擎演不出来的声明（attract / grow 只有 blender-3d 的模板能演）不能当这一幕
+       * 的演出：ActionStage 认不出动词会一路走到 return null，整幕只剩背景，连画板/关系图
+       * 都被顶掉。退回下一级声明，与"动词不在白名单"时一致；声明本身留给 blender-3d 读。
+       */
+      const playablePrimary =
+        composed && isDefaultEnginePlayable(composed.primary) ? composed.primary : null;
+      const playableDeclared =
+        declaredInteraction && isDefaultEnginePlayable(declaredInteraction)
+          ? declaredInteraction
+          : null;
       const interaction =
-        composed?.primary ||
-        (declaredInteraction
-          ? this.stripUnalignedGreeting(declaredInteraction, speechContext)
+        playablePrimary ||
+        (playableDeclared
+          ? this.stripUnalignedGreeting(playableDeclared, speechContext)
           : null) ||
         deriveInteractionFromText({
           visualDescription,
@@ -1171,6 +1188,41 @@ export class VideoGenerationAgentService {
               sceneDurationFrames: Math.round(durationSec * 30),
             })
           : null;
+      /**
+       * 声明了三维动作却没进三维舞台，必须留痕。
+       *
+       * 非骨架主体（磁铁、植物这类"物体演员"）的 action3d 只在 blender-3d 引擎里
+       * 演得出来；默认引擎链走这里时 `actorSupportsRig` 为假，上面那条表达式直接
+       * 返回 null，画面退回 2D 且没有任何报错——只有抽帧才看得出"磁铁没有吸附"。
+       * blender-3d 走 `resolveBlenderLesson`，不经过这段装配，所以这条 warn 不会
+       * 在正常出片路径上误报。
+       */
+      /**
+       * 判据用**分镜的原始声明**（declaredAction3D），不是装配后的 interaction：
+       * 声明可能在上面被退回下一级（attract / grow 默认引擎演不了），那时 interaction 里
+       * 已经没有 action3d，按 interaction 判就会把这次降级吞掉。
+       */
+      const declared3d = declaredAction3D(scene);
+      const declaredMotion = String(declared3d?.action3d?.motion || '')
+        .trim()
+        .toLowerCase();
+      const declaredEnteredStage = !!action3d && String(action3d.motion) === declaredMotion;
+      if (declared3d && !declaredEnteredStage) {
+        const reason = !is3dStageEnabled()
+          ? '3D 舞台未启用'
+          : !(ACTION3D_MOTIONS as readonly string[]).includes(declaredMotion)
+            ? `动作 "${declaredMotion || 'unknown'}" 不在三维动作表里`
+            : !isStage3DMotion(declaredMotion)
+              ? `动作 "${declaredMotion}" 只有 blender-3d 引擎的模板能演`
+              : !actorSupportsRig
+                ? `演员 "${motionActorId || declared3d.action3d.actorId}" 没有程序化骨架`
+                : '动作与道具不匹配，或场景时长放不下该动作';
+        this.logger.warn(
+          `[buildDynamicSceneProps] 场景${index + 1}「${title}」声明了三维动作 ` +
+            `"${declaredMotion || 'unknown'}"（演员 ${declared3d.action3d.actorId}）但未进入三维舞台：${reason}，` +
+            `该幕退回 2D 演出`,
+        );
+      }
       const { action3d: _declaredAction3d, ...interactionBase } =
         interaction ?? ({} as SceneInteraction);
       /**
@@ -1634,7 +1686,7 @@ export class VideoGenerationAgentService {
         title,
         derivedStageCast,
         hasActionPerformance,
-        ...(composed?.primary?.verb ? { coreActionVerb: composed.primary.verb } : {}),
+        ...(playablePrimary?.verb ? { coreActionVerb: playablePrimary.verb } : {}),
         sceneNarration: narration,
         ...(templateReason ? { templateReason } : {}),
         ...(declaredSemantics ? { declaredSemantics } : {}),
@@ -1813,6 +1865,7 @@ export class VideoGenerationAgentService {
           ? { templateParams: sceneTemplateParams }
           : {}),
         ...(contractMode === 'v2' && contract?.setting ? { setting: contract.setting } : {}),
+        ...(contract?.styleId ? { styleId: contract.styleId } : {}),
         ...(contractEvidence ? { contract: contractEvidence } : {}),
         // 生成期 + 装配期的诊断：分镜定稿时仍缺的主体、被丢的模板、渲染串不起来的动作。
         // 只给证据用（collectContractEvidence），渲染层不读。
@@ -1867,8 +1920,11 @@ export class VideoGenerationAgentService {
       builtScenes,
       this.visualAssetService
         ? {
-            loadSvg: (name: string) =>
-              this.visualAssetService!.loadPropSvg(name, signal, assetOptions),
+            loadSvg: (name: string, styleId?: string) =>
+              this.visualAssetService!.loadPropSvg(name, signal, {
+                ...assetOptions,
+                ...(styleId ? { styleId } : {}),
+              }),
             loadBuiltin: (id: string) => this.visualAssetService!.loadBuiltinPropSvg(id),
           }
         : undefined,
@@ -1886,15 +1942,20 @@ export class VideoGenerationAgentService {
     return Promise.all(
       builtScenes.map(async (scene) => {
         signal?.throwIfAborted();
+        // 风格是幕级契约：同一节课不同幕可以声明不同风格，生成缓存各自独立
+        const sceneAssetOptions = {
+          ...assetOptions,
+          ...((scene as any).styleId ? { styleId: (scene as any).styleId } : {}),
+        };
         const [plan, graphIcons] = await Promise.all([
-          this.visualAssetService!.resolveSceneVisualAssets(scene, topic, signal, assetOptions),
+          this.visualAssetService!.resolveSceneVisualAssets(scene, topic, signal, sceneAssetOptions),
           scene.sceneGraph
             ? this.visualAssetService!.resolveGraphIcons(
                 scene.sceneGraph,
                 topic,
                 `${scene.visualDescription} ${scene.title} ${scene.narration} ${scene.onScreenText}`,
                 signal,
-                assetOptions,
+                sceneAssetOptions,
               )
             : Promise.resolve({} as Record<string, string>),
         ]);
@@ -1905,7 +1966,7 @@ export class VideoGenerationAgentService {
             topic,
             `${scene.visualDescription} ${scene.title} ${scene.narration} ${scene.onScreenText}`,
             signal,
-            assetOptions,
+            sceneAssetOptions,
           );
         }
         signal?.throwIfAborted();
@@ -2107,6 +2168,7 @@ import { speechBubbleVisibleAt, speechBubbleWindow } from "./character/speech-wi
 import type { SpeechWindow } from "./character/speech-window";
 import { beatFocusAt, focusEnvelope } from "./character/beat-focus";
 import type { BeatCue } from "./character/beat-focus";
+import { cameraCuePushAt, deriveCameraCues } from "./stage/camera";
 import { SnailShellStudyStage } from "./character/SnailShellStudyStage";
 import { WorldLayer } from "./character/WorldLayer";
 import { cameraForWorld, normalizeWorld } from "./character/world";
@@ -2424,6 +2486,18 @@ type GeneratedScene = {
   anchorSigns?: boolean;
   /** 探针用开关：false = 光点回退整屏时钟（节点动作仍挂词），用于单独量化光点挂词的效果 */
   flowAnchors?: boolean;
+  /**
+   * 镜头 cue：后端时间轴从最终拍时间轴派生（见 stage/camera.ts 的声明式镜头语法）。
+   * 缺省时渲染端按同一规则从 choreography.beats 派生，结果一致。
+   */
+  cameraCues?: {
+    startFrame: number;
+    endFrame: number;
+    move: "static" | "push-in" | "pull-out" | "pan-left" | "pan-right" | "drift";
+    focus?: string;
+    amount: number;
+    activeUntilFrame: number;
+  }[];
   choreography?: ChoreographyView;
 };
 
@@ -5396,8 +5470,13 @@ const FigureStage: React.FC<{ scene: GeneratedScene; duration: number }> = ({ sc
     return Math.max(0, Math.min(1, (frame - at) / 12));
   };
   const focusedLabel = bs && bs.current ? bs.current.focus : undefined;
-  const pushK =
-    bs && bs.current && bs.current.motion === "camera-push" ? 0.05 * bs.amplitude * bs.beatProgress : 0;
+  const cameraCues =
+    scene.cameraCues && scene.cameraCues.length > 0
+      ? scene.cameraCues
+      : deriveCameraCues(scene.choreography ? scene.choreography.beats : [], {
+          ageAmplitude: bs ? bs.amplitude : 1,
+        });
+  const pushK = cameraCuePushAt(cameraCues, frame);
 
   // subjectIcon 素材层：<Img> 走 delayRender，截帧前保证图片已加载
   const iconGlyphs = figure.shapes.filter(
@@ -5995,6 +6074,12 @@ const SceneGraphStage: React.FC<{ scene: GeneratedScene; duration: number }> = (
   const beatDelays: Record<string, number> = {};
   const edgeGate = new Map<GraphEdge, number>();
   let beatDot: { x: number; y: number } | null = null;
+  const cameraCues =
+    scene.cameraCues && scene.cameraCues.length > 0
+      ? scene.cameraCues
+      : deriveCameraCues(scene.choreography ? scene.choreography.beats : [], {
+          ageAmplitude: bs ? bs.amplitude : 1,
+        });
   let pushK = 0;
   let pushOrigin = "center center";
   if (bs) {
@@ -6089,9 +6174,9 @@ const SceneGraphStage: React.FC<{ scene: GeneratedScene; duration: number }> = (
           y += Math.sin(frame / 9) * 14;
         }
         beatDot = { x, y };
-        // camera-push：整屏向焦点缓慢推近 5%×幅度，拍内持续推进
+        // camera-push：整屏向焦点缓慢推近，幅度与节奏由镜头 cue 统一派生
         if (cur && cur.motion === "camera-push") {
-          pushK = 0.05 * bs.amplitude * bs.beatProgress;
+          pushK = cameraCuePushAt(cameraCues, frame);
           pushOrigin = curItem.x + "px " + curItem.y + "px";
         }
       }
@@ -6515,7 +6600,7 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
   // 仍走 ActionStage 的降级分支，内容不变、只是没有接触关系。
   const action3d = hasInteraction ? scene.interaction!.action3d : undefined;
   // 声明了道具语义时，动作的"接触"要让位给能画出道具状态的 2D 舞台
-  const use3d = !!action3d && !contractNeedsPropStage && (action3d.motion === "slide" || action3d.motion === "dribble");
+  const use3d = !!action3d && !contractNeedsPropStage && ${JSON.stringify(STAGE_3D_MOTIONS)}.includes(action3d.motion);
   /**
    * 二维全身角色的准入。判断依据是"这一幕的动作需求有没有渲染器能演"，
    * 不是"哪个字段非空"：

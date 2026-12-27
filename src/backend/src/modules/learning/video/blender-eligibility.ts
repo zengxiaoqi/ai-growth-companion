@@ -1,14 +1,16 @@
 import { resolveAction3D, type ResolvedAction3D } from './action3d-registry';
 import {
-  BLENDER_TEMPLATE_IDS,
+  templateForActorAndMotion,
   type BlenderTemplateId,
-} from './blender-job';
+} from './blender-templates';
+import { declaredAction3D } from './scene-interaction';
 
 /**
  * 场景资格判定（方案 §8.2）。
  *
- * 输入分镜与 action3d，输出每一幕走 Blender 还是继续 Remotion。规则只认
- * 注册表已支持的动作与 P1 已安装的 bear 模板：
+ * 输入分镜与 action3d，输出每一幕走 Blender 还是继续 Remotion。规则只认模板注册表
+ * （blender-templates.ts 的 BLENDER_TEMPLATES，与 worker 的 registry.json 逐项对账）里
+ * 登记的 actor + motion 组合：
  *  - 普通文字/关系图/白板幕继续 Remotion，这是设计内的混合成片；
  *  - 声明了 3D 动作却没有可用模板，属于 preflight 失败，不能用 2D 卡片冒充；
  *  - 所有选择都带 reason，供 QA evidence 追溯，渲染器不再二次猜主题。
@@ -48,7 +50,6 @@ export interface BlenderEligibilityOptions {
   maxDurationFrames?: number;
 }
 
-const SUPPORTED_ACTORS = new Set(['bear']);
 const MIN_FRAMES = 24;
 const MAX_FRAMES = 240;
 
@@ -69,24 +70,6 @@ function sceneDurationFrames(scene: Record<string, any>): number {
   return 180;
 }
 
-function templateForActorAndMotion(actorId: string, motion: string): BlenderTemplateId | null {
-  let templateId: BlenderTemplateId;
-  if (motion === 'grow') {
-    // 植物生长是无角色模板，actorId 只用于和 action3d 契约对齐。
-    if (actorId !== 'plant') return null;
-    templateId = 'plant-growth';
-  } else if (motion === 'slide') {
-    if (!SUPPORTED_ACTORS.has(actorId)) return null;
-    templateId = 'bear-slide';
-  } else if (motion === 'dribble') {
-    if (!SUPPORTED_ACTORS.has(actorId)) return null;
-    templateId = 'bear-dribble';
-  } else {
-    return null;
-  }
-  return (BLENDER_TEMPLATE_IDS as readonly string[]).includes(templateId) ? templateId : null;
-}
-
 export class BlenderEligibilityPlanner {
   plan(storyboard: { scenes?: unknown[] } | null | undefined, options: BlenderEligibilityOptions = {}): BlenderScenePlan {
     const scenes = Array.isArray(storyboard?.scenes) ? storyboard!.scenes : [];
@@ -103,9 +86,9 @@ export class BlenderEligibilityPlanner {
     scenes.forEach((raw, index) => {
       const scene = (raw && typeof raw === 'object' ? raw : {}) as Record<string, any>;
       const sceneId = sceneIdOf(scene, index);
-      const interaction = scene.interaction && typeof scene.interaction === 'object' ? scene.interaction : null;
-      const rawAction = interaction?.action3d;
-      if (!rawAction) {
+      // 声明面统一：performance.actions[].action3d 与旧的 interaction.action3d 都算声明
+      const declared = declaredAction3D(scene);
+      if (!declared) {
         decisions.push({
           source: 'remotion',
           sceneId,
@@ -115,12 +98,13 @@ export class BlenderEligibilityPlanner {
         return;
       }
 
-      const motion = String(rawAction?.motion || interaction?.verb || '')
+      const { action, action3d: rawAction } = declared;
+      const motion = String(rawAction?.motion || action?.verb || '')
         .trim()
         .toLowerCase();
       const resolved = resolveAction3D(rawAction, {
-        verb: interaction?.verb,
-        actorId: rawAction?.actorId || interaction?.actors?.[0]?.id,
+        verb: action?.verb,
+        actorId: rawAction?.actorId || action?.actors?.[0]?.id,
         propId: rawAction?.propId,
         sceneDurationFrames: sceneDurationFrames(scene),
       });
@@ -130,18 +114,9 @@ export class BlenderEligibilityPlanner {
       }
       const templateId = templateForActorAndMotion(resolved.actorId, resolved.motion);
       if (!templateId) {
-        if (
-          (resolved.motion === 'slide' || resolved.motion === 'dribble') &&
-          !SUPPORTED_ACTORS.has(resolved.actorId)
-        ) {
-          errors.push(
-            `scene ${index + 1}: actor "${resolved.actorId}" has no installed Blender template (P1 supports bear)`,
-          );
-        } else {
-          errors.push(
-            `scene ${index + 1}: no Blender template for actor "${resolved.actorId}" motion "${resolved.motion}"`,
-          );
-        }
+        errors.push(
+          `scene ${index + 1}: no Blender template for actor "${resolved.actorId}" motion "${resolved.motion}"`,
+        );
         return;
       }
 

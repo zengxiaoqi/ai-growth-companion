@@ -1,0 +1,6 @@
+units("mm")
+# 滑梯斜坡：25° 倾斜滑道 + 两侧挡板（局部先建后整体倾斜）
+_deck = box(420, 1800, 30) | bevel(vertical, 8, segs=2)
+deck = _deck | rot(25, 0, 0) | move(0, 0, 400) | mat("slide_yellow", color=(0.98, 0.80, 0.20), metallic=0.0, roughness=0.5)
+rail_l = box(30, 1800, 100, at=(-195, 0, 55)) | rot(25, 0, 0) | move(0, 0, 400) | mat("slide_blue", color=(0.22, 0.55, 0.85), metallic=0.1, roughness=0.45)
+rail_r = box(30, 1800, 100, at=(195, 0, 55)) | rot(25, 0, 0) | move(0, 0, 400) | mat("slide_blue", color=(0.22, 0.55, 0.85), metallic=0.1, roughness=0.45)

@@ -65,10 +65,19 @@ function extractLessonTemplate() {
   const bodyStart = start + anchor.length;
   const end = source.indexOf('`;', bodyStart);
   if (end < 0) throw new Error('template end not found');
+  const interactionSource = fs.readFileSync(
+    path.join(repoRoot, 'src', 'backend', 'src', 'modules', 'learning', 'video', 'scene-interaction.ts'),
+    'utf8',
+  );
+  const stageMotionsMatch = interactionSource.match(
+    /export const STAGE_3D_MOTIONS[^=]*=\s*(\[[^\]]*\]);/,
+  );
+  if (!stageMotionsMatch) throw new Error('STAGE_3D_MOTIONS literal not found');
   return source
     .slice(bodyStart, end)
+    .replace(/\$\{JSON\.stringify\(STAGE_3D_MOTIONS\)\}/g, stageMotionsMatch[1])
     .replace(/\$\{JSON\.stringify\(VECTOR_ANIMAL_IDS\)\}/g, '[]')
-    .replace(/\$\{JSON\.stringify\([A-Z_]+\)\}/g, '{}');
+    .replace(/\$\{JSON\.stringify\([A-Z0-9_]+\)\}/g, '{}');
 }
 
 const stageScene = {
@@ -241,6 +250,29 @@ for (const file of readStageFiles()) {
   const target = path.join(taskDir, file.path);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, file.content, 'utf-8');
+}
+
+/** 专属角色舞台同样由生产清单下发（不在 STAGE_TEMPLATE_FILES 里），任务目录必须补齐。 */
+const snailSourcePath = path.join(
+  repoRoot,
+  'src',
+  'backend',
+  'src',
+  'modules',
+  'learning',
+  'video',
+  'snail-shell-study-source.ts',
+);
+if (fs.existsSync(snailSourcePath)) {
+  const snailSource = fs.readFileSync(snailSourcePath, 'utf8');
+  const anchor = 'export const SNAIL_SHELL_STUDY_STAGE_SOURCE = String.raw`';
+  const start = snailSource.indexOf(anchor);
+  const bodyStart = start + anchor.length;
+  const end = snailSource.indexOf('`;', bodyStart);
+  if (start < 0 || end < 0) throw new Error('snail stage template anchor/end not found');
+  const target = path.join(taskDir, 'character', 'SnailShellStudyStage.tsx');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, snailSource.slice(bodyStart, end), 'utf-8');
 }
 fs.writeFileSync(path.join(taskDir, 'props.json'), JSON.stringify(props), 'utf-8');
 

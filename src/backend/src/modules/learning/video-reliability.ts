@@ -101,7 +101,8 @@ export function engineBudgetEstimate(engine: string): number {
     hyperframes: 8 * 60 * 1000,
     dsh: 12 * 60 * 1000,
     'third-party': 5 * 60 * 1000,
-    // P1 的保守起点：1080p/16 采样实测约 43 分钟/90 帧，720p 约 19 分钟。
+    // P1 的保守起点：1080p/16 采样约 43 分钟/90 帧，720p 约 19 分钟（Blender 5.3.0
+    // 复测 720p/16 采样 10.3–12.7s/帧、1080p/16 采样 ≈ 26.7s/帧）。
     // 默认 30 分钟总预算下只够 draft 短样片；正式 standard/hero 必须显式提高
     // VIDEO_TASK_DEADLINE_MS，不能靠这里给一个乐观数字把任务放进必败区。
     'blender-3d': 15 * 60 * 1000,
@@ -110,9 +111,12 @@ export function engineBudgetEstimate(engine: string): number {
 }
 
 /**
- * Blender 单 Job 的预算估算。按 P0 实测 1080p/16 采样 ≈ 28.5s/帧 外推，
- * 以 1280×720 为基准做像素面积缩放；仅用于启动前拒绝明显超预算的任务，
- * 不作为性能承诺。环境有 GPU 后应用实测值替换。
+ * Blender 单 Job 的预算估算。以 1280×720 为基准做像素面积缩放；仅用于启动前拒绝
+ * 明显超预算的任务，不作为性能承诺。环境有 GPU 后应用实测值替换。
+ *
+ * 系数 0.8 的依据（CPU Cycles）：Blender 4.2 的 1080p/16 采样 ≈ 28.5s/帧；
+ * Blender 5.3.0 复测（2026-12-10）720p/16 采样 10.3–12.7s/帧、1080p/16 采样
+ * ≈ 26.7s/帧，均落在估算值（12.8 / 28.8）以内，所以系数保持不变、偏保守。
  */
 export function blenderJobEstimateMs(
   durationFrames: number,

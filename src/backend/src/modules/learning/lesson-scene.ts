@@ -81,6 +81,8 @@ export interface SceneVisual {
   props?: unknown[];
   track?: Record<string, unknown>;
   templateReason?: string;
+  /** 幕级视觉风格声明（P2-A）：原样透传到场景契约，归一化在 scene-contract 做一次 */
+  styleId?: string;
 }
 
 export interface SceneTimelineAction {
@@ -386,6 +388,7 @@ function sanitizeVisual(raw: any): SceneVisual | undefined {
         ? (raw.track as Record<string, unknown>)
         : undefined,
     templateReason: toText(raw.templateReason) || undefined,
+    styleId: toText(raw.styleId) || undefined,
   };
   return visual.background ||
     visual.characters ||
@@ -398,7 +401,8 @@ function sanitizeVisual(raw: any): SceneVisual | undefined {
     visual.setting ||
     visual.props?.length ||
     visual.track ||
-    visual.templateReason
+    visual.templateReason ||
+    visual.styleId
     ? visual
     : undefined;
 }
@@ -583,6 +587,11 @@ export function sanitizeSceneDocument(
         ...(Array.isArray(entry?.props) ? { props: entry.props } : {}),
         ...(entry?.track !== undefined ? { track: entry.track } : {}),
         ...(entry?.templateReason ? { templateReason: entry.templateReason } : {}),
+        ...(entry?.styleId !== undefined
+          ? { styleId: entry.styleId }
+          : entry?.visual?.styleId !== undefined
+            ? { styleId: entry.visual.styleId }
+            : {}),
       };
       const rawVisual =
         authoredVisual || sceneMedia
@@ -1393,6 +1402,7 @@ export function buildWatchTemplateHint(
         ? (scene.track as Record<string, unknown>)
         : authored?.track,
     templateReason: toText(scene?.templateReason || authored?.templateReason) || undefined,
+    styleId: toText(scene?.styleId || authored?.styleId) || undefined,
   };
 
   return visual;

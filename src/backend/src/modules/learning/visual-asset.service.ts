@@ -151,6 +151,8 @@ export type SceneVisualAssetPlan = {
 
 export type VisualAssetResolutionOptions = {
   allowExternalAssets?: boolean;
+  /** 场景契约声明的视觉风格（生成素材时生效；缺省即默认风格） */
+  styleId?: string;
 };
 
 type ResolveSceneInput = {
@@ -687,9 +689,11 @@ export class VisualAssetService {
     }
     const cacheOnly = options.allowExternalAssets === false;
     if (!this.assetGen || (!this.assetGen.isEnabled && !cacheOnly)) return null;
+    const styleId = options.styleId;
+    const styleOpts = styleId ? { styleId } : {};
     const generatedSvg = signal
-      ? await this.assetGen.loadSubjectSvg(subject, signal, { cacheOnly })
-      : await this.assetGen.loadSubjectSvg(subject, undefined, { cacheOnly });
+      ? await this.assetGen.loadSubjectSvg(subject, signal, { cacheOnly, ...styleOpts })
+      : await this.assetGen.loadSubjectSvg(subject, undefined, { cacheOnly, ...styleOpts });
     signal?.throwIfAborted();
     return generatedSvg;
   }
@@ -773,9 +777,15 @@ export class VisualAssetService {
 
     if (this.assetGen?.isEnabled && budget.left > 0) {
       budget.left -= 1;
-      const generated = signal
-        ? await this.assetGen.generateSubjectIcon(subject, { signal })
-        : await this.assetGen.generateSubjectIcon(subject);
+      const styleId = options.styleId;
+      const generated = styleId
+        ? await this.assetGen.generateSubjectIcon(subject, {
+            ...(signal ? { signal } : {}),
+            styleId,
+          })
+        : signal
+          ? await this.assetGen.generateSubjectIcon(subject, { signal })
+          : await this.assetGen.generateSubjectIcon(subject);
       if (generated) return { src: generated.staticPath, generated: true };
     } else if (this.assetGen?.isEnabled && budget.left <= 0) {
       this.logger.warn(

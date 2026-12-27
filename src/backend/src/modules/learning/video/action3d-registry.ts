@@ -14,8 +14,10 @@
  */
 
 import {
-  ACTION3D_PROP,
+  ACTION3D_MOTIONS,
+  INTERACTION_VERBS,
   PUPPET_MOTIONS,
+  action3dPropsOf,
   type Action3D,
   type Action3DBounce,
   type Action3DMotion,
@@ -23,6 +25,11 @@ import {
   type PuppetMotion,
   type Vec3,
 } from './scene-interaction';
+import {
+  BLENDER_PROP_IDS,
+  BLENDER_TEMPLATES,
+  MOTION_CATALOG,
+} from './blender-templates';
 
 /** 程序化角色的外形参数：几何体拼装用，不含任何美术资产 */
 export interface ProceduralActorRig {
@@ -82,19 +89,17 @@ export function resolveActorRig(actorId: string | undefined): ProceduralActorRig
 }
 
 /**
- * 有三维 mesh 的道具。**这不是"道具清单"**，是"三维舞台认识哪几个模型"。
+ * 有三维 mesh 的道具。**这不是"道具清单"**，是"三维画面能建出来的实物"。
  *
  * 以前这个常量叫 `PROP_KINDS`，名字让人以为它是道具的全集，于是所有"加个道具"的
- * 需求都往这里塞——而 2D 道具根本不需要 mesh。现在拆成两件事：
- *  - `PROP_MESHES`：三维画面能建出来的实物；
- *  - `MOTION_PROP`：每个三维动作需要哪个 mesh。
- * 二维道具不在这两个表里，它们由分镜声明 + asset-gen 现画（docs/lesson-video-prop-protocol.md）。
+ * 需求都往这里塞——而 2D 道具根本不需要 mesh。二维道具不在这里，它们由分镜声明 +
+ * asset-gen 现画（docs/lesson-video-prop-protocol.md）。
+ *
+ * 名字来自模板镜像表：加一个模板就多一个 mesh，不需要在这里登记。
  */
-export const PROP_MESHES = ['slide', 'ball', 'pot'] as const;
-export type PropMesh = (typeof PROP_MESHES)[number];
+export type PropMesh = (typeof BLENDER_TEMPLATES)[number]['propId'];
 
-/** 三维动作与它必须配的道具（滑梯只能配 slide，球只能配 dribble）；契约层是唯一来源 */
-export const MOTION_PROP = ACTION3D_PROP as Record<Action3DMotion, PropMesh>;
+export const PROP_MESHES: readonly PropMesh[] = BLENDER_PROP_IDS as readonly PropMesh[];
 
 export function resolvePropMesh(propId: string | undefined): PropMesh | null {
   const id = String(propId || '').toLowerCase();
@@ -102,12 +107,15 @@ export function resolvePropMesh(propId: string | undefined): PropMesh | null {
 }
 
 /**
- * 每个动作的默认时长与轨迹。
+ * 每个动作的默认时长与轨迹：从模板镜像表派生（`blender-templates.ts` 的
+ * `MOTION_CATALOG`），契约层不再手抄一组数字。
  *
- * 坐标沿用渲染场景单位（小熊身高约 1，画面 16:9，相机在 z 轴正前方）：
- *  - slide：从滑梯顶端左上滑到右下，末端贴近地面；
- *  - dribble：球静置高度 ballRestY，弹起幅度 bounce.height。
- * 接触帧由这里唯一定义，骨骼片段 / 手部角度都对齐它，不让两边各自算时间。
+ * 坐标沿用渲染场景单位（小熊身高约 1，画面 16:9，相机在 z 轴正前方）。接触帧由
+ * `resolveAction3D` 唯一定义，骨骼片段 / 手部角度都对齐它，不让两边各自算时间。
+ *
+ * 滑梯的 start/end 是**整节课唯一的滑梯**：三维舞台照它建 mesh、二维场地照它画平台
+ * 与爬梯、爬梯动作照它算落点（见 setpiece.slideLadderX）。所以这两个数同时是
+ * Blender 模板参数与二维场地的世界坐标，改它要一起看两边。
  */
 export interface MotionDefaults {
   /** 动作片段建议时长（帧，@30fps）；场景时长更短时按场景压缩 */
@@ -119,37 +127,22 @@ export interface MotionDefaults {
   ballRestY?: number;
 }
 
-export const MOTION_DEFAULTS: Record<Action3DMotion, MotionDefaults> = {
-  slide: {
-    durationFrames: 90,
-    /**
-     * 滑梯在世界里的固定位置。**这是整节课唯一的滑梯**：三维舞台照它建 mesh、
-     * 二维场地照它画平台与爬梯、爬梯动作照它算落点（见 setpiece.slideLadderX）。
-     *
-     * 以前的 [−3.1, 2.7] → [2.9, 0.3] 是一条"从画面左上滑到右下"的轨迹，
-     * 与爬梯幕里那把梯子（x=−0.55）没有任何关系，于是"爬上去的梯子"和
-     * "滑下来的滑梯"在同一节课里是两座不同的设施。
-     * 现在滑梯只在原点右侧：爬梯在它左后方，滑道向右下，符合孩子熟悉的样子。
-     */
-    start: [0.66, 2.6, 0],
-    end: [4.26, 0.3, 0],
-  },
-  dribble: {
-    durationFrames: 96,
-    start: [0.9, 0.95, 0.35],
-    end: [0.9, 0.95, 0.35],
-    // 球静置时圆心离地 = 球半径 + 间隙；弹起高度让最高点落在小熊胸口，
-    // 这样熊掌在最高点正好搭在球顶，接触关系成立（见 ThreeActionStage 的手部 IK）
-    bounce: { periodFrames: 18, height: 0.62 },
-    ballRestY: 0.27,
-  },
-  grow: {
-    // 植物生长没有位移；时长由这一幕的旁白决定，默认给足发芽到开花。
-    durationFrames: 120,
-    start: [0, 0, 0],
-    end: [0, 0, 0],
-  },
-};
+/**
+ * 运行时只含**可声明**的动作（镜像表里 `declarable: false` 的不在内），
+ * 所以 `resolveAction3D` 用 `motion in MOTION_DEFAULTS` 就能判定"能不能演"。
+ */
+export const MOTION_DEFAULTS: Record<Action3DMotion, MotionDefaults> = Object.fromEntries(
+  MOTION_CATALOG.map((entry) => [
+    entry.motion,
+    {
+      durationFrames: entry.durationFrames,
+      start: entry.start,
+      end: entry.end,
+      ...(entry.bounce ? { bounce: entry.bounce } : {}),
+      ...(entry.ballRestY === undefined ? {} : { ballRestY: entry.ballRestY }),
+    },
+  ]),
+) as Record<Action3DMotion, MotionDefaults>;
 
 /* ------------------------------------------------------------------ *
  * 二维原语（Puppet2D）的默认轨迹
@@ -203,6 +196,11 @@ export interface ResolvedPuppet {
   end?: Vec3;
   steps?: number;
   durationFrames: number;
+}
+
+function clampVec3(value: Vec3 | undefined, fallback: Vec3): Vec3 {
+  if (!value) return fallback;
+  return value.map((n) => (Number.isFinite(n) ? Math.max(-20, Math.min(20, Number(n))) : 0)) as Vec3;
 }
 
 export function resolvePuppet(
@@ -305,11 +303,12 @@ export function resolvePuppetSequence(
   return resolved.map((item, index) => ({ ...item, durationFrames: frames[index] }));
 }
 
-/** 动词到动作的默认映射：LLM 只给 verb 时也能演出 */
-const VERB_TO_MOTION: Record<string, Action3DMotion> = {
-  slide: 'slide',
-  dribble: 'dribble',
-};
+/** 动词到动作的默认映射：LLM 只给 verb 时也能演出——二维动词表里与动作同名的那些 */
+const VERB_TO_MOTION: Record<string, Action3DMotion> = Object.fromEntries(
+  INTERACTION_VERBS.filter((verb) => (ACTION3D_MOTIONS as readonly string[]).includes(verb)).map(
+    (verb) => [verb, verb as Action3DMotion],
+  ),
+);
 
 export interface ResolveAction3DContext {
   /** 交互动词，决定缺省 motion */
@@ -337,21 +336,17 @@ export interface ResolvedAction3D {
   durationFrames: number;
   /** 接触帧（相对场景起点）。slide 是落地点，dribble 是第一次拍球 */
   contactFrame: number;
-  /** 植物生长是否开花；仅 grow 使用 */
-  grow?: { bloom?: boolean };
-}
-
-function clampVec3(value: Vec3 | undefined, fallback: Vec3): Vec3 {
-  if (!value) return fallback;
-  return value.map((n) => (Number.isFinite(n) ? Math.max(-20, Math.min(20, Number(n))) : 0)) as Vec3;
 }
 
 /**
  * 把分镜里的 Action3D（可能残缺、可能写错 id）解析成渲染可用的确定值。
  * 返回 null 表示这一幕不该进 3D 舞台，调用方退回 2D 演出。
+ *
+ * 声明面只有意图：坐标、弹跳、时长与模板参数全部来自模板注册表，
+ * 分镜里写了也不读——渲染层的数字只有一处来源。
  */
 export function resolveAction3D(
-  raw: Action3D | undefined,
+  raw: Partial<Action3D> | undefined,
   context: ResolveAction3DContext = {},
 ): ResolvedAction3D | null {
   const motion = raw?.motion || VERB_TO_MOTION[String(context.verb || '').toLowerCase()];
@@ -360,10 +355,11 @@ export function resolveAction3D(
   const defaults = MOTION_DEFAULTS[motion];
   // 道具必须与动作匹配：滑梯只能配 slide，球只能配 dribble。
   // 分镜偶尔写成 slide+ball，硬渲染会出现"小熊骑着球滑滑梯"。
-  const expectedProp: PropMesh = MOTION_PROP[motion];
+  const expectedProps = action3dPropsOf(motion);
   const declaredProp = resolvePropMesh(raw?.propId || context.propId);
-  if (declaredProp && declaredProp !== expectedProp) return null;
-  const propId: PropMesh = expectedProp;
+  if (declaredProp && !expectedProps.includes(declaredProp)) return null;
+  // 能走到这里说明 motion 在目录里，props 一定非空；没声明 mesh 时取第一个。
+  const propId: PropMesh = declaredProp ?? (expectedProps[0] as PropMesh);
 
   const actorId = String(raw?.actorId || context.actorId || 'bear')
     .trim()
@@ -375,32 +371,20 @@ export function resolveAction3D(
     ? Math.max(24, Math.min(defaults.durationFrames, Math.round(sceneFrames * 0.86)))
     : defaults.durationFrames;
 
-  const start = clampVec3(raw?.start, defaults.start);
-  const end = clampVec3(raw?.end, defaults.end);
-  const bounce = motion === 'dribble' ? raw?.bounce || defaults.bounce : undefined;
-  const grow = motion === 'grow' ? raw?.grow : undefined;
-
   return {
     renderer: raw?.renderer === '3d-glb' ? '3d-glb' : '3d-procedural',
     motion,
     actorId,
     propId,
     ...(raw?.clip ? { clip: raw.clip } : {}),
-    start,
-    end,
-    ...(bounce ? { bounce } : {}),
-    ...(grow ? { grow } : {}),
-    ...(defaults.ballRestY ? { ballRestY: defaults.ballRestY } : {}),
+    start: defaults.start,
+    end: defaults.end,
+    ...(defaults.bounce ? { bounce: defaults.bounce } : {}),
+    ...(defaults.ballRestY === undefined ? {} : { ballRestY: defaults.ballRestY }),
     durationFrames,
-    // 滑梯的"接触"是落地那一帧；拍球是周期起点（球在手下方、掌球同一帧）
+    // 滑梯的"接触"是落地那一帧；拍球是周期起点（球在手下方、掌球同一帧）。
+    // 其余动作的接触时刻由 Blender 的动作采样器给出，这里不复制那份时间线公式
+    // （否则两处会漂移）。
     contactFrame: motion === 'slide' ? durationFrames : 0,
   };
-}
-
-/**
- * WebGL 三维舞台（ThreeActionStage）只支持这两个动作；grow 是 Blender-only
- * 模板动作，不能把它放进来，否则 2D 分支会拿拍球姿态去演植物。
- */
-export function isSupportedMotion(value: unknown): value is 'slide' | 'dribble' {
-  return value === 'slide' || value === 'dribble';
 }

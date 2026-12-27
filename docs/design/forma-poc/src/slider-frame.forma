@@ -1,0 +1,12 @@
+units("mm")
+# 滑梯支架：地脚梁 + 四根立柱 + 平台 + 护栏（全部独立水密刚体）
+base_l = box(70, 620, 40, at=(-240, 0, 20)) | bevel(vertical, 8, segs=2) | mat("frame_blue", color=(0.22, 0.55, 0.85), metallic=0.1, roughness=0.45)
+base_r = box(70, 620, 40, at=(240, 0, 20)) | bevel(vertical, 8, segs=2) | mat("frame_blue", color=(0.22, 0.55, 0.85), metallic=0.1, roughness=0.45)
+post_fl = box(50, 50, 760, at=(-240, 180, 380)) | bevel(vertical, 6, segs=2) | mat("frame_blue", color=(0.22, 0.55, 0.85), metallic=0.1, roughness=0.45)
+post_fr = box(50, 50, 760, at=(240, 180, 380)) | bevel(vertical, 6, segs=2) | mat("frame_blue", color=(0.22, 0.55, 0.85), metallic=0.1, roughness=0.45)
+post_bl = box(50, 50, 760, at=(-240, -180, 380)) | bevel(vertical, 6, segs=2) | mat("frame_blue", color=(0.22, 0.55, 0.85), metallic=0.1, roughness=0.45)
+post_br = box(50, 50, 760, at=(240, -180, 380)) | bevel(vertical, 6, segs=2) | mat("frame_blue", color=(0.22, 0.55, 0.85), metallic=0.1, roughness=0.45)
+platform = box(540, 440, 40, at=(0, 0, 780)) | bevel(vertical, 8, segs=2) | mat("platform_wood", color=(0.95, 0.72, 0.32), metallic=0.0, roughness=0.6)
+rail_top = box(540, 40, 40, at=(0, -200, 970)) | bevel(vertical, 6, segs=2) | mat("safety_yellow", color=(0.98, 0.80, 0.20), metallic=0.0, roughness=0.5)
+rail_post_l = box(40, 40, 180, at=(-250, -200, 880)) | bevel(vertical, 6, segs=2) | mat("safety_yellow", color=(0.98, 0.80, 0.20), metallic=0.0, roughness=0.5)
+rail_post_r = box(40, 40, 180, at=(250, -200, 880)) | bevel(vertical, 6, segs=2) | mat("safety_yellow", color=(0.98, 0.80, 0.20), metallic=0.0, roughness=0.5)

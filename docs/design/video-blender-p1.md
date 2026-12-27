@@ -14,7 +14,7 @@
 | Remotion 序列帧合成 | 完成 | `BlenderFrameScene.tsx`、`TopicVideo.tsx`、`topic-video.ts` |
 | 缓存版本、技术校验、现有 QA、显式回退开关 | 完成 | `blenderCacheSeed()`、`verifyBlenderArtifact()`、`reviewRenderedVideo()`、`BLENDER_FALLBACK` |
 | `bear-slide`、`bear-dribble` 两模板 | 完成 | P0 worker 模板 + 后端模板白名单 |
-| P0-F 选择 F1 时增加 `.forma → GLB` | 不适用 | P0-F 未选择 F1；不新增 `forma-video` 引擎，也不让后端执行任意 `.forma` 文本 |
+| P0-F 选择 F1 时增加 `.forma → GLB` | 待实施（P0-F 决策已选 F1） | 2026-12-27 P0-F 决策采用 F1 离线构建期路线；本表记录 P1 实施时尚未接入，构建期生成与 CI 校验待按主方案 P1 第 7 项补做；不新增 `forma-video` 引擎，也不让后端执行任意 `.forma` 文本 |
 
 对应退出条件：
 
@@ -48,7 +48,7 @@ API / agent 显式 engine=blender-3d
 
 ### 3.1 Job 与校验
 
-- `BLENDER_JOB_SCHEMA_VERSION=1`、`BLENDER_ASSET_SET_VERSION=bear-v1`、`BLENDER_FRAME_PATTERN=frame-%04d.png`。
+- `BLENDER_JOB_SCHEMA_VERSION=1`、`BLENDER_FRAME_PATTERN=frame-%04d.png`；资产集版本按模板从注册表派生（`bear-slide`/`bear-dribble` → `bear-v1`，`plant-growth` → `plant-v1`），不再有全局常量。
 - `validateBlenderJob()` 与 worker zod schema 等价：顶层、`output`、`render`、`action` 全部白名单，未知字段拒绝。
 - 约束：jobId 文件名安全；分辨率 320–1920 / 180–1080、偶数、16:9；fps=30；PNG 8-bit sRGB；duration 24–240；动作帧范围落在输出内；slide 坐标在舞台范围且水平位移 ≥1；dribble 弹跳周期 6–48、高度 0.2–1、球静置高度 0.1–0.45。
 - `verifyBlenderArtifact()` 不信任 HTTP 响应：逐帧检查命名、文件存在、字节数、SHA-256，并复核 `totalBytes` 与 `sequenceSha256`；`partial=true` 直接拒绝。
@@ -177,6 +177,22 @@ frames * samples * 0.8 * (width / 1280)^2 * 1000 ms
 - 两个模板接入、缓存/QA/回退与测试：1.5–2 人日。
 - 未计入：GPU 机器复测、正式美术资产、全分辨率批量回归。
 
+### Blender 5.3.0 复测（2026-12-10，CPU Cycles）
+
+版本基线从 4.2.3 切到 5.3.0 后重测了同一组场景（模板已用 5.3 重建，见
+`docs/design/video-blender-p0.md` §12）：
+
+| 模板 | 分辨率 / 采样 | 实测秒/帧 | `blenderJobEstimateMs` 估算 |
+| --- | --- | --- | --- |
+| bear-slide | 1280×720 / 16 | 12.7 | 12.8 |
+| bear-dribble | 1280×720 / 16 | 11.4 | 12.8 |
+| plant-growth | 1280×720 / 16 | 10.3 | 12.8 |
+| bear-slide | 1920×1080 / 16 | 26.7 | 28.8 |
+
+结论：0.8 系数在 5.3 上仍然成立且略偏保守，**常数不改**；4.2 的 1080p/16 为 28.5 s/帧，
+5.3 为 26.7 s/帧。Eevee 只验证到“引擎 id 可解析且能出图”（`BLENDER_EEVEE`，640×360
+单帧 8.5 s 含启动），不作为质量或耗时结论，GPU 复测仍属待办。
+
 ## 7. 验证记录
 
 已执行：
@@ -203,6 +219,17 @@ P2 期间补测（2026-12-06）：
 - 真实 API enqueue 暴露并修复了 `ensureTeachingWhiteboards` 丢弃 `interaction.action3d` 的问题（提交 `11222d5d`）。
 - 仍未做：1080p 正式片、GPU/Eevee 实测、视觉 QA 模型评分。
 
+版本基线切 5.3 的补测（2026-12-10）：
+
+- 三个模板在 5.3 下两次渲染逐像素一致（`tools/compare_renders.py --all`，24/24 帧，
+  `maxChannelDiff=0`），manifest 与逐帧 SHA-256 可校验。
+- 版本闸门按设计生效：模板由更新版本构建时以 `TEMPLATE_TOO_NEW` exit 3 拒绝；模板缺少
+  `p0_blender_version` 时以 `TEMPLATE_METADATA_INVALID` exit 3 拒绝。
+- 真实 worker 以 5.3.0 启动并通过 `/v1/health`，提交 `smoke-bear-slide` 成功，产物含
+  `blenderVersion=5.3.0` / `templateBlenderVersion=5.3.0`。
+- 缓存键加入 `blenderVersion`（`BLENDER_PIPELINE_VERSION=blender-pipeline-v2`），
+  换版本不会复用旧像素。
+
 ## 8. 偏差与待办
 
 偏差：
@@ -213,7 +240,7 @@ P2 期间补测（2026-12-06）：
 
 待办：
 
-1. 在有 GPU 的机器复测 `standard`/`eevee`，用实测值替换预算估算。
+1. 在有 GPU 的机器复测 `standard`/`eevee`，用实测值替换预算估算（5.3 下 Eevee 已确认可解析出图，但无 GPU 耗时/质量数据）。
 2. ~~用真实 worker 跑一次 24–48 帧低分辨率 E2E（含 TTS、manifest 校验、Remotion 合成），再跑 90 帧 720p。~~ 已完成：24 帧低分辨率与 103 帧 720p 均通过，见 §7 补测。
 3. 正式 1080p 样片与人工验收；明确 CPU 下是否只开放 draft。
 4. 视觉 QA gate 接入真实评分；确认 `qaGateMode` 对 Blender 任务的 block/warn 策略。
@@ -249,5 +276,6 @@ BLENDER_WORKER_PORT=3101 \
 BLENDER_WORKER_TOKEN=change-me-16chars \
 BLENDER_WORKER_ARTIFACT_ROOT=/data/shared/ai-growth-companion/src/blender-renderer/out \
 BLENDER_BIN=/opt/blender/blender \
+BLENDER_WORKER_SUPPORTED_VERSIONS=5.3. \
 node dist/server.js
 ```

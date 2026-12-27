@@ -4,8 +4,6 @@ import * as os from 'os';
 import * as path from 'path';
 import type { ResolvedAction3D } from './action3d-registry';
 import {
-  BLENDER_ASSET_SET_VERSION,
-  BLENDER_PLANT_ASSET_SET_VERSION,
   BLENDER_FRAME_PATTERN,
   BLENDER_JOB_SCHEMA_VERSION,
   BLENDER_PIPELINE_VERSION,
@@ -31,6 +29,7 @@ const ENV_KEYS = [
   'BLENDER_RENDER_HEIGHT',
   'BLENDER_MAX_SCENES',
   'BLENDER_WORKER_VERSION',
+  'BLENDER_WORKER_BLENDER_VERSION',
 ] as const;
 
 const savedEnv = new Map<string, string | undefined>();
@@ -55,7 +54,6 @@ const growAction: ResolvedAction3D = {
   end: [0, 0, 0],
   durationFrames: 120,
   contactFrame: 0,
-  grow: { bloom: true },
 };
 
 const dribbleAction: ResolvedAction3D = {
@@ -67,6 +65,17 @@ const dribbleAction: ResolvedAction3D = {
   end: [0.9, 0.95, 0.35],
   bounce: { periodFrames: 18, height: 0.62 },
   ballRestY: 0.27,
+  durationFrames: 96,
+  contactFrame: 0,
+};
+
+const attractAction: ResolvedAction3D = {
+  renderer: '3d-procedural',
+  motion: 'attract',
+  actorId: 'magnet',
+  propId: 'magnet',
+  start: [0, 0, 0],
+  end: [0, 0, 0],
   durationFrames: 96,
   contactFrame: 0,
 };
@@ -92,7 +101,7 @@ function baseManifest(frames: BlenderManifest['frames']): BlenderManifest {
     jobId: 'job-verify',
     sceneId: 'scene-1',
     templateId: 'bear-slide',
-    assetSetVersion: BLENDER_ASSET_SET_VERSION,
+    assetSetVersion: 'bear-v1',
     blenderVersion: '4.2.3',
     engine: 'cycles',
     samples: 16,
@@ -140,7 +149,7 @@ describe('blender-job', () => {
 
     expect(job.schemaVersion).toBe(BLENDER_JOB_SCHEMA_VERSION);
     expect(job.templateId).toBe('bear-slide');
-    expect(job.assetSetVersion).toBe(BLENDER_ASSET_SET_VERSION);
+    expect(job.assetSetVersion).toBe('bear-v1');
     expect(job.output).toMatchObject({
       width: 1280,
       height: 720,
@@ -158,7 +167,8 @@ describe('blender-job', () => {
       propId: 'slide',
       startFrame: 1,
       endFrame: 90,
-      params: { start: [0.66, 2.6, 0], end: [4.26, 0.3, 0] },
+      // 声明面只有意图：模板参数由 worker 的注册表默认值兜底。
+      params: {},
     });
     expect(validateBlenderJob(job).ok).toBe(true);
   });
@@ -183,7 +193,7 @@ describe('blender-job', () => {
     expect(resolveBlenderJobFrames(Number.NaN, 90)).toBe(90);
   });
 
-  it('clamps slide coordinates into the supported stage and fixes invalid numbers', () => {
+  it('never sends template params, whatever the resolved action carries', () => {
     const job = buildValidJob({
       action: {
         ...slideAction,
@@ -192,30 +202,21 @@ describe('blender-job', () => {
       },
     });
     expect(job.action.kind).toBe('slide');
-    if (job.action.kind === 'slide') {
-      expect(job.action.params.start).toEqual([-2, 3.5, 0.5]);
-      expect(job.action.params.end).toEqual([4.26, 0.2, -0.5]);
-    }
+    expect(job.action.params).toEqual({});
     expect(validateBlenderJob(job).ok).toBe(true);
   });
 
-  it('builds a dribble job with bounced defaults and clamps bounce values', () => {
+  it('builds a dribble job without params', () => {
     const job = buildValidJob({
       jobId: 'job-dribble',
-      action: {
-        ...dribbleAction,
-        bounce: { periodFrames: 99, height: 9 },
-        ballRestY: 9,
-      },
+      action: dribbleAction,
     });
 
     expect(job.templateId).toBe('bear-dribble');
     expect(job.action.kind).toBe('dribble');
-    if (job.action.kind === 'dribble') {
-      expect(job.action.propId).toBe('ball');
-      expect(job.action.params.bounce).toEqual({ periodFrames: 48, height: 1 });
-      expect(job.action.params.ballRestY).toBe(0.45);
-    }
+    expect(job.action.propId).toBe('ball');
+    expect(job.action.params).toEqual({});
+    expect(validateBlenderJob(job).ok).toBe(true);
   });
 
   it('honours render overrides from the environment', () => {
@@ -260,7 +261,7 @@ describe('blender-job', () => {
       'output contains unknown fields',
     );
     expect(issuesOf({ ...job, templateId: 'bear-dribble' })).toContain(
-      'action.kind slide requires templateId bear-slide',
+      'action.kind must be dribble for bear-dribble',
     );
     expect(issuesOf({ ...job, action: { ...job.action, endFrame: 999 } })).toContain(
       'action frame range must fit output.durationFrames',
@@ -273,16 +274,14 @@ describe('blender-job', () => {
       ...job,
       action: { ...job.action, params: { start: [9, 0.2, 0], end: [4.26, 0.3, 0] } },
     };
-    expect(issuesOf(outside)).toContain(
-      'slide params.start is outside the supported stage bounds',
-    );
+    expect(issuesOf(outside)).toContain('action.params.start[0] must be within [-2, 6]');
 
     const near = {
       ...job,
       action: { ...job.action, params: { start: [1, 1, 0], end: [1.5, 1, 0] } },
     };
     expect(issuesOf(near)).toContain(
-      'slide start/end must be at least 1 world unit apart horizontally',
+      'action.params.start/end must be at least 1 apart on axis 0',
     );
   });
 
@@ -296,9 +295,9 @@ describe('blender-job', () => {
       },
     };
     const issues = issuesOf(invalid);
-    expect(issues).toContain('dribble bounce.periodFrames must be an integer in [6, 48]');
-    expect(issues).toContain('dribble bounce.height must be in [0.2, 1]');
-    expect(issues).toContain('dribble ballRestY must be in [0.1, 0.45]');
+    expect(issues).toContain('action.params.bounce.periodFrames must be an integer within [6, 48]');
+    expect(issues).toContain('action.params.bounce.height must be within [0.2, 1]');
+    expect(issues).toContain('action.params.ballRestY must be within [0.1, 0.45]');
   });
 
   it('builds a plant growth job with the plant-v1 asset set', () => {
@@ -310,24 +309,16 @@ describe('blender-job', () => {
     });
 
     expect(job.templateId).toBe('plant-growth');
-    expect(job.assetSetVersion).toBe(BLENDER_PLANT_ASSET_SET_VERSION);
+    expect(job.assetSetVersion).toBe('plant-v1');
     expect(job.action).toMatchObject({
       kind: 'grow',
       actorId: 'plant',
       propId: 'pot',
       startFrame: 1,
       endFrame: 120,
-      params: { bloom: true },
+      params: {},
     });
     expect(validateBlenderJob(job).ok).toBe(true);
-
-    const withoutBloom = buildBlenderJob({
-      jobId: 'plant-2',
-      sceneId: 'scene-2',
-      action: { ...growAction, grow: { bloom: false } },
-      durationFrames: 120,
-    });
-    expect(withoutBloom.action).toMatchObject({ params: { bloom: false } });
   });
 
   it('rejects a grow action paired with bear assets or malformed bloom', () => {
@@ -345,13 +336,47 @@ describe('blender-job', () => {
         ...job,
         action: { ...job.action, actorId: 'bear' },
       }),
-    ).toContain('action.actorId must be plant for grow');
+    ).toContain('action.actorId must be plant for plant-growth');
     expect(
       issuesOf({
         ...job,
         action: { ...job.action, params: { bloom: 'yes' } },
       }),
-    ).toContain('grow bloom must be a boolean');
+    ).toContain('action.params.bloom must be a boolean');
+  });
+
+  it('builds a magnet job without params', () => {
+    const job = buildBlenderJob({
+      jobId: 'magnet-1',
+      sceneId: 'scene-4',
+      action: attractAction,
+      durationFrames: 96,
+    });
+
+    expect(job.templateId).toBe('magnet-attract');
+    expect(job.assetSetVersion).toBe('magnet-v1');
+    expect(job.action).toMatchObject({
+      kind: 'attract',
+      actorId: 'magnet',
+      propId: 'magnet',
+      startFrame: 1,
+      endFrame: 96,
+      // objects / distance / staggerFrames 在注册表里都有默认值：不发参数就是让
+      // worker 用默认值，而不是后端自己编一组数。
+      params: {},
+    });
+    expect(validateBlenderJob(job).ok).toBe(true);
+  });
+
+  it('throws instead of silently picking a template for an unregistered action', () => {
+    expect(() =>
+      buildBlenderJob({
+        jobId: 'unknown-1',
+        sceneId: 'scene-1',
+        action: { ...slideAction, actorId: 'rabbit' },
+        durationFrames: 120,
+      }),
+    ).toThrow('no Blender template for actor "rabbit" motion "slide"');
   });
 
   it('throws a validation error instead of building an invalid job', () => {
@@ -366,12 +391,16 @@ describe('blender-job', () => {
   });
 
   it('includes every cache dimension that changes rendered output', () => {
-    const seed = blenderCacheSeed({ templateIds: ['bear-slide'], workerVersion: 'worker-1' });
+    const seed = blenderCacheSeed({
+      templateIds: ['bear-slide'],
+      workerVersion: 'worker-1',
+      blenderVersion: '5.3.0',
+    });
     expect(seed).toMatchObject({
       schemaVersion: BLENDER_JOB_SCHEMA_VERSION,
       pipelineVersion: BLENDER_PIPELINE_VERSION,
       composition: 'TopicVideo',
-      assetSetVersion: BLENDER_ASSET_SET_VERSION,
+      assetSetVersions: ['bear-v1'],
       templateIds: ['bear-slide'],
       quality: 'draft',
       engine: 'cycles',
@@ -383,6 +412,7 @@ describe('blender-job', () => {
       framePattern: BLENDER_FRAME_PATTERN,
       maxScenes: 2,
       workerVersion: 'worker-1',
+      blenderVersion: '5.3.0',
     });
 
     process.env.BLENDER_RENDER_WIDTH = '640';
@@ -390,15 +420,26 @@ describe('blender-job', () => {
     process.env.BLENDER_RENDER_SAMPLES = '8';
     process.env.BLENDER_RENDER_ENGINE = 'eevee';
     process.env.BLENDER_MAX_SCENES = '1';
+    process.env.BLENDER_WORKER_BLENDER_VERSION = '5.3.1';
     const overridden = blenderCacheSeed({ templateIds: ['bear-dribble'] });
     expect(overridden).toMatchObject({
       templateIds: ['bear-dribble'],
+      assetSetVersions: ['bear-v1'],
       engine: 'eevee',
       samples: 8,
       width: 640,
       height: 360,
       maxScenes: 1,
       workerVersion: 'unset',
+      blenderVersion: '5.3.1',
+    });
+  });
+
+  it('keeps unregistered cache template ids distinguishable in the seed', () => {
+    const seed = blenderCacheSeed({ templateIds: ['bear-slide', 'unknown-motion:jump'] });
+    expect(seed).toMatchObject({
+      templateIds: ['bear-slide', 'unknown-motion:jump'],
+      assetSetVersions: ['bear-v1', 'unknown:unknown-motion:jump'],
     });
   });
 
@@ -432,7 +473,7 @@ describe('blender-job', () => {
     const expected = () => ({
       jobId: 'job-verify',
       templateId: 'bear-slide' as const,
-      assetSetVersion: BLENDER_ASSET_SET_VERSION,
+      assetSetVersion: 'bear-v1',
       width: 640,
       height: 360,
       durationFrames: 2,

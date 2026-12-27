@@ -29,12 +29,22 @@ import { sceneContractMode } from '../../../modules/learning/video/scene-contrac
 import { auditNarrationStaging } from '../../../modules/learning/video/narration-staging';
 import { closeSubjectGaps } from '../../../modules/learning/video/subject-gap-repair';
 import {
+  ACTION3D_MOTIONS,
+  ACTION3D_ONLY_VERBS,
+  action3dPropsOf,
   action3dPropViolations,
   droppedPerformanceVerbs,
   ENSEMBLE_VERBS,
+  INTERACTION_VERBS,
   SOLO_VERBS,
+  STAGE_3D_MOTIONS,
   TERMINAL_VERBS,
 } from '../../../modules/learning/video/scene-interaction';
+
+/** 三维动作 → 布景 mesh：提示词与回喂都从这里取，不各抄一份 */
+const ACTION3D_MESH_HINT = ACTION3D_MOTIONS.map(
+  (motion) => `${motion}->"${action3dPropsOf(motion).join(' / ')}"`,
+).join(', ');
 import { dropInvalidEnsembles, ensembleViolations } from '../../../modules/learning/video/ensemble-contract';
 import {
   SCENE_CONTRACT_PROMPT,
@@ -97,6 +107,8 @@ export type StoryboardScene = {
   };
   /** 本幕时段；v2 分镜必填，旧分镜缺省由 venue 逻辑兜底 */
   setting?: { timeOfDay: string };
+  /** 本幕视觉风格；缺省 = 默认风格。归一化在 learning 层（scene-contract） */
+  styleId?: string;
   /** 编号轨道（action.track）的原始声明；归一化与核对在 learning 层 */
   track?: Record<string, unknown>;
   /** 未校验的视觉关系图，由 learning 层的 normalizeSceneGraph 收敛后使用 */
@@ -416,9 +428,9 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
       "performance": "object|null (这一幕角色真的在动时才填，否则省略。让画面演出动作，不是只把角色摆着)",
       "performance.actors": "array of 1-3 { id, label, role, count?, quote? }。只写这一幕的演员表，后续 action 继承它只是为了让动作有角色名——不表示每个演员都演：渲染器只让一个有骨架的演员执行整条动作序列，其余演员站在旁边（最多拍手）。id 用具体名词的英文小写(bear/rabbit/tiger); label 用旁白里的中文叫法(小熊/小兔); role 按动词: handover→giver+receiver, lift-together→helper+helper, speak→speaker+target, 其余→helper。count/quote 只用于群像：同一形象画多个（如三只小兔），见下方 Ensemble 规则",
       "performance.actions": "array of 1-3 动作, 按时间先后排列（最多 3 个），必须都是同一个角色的连续动作。'走过去→指着滑梯→说一句话' 写在同一幕的 3 个 action 里, 不要拆成三幕；两个角色同时做不同的事则拆成两幕",
-      "performance.actions[].verb": "walk | climb | point | speak | cheer | sit | hold | slide | dribble | handover | lift-together（${SOLO_VERBS.join('/')} 必须是这一幕唯一的动作，同幕其它动作不会播放；${TERMINAL_VERBS.join('/')} 只能放在最后一个: 结束时角色已在高处）",
-      "performance.actions[].propId": "string (可选, 指向本幕 props[].name 里的一个名字, 或内置道具英文 id: slide | ball —— 只有这两个是三维舞台的模型名; slide 动词必须配 slide, dribble 必须配 ball)",
-      "performance.actions[].action3d": "object (可选, 仅 slide/dribble 填: { motion: 'slide'|'dribble', actorId: 主角 id }。只描述意图，不要填坐标/高度/帧数——几何与时长由渲染层的资产注册表决定，填了也会被忽略)",
+      "performance.actions[].verb": "${INTERACTION_VERBS.join(' | ')}（${SOLO_VERBS.join('/')} 必须是这一幕唯一的动作，同幕其它动作不会播放；${TERMINAL_VERBS.join('/')} 只能放在最后一个: 结束时角色已在高处；${ACTION3D_ONLY_VERBS.join('/')} 是三维独占动词，只能与 action3d 一起写）",
+      "performance.actions[].propId": "string (可选, 指向本幕 props[].name 里的一个名字, 或内置道具英文 id; 三维舞台的模型名只有这几个: ${ACTION3D_MESH_HINT}，写三维动作时 propId 可省略，由动作取 mesh)",
+      "performance.actions[].action3d": "object (可选: { motion: '${ACTION3D_MOTIONS.join("'|'")}', actorId: 主角 id, propId? }。只描述意图，不要填坐标/高度/帧数: 几何与时长由渲染层的资产注册表决定，填了也会被忽略)",
       "performance.actions[].speech": "string (可选, verb=speak 时角色说的话, 或递东西时说的'谢谢你'; 不要填提问式教学提示语)",
       "performance.actions[].caption": "string (可选, ≤10字, 画面下方的关系说明, 如'一起抬，更省力')",
       "durationSec": 6,
@@ -533,9 +545,14 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
       '  and any action after it would teleport.',
       '- climb / walk need no extra field: the verb IS the action. Do not invent a "puppet" or',
       '  "motion" sub-object.',
-      '- For slide / dribble you may also fill performance.actions[].action3d = { motion, actorId }.',
+      `- You may also fill performance.actions[].action3d = { motion, actorId } (motion: ${ACTION3D_MOTIONS.join(' / ')};`,
+      `  the stage mesh comes from the motion: ${ACTION3D_MESH_HINT}).`,
       '  Do NOT invent coordinates, heights, durations or model file names — geometry and timing come',
       '  from the renderer asset registry, and anything you write there is ignored.',
+      `- ${ACTION3D_ONLY_VERBS.join(' / ')} are 3D-only verbs: such an action must carry action3d, and only the`,
+      `  blender-3d engine can draw it (the default renderer plays ${STAGE_3D_MOTIONS.join(' / ')} in 3D and falls`,
+      '  back to a 2D picture for the rest, logging the reason). Declare them only when this lesson is',
+      '  rendered by blender-3d; otherwise describe the beat with a 2D verb or leave it to narration.',
       '- Crucially: role "giver"/"speaker" must be the character the narration says is ACTING,',
       '  not merely the first one mentioned. Set speech only to words a character actually says—',
       '  never put teaching prompts like "小熊手里有什么？" into speech.',
@@ -770,8 +787,8 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
       for (const violation of action3dPropViolations(scene)) {
         issues.push(
           `scene「${scene.title}」 stage-prop-mismatch: action ${violation} has an unresolved prop reference — ` +
-            `propId must name a prop declared in this scene's props[] or the verb's own stage mesh ` +
-            `(slide→"slide", dribble→"ball"); declare the prop or pick a verb that fits the narration`,
+            `propId must name a prop declared in this scene's props[] or the motion's own stage mesh ` +
+            `(${ACTION3D_MESH_HINT}); declare the prop or pick an action that fits the narration`,
         );
       }
       const dropped = droppedPerformanceVerbs(scene.performance);
@@ -953,6 +970,7 @@ export class GenerateVideoContentTool extends BaseTool<GenerateVideoContentArgs,
           : 'core-concept',
       ...(animationTemplate ? { animationTemplate } : {}),
       ...(contract.setting ? { setting: contract.setting } : {}),
+      ...(contract.styleId ? { styleId: contract.styleId } : {}),
       // 编号轨道可以写在根字段；下游装配要能读到原始声明（归一化在 learning 层）
       ...(raw?.track && typeof raw.track === 'object' && !Array.isArray(raw.track)
         ? { track: raw.track as Record<string, unknown> }

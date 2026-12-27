@@ -1,0 +1,704 @@
+{
+  "blenderVersion": "5.3.0",
+  "assets": {
+    "slider-frame": {
+      "expectedSizeZup": [
+        0.55,
+        0.62,
+        0.99
+      ],
+      "sizeZup": [
+        0.55,
+        0.62,
+        0.99
+      ],
+      "minZup": [
+        -0.275,
+        -0.31,
+        0.0
+      ],
+      "objects": [
+        {
+          "name": "base_l",
+          "type": "MESH",
+          "dimensions": [
+            0.07,
+            0.62,
+            0.04
+          ],
+          "location": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "materials": [
+            {
+              "name": "frame_blue",
+              "baseColor": [
+                0.0397,
+                0.2633,
+                0.6921
+              ],
+              "metallic": 0.1,
+              "roughness": 0.45
+            }
+          ]
+        },
+        {
+          "name": "base_r",
+          "type": "MESH",
+          "dimensions": [
+            0.07,
+            0.62,
+            0.04
+          ],
+          "location": [
+            0.48,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "materials": [
+            {
+              "name": "frame_blue",
+              "baseColor": [
+                0.0397,
+                0.2633,
+                0.6921
+              ],
+              "metallic": 0.1,
+              "roughness": 0.45
+            }
+          ]
+        },
+        {
+          "name": "platform",
+          "type": "MESH",
+          "dimensions": [
+            0.54,
+            0.44,
+            0.04
+          ],
+          "location": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "materials": [
+            {
+              "name": "platform_wood",
+              "baseColor": [
+                0.89,
+                0.477,
+                0.0835
+              ],
+              "metallic": 0.0,
+              "roughness": 0.6
+            }
+          ]
+        },
+        {
+          "name": "post_bl",
+          "type": "MESH",
+          "dimensions": [
+            0.05,
+            0.05,
+            0.76
+          ],
+          "location": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "materials": [
+            {
+              "name": "frame_blue",
+              "baseColor": [
+                0.0397,
+                0.2633,
+                0.6921
+              ],
+              "metallic": 0.1,
+              "roughness": 0.45
+            }
+          ]
+        },
+        {
+          "name": "post_br",
+          "type": "MESH",
+          "dimensions": [
+            0.05,
+            0.05,
+            0.76
+          ],
+          "location": [
+            0.48,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "materials": [
+            {
+              "name": "frame_blue",
+              "baseColor": [
+                0.0397,
+                0.2633,
+                0.6921
+              ],
+              "metallic": 0.1,
+              "roughness": 0.45
+            }
+          ]
+        },
+        {
+          "name": "post_fl",
+          "type": "MESH",
+          "dimensions": [
+            0.05,
+            0.05,
+            0.76
+          ],
+          "location": [
+            0.0,
+            0.36,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "materials": [
+            {
+              "name": "frame_blue",
+              "baseColor": [
+                0.0397,
+                0.2633,
+                0.6921
+              ],
+              "metallic": 0.1,
+              "roughness": 0.45
+            }
+          ]
+        },
+        {
+          "name": "post_fr",
+          "type": "MESH",
+          "dimensions": [
+            0.05,
+            0.05,
+            0.76
+          ],
+          "location": [
+            0.48,
+            0.36,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "materials": [
+            {
+              "name": "frame_blue",
+              "baseColor": [
+                0.0397,
+                0.2633,
+                0.6921
+              ],
+              "metallic": 0.1,
+              "roughness": 0.45
+            }
+          ]
+        },
+        {
+          "name": "rail_post_l",
+          "type": "MESH",
+          "dimensions": [
+            0.04,
+            0.04,
+            0.18
+          ],
+          "location": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "materials": [
+            {
+              "name": "safety_yellow",
+              "baseColor": [
+                0.9551,
+                0.6038,
+                0.0331
+              ],
+              "metallic": 0.0,
+              "roughness": 0.5
+            }
+          ]
+        },
+        {
+          "name": "rail_post_r",
+          "type": "MESH",
+          "dimensions": [
+            0.04,
+            0.04,
+            0.18
+          ],
+          "location": [
+            0.5,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "materials": [
+            {
+              "name": "safety_yellow",
+              "baseColor": [
+                0.9551,
+                0.6038,
+                0.0331
+              ],
+              "metallic": 0.0,
+              "roughness": 0.5
+            }
+          ]
+        },
+        {
+          "name": "rail_top",
+          "type": "MESH",
+          "dimensions": [
+            0.54,
+            0.04,
+            0.04
+          ],
+          "location": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "materials": [
+            {
+              "name": "safety_yellow",
+              "baseColor": [
+                0.9551,
+                0.6038,
+                0.0331
+              ],
+              "metallic": 0.0,
+              "roughness": 0.5
+            }
+          ]
+        }
+      ]
+    },
+    "ramp": {
+      "expectedSizeZup": [
+        0.42,
+        1.6821,
+        0.8695
+      ],
+      "sizeZup": [
+        0.42,
+        1.6821,
+        0.8695
+      ],
+      "minZup": [
+        -0.21,
+        -0.8601,
+        0.006
+      ],
+      "objects": [
+        {
+          "name": "deck",
+          "type": "MESH",
+          "dimensions": [
+            0.42,
+            1.644,
+            0.7879
+          ],
+          "location": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "materials": [
+            {
+              "name": "slide_yellow",
+              "baseColor": [
+                0.9551,
+                0.6038,
+                0.0331
+              ],
+              "metallic": 0.0,
+              "roughness": 0.5
+            }
+          ]
+        },
+        {
+          "name": "rail_l",
+          "type": "MESH",
+          "dimensions": [
+            0.03,
+            1.6736,
+            0.8513
+          ],
+          "location": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "materials": [
+            {
+              "name": "slide_blue",
+              "baseColor": [
+                0.0397,
+                0.2633,
+                0.6921
+              ],
+              "metallic": 0.1,
+              "roughness": 0.45
+            }
+          ]
+        },
+        {
+          "name": "rail_r",
+          "type": "MESH",
+          "dimensions": [
+            0.03,
+            1.6736,
+            0.8513
+          ],
+          "location": [
+            0.39,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "materials": [
+            {
+              "name": "slide_blue",
+              "baseColor": [
+                0.0397,
+                0.2633,
+                0.6921
+              ],
+              "metallic": 0.1,
+              "roughness": 0.45
+            }
+          ]
+        }
+      ]
+    },
+    "magnet": {
+      "expectedSizeZup": [
+        0.184,
+        0.044,
+        0.129
+      ],
+      "sizeZup": [
+        0.184,
+        0.044,
+        0.129
+      ],
+      "minZup": [
+        -0.092,
+        -0.022,
+        0.0
+      ],
+      "objects": [
+        {
+          "name": "pole_n",
+          "type": "MESH",
+          "dimensions": [
+            0.044,
+            0.044,
+            0.026
+          ],
+          "location": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "materials": [
+            {
+              "name": "pole_north",
+              "baseColor": [
+                0.7874,
+                0.0509,
+                0.0397
+              ],
+              "metallic": 0.1,
+              "roughness": 0.4
+            }
+          ]
+        },
+        {
+          "name": "pole_s",
+          "type": "MESH",
+          "dimensions": [
+            0.044,
+            0.044,
+            0.026
+          ],
+          "location": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "materials": [
+            {
+              "name": "pole_south",
+              "baseColor": [
+                0.0331,
+                0.1706,
+                0.7874
+              ],
+              "metallic": 0.1,
+              "roughness": 0.4
+            }
+          ]
+        },
+        {
+          "name": "yoke",
+          "type": "MESH",
+          "dimensions": [
+            0.176,
+            0.036,
+            0.11
+          ],
+          "location": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "materials": [
+            {
+              "name": "magnet_steel",
+              "baseColor": [
+                0.3424,
+                0.3931,
+                0.477
+              ],
+              "metallic": 0.7,
+              "roughness": 0.35
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "template": {
+    "templatePath": "D:\\project\\github\\ai-growth-companion\\src\\blender-renderer\\templates\\magnet-attract.blend",
+    "totalObjects": 37,
+    "importedObjects": [
+      {
+        "name": "pole_n",
+        "type": "MESH",
+        "dimensions": [
+          0.044,
+          0.044,
+          0.026
+        ],
+        "location": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "materials": [
+          {
+            "name": "pole_north",
+            "baseColor": [
+              0.7874,
+              0.0509,
+              0.0397
+            ],
+            "metallic": 0.1,
+            "roughness": 0.4
+          }
+        ]
+      },
+      {
+        "name": "pole_s",
+        "type": "MESH",
+        "dimensions": [
+          0.044,
+          0.044,
+          0.026
+        ],
+        "location": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "materials": [
+          {
+            "name": "pole_south",
+            "baseColor": [
+              0.0331,
+              0.1706,
+              0.7874
+            ],
+            "metallic": 0.1,
+            "roughness": 0.4
+          }
+        ]
+      },
+      {
+        "name": "yoke",
+        "type": "MESH",
+        "dimensions": [
+          0.176,
+          0.036,
+          0.11
+        ],
+        "location": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "materials": [
+          {
+            "name": "magnet_steel",
+            "baseColor": [
+              0.3424,
+              0.3931,
+              0.477
+            ],
+            "metallic": 0.7,
+            "roughness": 0.35
+          }
+        ]
+      }
+    ],
+    "importedSizeZup": [
+      0.184,
+      0.044,
+      0.129
+    ],
+    "importedMinZup": [
+      -0.092,
+      -0.022,
+      0.0
+    ],
+    "templateObjectNames": [
+      "Backdrop",
+      "Bush_5.2",
+      "Bush_8.2",
+      "Cloud_-2.2",
+      "Cloud_2.6",
+      "Cloud_6.2",
+      "FillLight",
+      "Ground",
+      "KeyLight",
+      "Magnet_Arch",
+      "Magnet_Arm_0",
+      "Magnet_Arm_1",
+      "Magnet_Object_0",
+      "Magnet_Object_1",
+      "Magnet_Object_2",
+      "Magnet_Platform",
+      "Magnet_Pole_0",
+      "Magnet_Pole_1",
+      "P0Camera",
+      "RimLight",
+      "SunLight",
+      "Sun_Disc",
+      "TreeCrown_-4.2_a",
+      "TreeCrown_-4.2_b",
+      "TreeCrown_-4.2_c",
+      "TreeCrown_6.4_a",
+      "TreeCrown_6.4_b",
+      "TreeCrown_6.4_c",
+      "TreeCrown_8.8_a",
+      "TreeCrown_8.8_b",
+      "TreeCrown_8.8_c",
+      "Tree_-4.2",
+      "Tree_6.4",
+      "Tree_8.8"
+    ],
+    "savedBlend": "D:\\project\\github\\ai-growth-companion\\docs\\design\\forma-poc\\out\\magnet-attract-with-forma.blend"
+  }
+}

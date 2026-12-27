@@ -18,6 +18,8 @@
  *    让「学会分享」这类已生成的旧课程无需重跑 LLM 也能演出关系（本次样板走这条）。
  */
 
+import { BLENDER_PROP_IDS, MOTION_CATALOG, type BlenderMotion } from './blender-templates';
+
 /** 封闭的交互动词——儿童教学场景里反复出现的几种"谁对谁做什么" */
 export const INTERACTION_VERBS = [
   'handover',
@@ -96,34 +98,72 @@ export function actorInstanceCount(actor: { count?: unknown } | undefined | null
 export const ACTION3D_RENDERERS = ['3d-procedural', '3d-glb'] as const;
 export type Action3DRenderer = (typeof ACTION3D_RENDERERS)[number];
 
-export const ACTION3D_MOTIONS = ['slide', 'dribble', 'grow'] as const;
-export type Action3DMotion = (typeof ACTION3D_MOTIONS)[number];
+/**
+ * 三维动作词表与它能配的布景 mesh：全部从 Blender 模板镜像表派生
+ * （`blender-templates.ts` 的 `MOTION_CATALOG`），契约层不再手抄一份。
+ *
+ * `Action3DMotion` 是镜像表里登记过的动作（编译期提示，比运行时宽：镜像表里
+ * `declarable: false` 的动作也在类型里）；**能否声明以 `ACTION3D_MOTIONS` 为准**。
+ */
+export type Action3DMotion = BlenderMotion;
+
+export const ACTION3D_MOTIONS: readonly Action3DMotion[] = MOTION_CATALOG.map(
+  (entry) => entry.motion as Action3DMotion,
+);
+
+const MOTION_PROP_IDS = new Map<string, readonly string[]>(
+  MOTION_CATALOG.map((entry) => [entry.motion, entry.propIds]),
+);
+
+/** 布景 mesh 命名空间：这几个名字是渲染器的几何体，不来自 props[] */
+const MESH_PROP_IDS = new Set<string>(BLENDER_PROP_IDS);
+
+/** 这个动作能配哪些布景 mesh（提示词与校验共用；未登记的动作返回空数组） */
+export function action3dPropsOf(motion: unknown): readonly string[] {
+  return MOTION_PROP_IDS.get(String(motion ?? '').trim().toLowerCase()) ?? [];
+}
 
 /**
- * 三维动作与它使用的布景 mesh（契约的一部分，提示词按此约定）。
+ * 三维独占动词：二维骨架没有原语，默认引擎的三维舞台（ThreeActionStage 只演
+ * slide / dribble）也不认，只有 blender-3d 的模板能演。
  *
- * 放在契约层而不是注册表：分镜校验要用它，注册表（action3d-registry 的
- * MOTION_PROP）引用这里，两边不会漂移。
+ * 它们**不在** INTERACTION_VERBS 里：那张表是二维渲染器的封闭动词表，把它们写进去
+ * 会让只支持二维的提示词入口以为模型能选。只有同时带着合法 action3d 的动作才被
+ * 接受——光写一个 verb，任何渲染器都演不出来。
+ */
+export const ACTION3D_ONLY_VERBS: readonly Action3DMotion[] = ACTION3D_MOTIONS.filter(
+  (motion) => !(INTERACTION_VERBS as readonly string[]).includes(motion),
+);
+
+/** 动作声明里能出现的动词：二维动词表 + 三维独占动词 */
+export type SceneVerb = InteractionVerb | Action3DMotion;
+
+/** 默认引擎三维舞台能演的动作；其余三维动作只有 Blender 模板能演 */
+export const STAGE_3D_MOTIONS: readonly Action3DMotion[] = ['slide', 'dribble'];
+
+export function isStage3DMotion(motion: unknown): boolean {
+  return STAGE_3D_MOTIONS.includes(String(motion ?? '').trim().toLowerCase() as Action3DMotion);
+}
+
+export function isAction3DOnlyVerb(verb: unknown): boolean {
+  return (ACTION3D_ONLY_VERBS as readonly string[]).includes(
+    String(verb ?? '').trim().toLowerCase(),
+  );
+}
+
+/**
+ * propId 是否写成了另一个布景 mesh（dribble 写 slide 这类真冲突）。
  *
  * propId 是**引用**，不是词表 id：它要么指向本幕 `props[]` 声明的一个道具
  * （中文标签照抄即可），要么直接写布景 mesh 名。这两者是不同的命名空间，
- * 校验只按"是否写了**另一个** mesh"判冲突；认不出的名字交给注册表按动词
- * 取 mesh（它也拒绝"声明了另一个 mesh"）。早期版本把任何非 mesh 名字都当
- * 违约、并把整个 interaction 作废——那是任务 95 整幕演员消失的根因。
+ * 校验只按"是否写了**另一个** mesh"判冲突；认不出的名字交给渲染层按动作取 mesh
+ * （它也拒绝"声明了另一个 mesh"）。早期版本把任何非 mesh 名字都当违约、
+ * 并把整个 interaction 作废——那是任务 95 整幕演员消失的根因。
  */
-export const ACTION3D_PROP: Record<Action3DMotion, string> = {
-  slide: 'slide',
-  dribble: 'ball',
-  grow: 'pot',
-};
-
-/** 布景 mesh 命名空间：这几个名字是渲染器的几何体，不来自 props[] */
-const MESH_PROP_IDS = new Set<string>(Object.values(ACTION3D_PROP));
-
-/** propId 是否写成了另一个布景 mesh（dribble 写 slide 这类真冲突） */
 export function action3dPropViolation(verb: string, propId: string | undefined): boolean {
-  if (!(ACTION3D_MOTIONS as readonly string[]).includes(verb)) return false;
-  return !!propId && MESH_PROP_IDS.has(propId) && propId !== ACTION3D_PROP[verb as Action3DMotion];
+  const props = action3dPropsOf(verb);
+  if (props.length === 0) return false;
+  return !!propId && MESH_PROP_IDS.has(propId) && !props.includes(propId);
 }
 
 /** 本幕声明的道具引用（id 与展示名都算）：解析 propId 的上下文 */
@@ -162,13 +202,26 @@ export function action3dPropViolations(scene: unknown): string[] {
   for (const item of [...actions, s.interaction]) {
     if (!item || typeof item !== 'object') continue;
     const entry = item as Record<string, unknown>;
-    const verb = normalizeVerb(entry.verb);
-    if (!verb || !(ACTION3D_MOTIONS as readonly string[]).includes(verb)) continue;
-    const propId = clean(entry.propId).toLowerCase();
-    if (!propId) continue;
-    // 引用必须在两个命名空间之一：布景 mesh，或本幕 props[] 声明
-    const dangling = !MESH_PROP_IDS.has(propId) && !declared.has(propId);
-    if (action3dPropViolation(verb, propId) || dangling) out.push(`${verb}:${propId}`);
+    // 动作类型以 action3d.motion 为准，verb 只是没有 action3d 时的来源：
+    // 声明面统一后，模型会把三维动作写在 performance 的某个 action 上，
+    // 那一项的 verb 可能是任意二维动词。
+    const declaredMotion = clean((entry.action3d as Record<string, unknown> | undefined)?.motion)
+      .toLowerCase();
+    const motion = declaredMotion || normalizeVerb(entry.verb) || '';
+    if (!(ACTION3D_MOTIONS as readonly string[]).includes(motion)) continue;
+    // 两处引用都要查：注册表先读 action3d.propId，动作级 propId 则会被二维舞台画出来，
+    // 写错任何一处画面都对不上；同一个名字只报一次。
+    const propIds = new Set(
+      [
+        clean((entry.action3d as Record<string, unknown> | undefined)?.propId).toLowerCase(),
+        clean(entry.propId).toLowerCase(),
+      ].filter(Boolean),
+    );
+    for (const propId of propIds) {
+      // 引用必须在两个命名空间之一：布景 mesh，或本幕 props[] 声明
+      const dangling = !MESH_PROP_IDS.has(propId) && !declared.has(propId);
+      if (action3dPropViolation(motion, propId) || dangling) out.push(`${motion}:${propId}`);
+    }
   }
   return out;
 }
@@ -223,7 +276,7 @@ export type PuppetMotion = (typeof PUPPET_MOTIONS)[number];
  * 或一对 lift（合抬）演，人物语言与单人幕同一套。真正的降级（徽章）只留给
  * 未知动词与 3D 不可用时的滑梯。
  */
-export const VERB_AS_MOTION: Partial<Record<InteractionVerb, PuppetMotion>> = {
+export const VERB_AS_MOTION: Partial<Record<SceneVerb, PuppetMotion>> = {
   /**
    * 单人手持也是全身动作，不是徽章分支的专利。
    *
@@ -274,6 +327,7 @@ export interface PuppetAction {
 
 export type Vec3 = [number, number, number];
 
+/** 三维舞台的弹跳几何：来自模板注册表的默认值，不是声明面字段 */
 export interface Action3DBounce {
   /** 拍球一个来回的帧数（接触帧固定在周期边界） */
   periodFrames: number;
@@ -281,6 +335,12 @@ export interface Action3DBounce {
   height: number;
 }
 
+/**
+ * 三维动作声明：只表达意图——谁、在什么道具上、做什么。
+ *
+ * 坐标、高度、帧数与模板参数一律不在声明面：它们由模板注册表决定
+ * （`blender-templates.ts`），声明里写了也会被忽略。
+ */
 export interface Action3D {
   /** 渲染器：procedural=纯代码几何体，glb=骨骼动画 + 烘焙轨迹 */
   renderer: Action3DRenderer;
@@ -288,17 +348,10 @@ export interface Action3D {
   motion: Action3DMotion;
   /** 主角 id，来自角色表（bear / rabbit …） */
   actorId: string;
-  /** 场景道具 id（slide / ball） */
+  /** 场景道具 id（布景 mesh 名，或本幕 props[] 里声明的名字） */
   propId?: string;
   /** GLB 动画片段名，仅 glb 渲染器使用 */
   clip?: string;
-  /** 世界坐标起止点（左/上右手系，y 向上）；缺省由注册表按 motion 补 */
-  start?: Vec3;
-  end?: Vec3;
-  /** 拍球周期与高度 */
-  bounce?: Action3DBounce;
-  /** 植物生长是否开花（默认 true）；Blender plant-growth 模板专用 */
-  grow?: { bloom?: boolean };
 }
 
 export const ACTOR_ROLES = ['giver', 'receiver', 'speaker', 'helper', 'target'] as const;
@@ -320,7 +373,7 @@ export interface InteractionActor {
 }
 
 export interface SceneInteraction {
-  verb: InteractionVerb;
+  verb: SceneVerb;
   caption?: string;
   actors: InteractionActor[];
   /** 道具 id：ball / cookie / table …（与 PropArt 的 id 对齐） */
@@ -338,6 +391,7 @@ export interface SceneInteraction {
 }
 
 const VERB_SET = new Set<string>(INTERACTION_VERBS);
+const ACTION3D_ONLY_VERB_SET = new Set<string>(ACTION3D_ONLY_VERBS);
 const ROLE_SET = new Set<string>(ACTOR_ROLES);
 
 function clean(input: unknown): string {
@@ -347,7 +401,7 @@ function clean(input: unknown): string {
     .trim();
 }
 
-function normalizeVerb(input: unknown): InteractionVerb | null {
+function normalizeVerb(input: unknown): SceneVerb | null {
   const value = clean(input).toLowerCase();
   // 中文直填也认，方便 LLM 少转一层
   const zh: Record<string, InteractionVerb> = {
@@ -382,7 +436,8 @@ function normalizeVerb(input: unknown): InteractionVerb | null {
     神气: 'hips',
   };
   if (zh[value]) return zh[value];
-  return VERB_SET.has(value) ? (value as InteractionVerb) : null;
+  if (VERB_SET.has(value)) return value as InteractionVerb;
+  return ACTION3D_ONLY_VERB_SET.has(value) ? (value as Action3DMotion) : null;
 }
 
 function normalizeRole(input: unknown): ActorRole {
@@ -449,11 +504,6 @@ export function normalizeAction3D(raw: unknown): Action3D | null {
 
   const propId = clean(source.propId).toLowerCase() || undefined;
   const clip = clean(source.clip).slice(0, 48) || undefined;
-  const start = toVec3(source.start);
-  const end = toVec3(source.end);
-  const bounce = toBounce(source.bounce);
-  const growRaw = source.grow && typeof source.grow === 'object' ? (source.grow as Record<string, unknown>) : null;
-  const grow = growRaw && typeof growRaw.bloom === 'boolean' ? { bloom: growRaw.bloom } : undefined;
 
   return {
     renderer,
@@ -461,29 +511,7 @@ export function normalizeAction3D(raw: unknown): Action3D | null {
     actorId,
     ...(propId ? { propId } : {}),
     ...(clip ? { clip } : {}),
-    ...(start ? { start } : {}),
-    ...(end ? { end } : {}),
-    ...(bounce ? { bounce } : {}),
-    ...(grow ? { grow } : {}),
   };
-}
-
-/** 坐标只接受三个有限数，且夹在场景量级内——LLM 偶尔会写 "left" 或 1e9 */
-function toVec3(input: unknown): Vec3 | null {
-  if (!Array.isArray(input) || input.length !== 3) return null;
-  const nums = input.map((n) => Number(n));
-  if (nums.some((n) => !Number.isFinite(n) || Math.abs(n) > 100)) return null;
-  return [nums[0], nums[1], nums[2]] as Vec3;
-}
-
-function toBounce(input: unknown): Action3DBounce | null {
-  if (!input || typeof input !== 'object') return null;
-  const source = input as Record<string, unknown>;
-  const periodFrames = Math.round(Number(source.periodFrames));
-  const height = Number(source.height);
-  if (!Number.isFinite(periodFrames) || periodFrames < 6 || periodFrames > 90) return null;
-  if (!Number.isFinite(height) || height < 0.2 || height > 6) return null;
-  return { periodFrames, height };
 }
 
 /**
@@ -495,6 +523,9 @@ export function normalizeSceneInteraction(raw: unknown): SceneInteraction | null
   const source = raw as Record<string, unknown>;
   const verb = normalizeVerb(source.verb);
   if (!verb) return null;
+  const action3d = normalizeAction3D(source.action3d);
+  // 三维独占动词必须带着动作描述：只写 verb 的 attract / grow 没有任何渲染器演得出来
+  if (isAction3DOnlyVerb(verb) && !action3d) return null;
   if (!Array.isArray(source.actors) || source.actors.length === 0) return null;
 
   const actors: InteractionActor[] = [];
@@ -533,7 +564,6 @@ export function normalizeSceneInteraction(raw: unknown): SceneInteraction | null
   const propId = clean(source.propId).toLowerCase() || undefined;
   const speech = clean(source.speech).slice(0, 32) || undefined;
   const caption = clean(source.caption).slice(0, 20) || undefined;
-  const action3d = normalizeAction3D(source.action3d);
   return {
     verb,
     actors,
@@ -608,7 +638,7 @@ export const CARRY_VERBS: readonly InteractionVerb[] = ['hold', 'handover', 'lif
  * 原始演出声明里会被渲染丢弃的动作（与渲染装配用同一个 composePerformance）。
  * 给分镜生成回喂：丢动作不报错、成片只演一部分，必须在生成期可见。
  */
-export function droppedPerformanceVerbs(rawPerformance: unknown): InteractionVerb[] {
+export function droppedPerformanceVerbs(rawPerformance: unknown): SceneVerb[] {
   const performance = normalizeScenePerformance(rawPerformance);
   return performance ? composePerformance(performance).dropped : [];
 }
@@ -616,8 +646,7 @@ export function droppedPerformanceVerbs(rawPerformance: unknown): InteractionVer
 /** 该动作需要三维舞台（接触关系）或双人舞台？ */
 function requiresOtherStage(action: SceneInteraction): boolean {
   if (action.action3d) return true;
-  if (action.verb === 'slide' || action.verb === 'dribble') return true;
-  return false;
+  return (ACTION3D_MOTIONS as readonly string[]).includes(action.verb);
 }
 
 function motionOf(action: SceneInteraction): PuppetMotion | null {
@@ -668,7 +697,7 @@ export interface ComposedPerformance {
    */
   motions: PuppetMotion[];
   /** 被丢掉的动作，供上层记 warn——静默丢动作用于排查"这一幕怎么没动" */
-  dropped: InteractionVerb[];
+  dropped: SceneVerb[];
 }
 
 /**
@@ -694,7 +723,7 @@ export function composePerformance(performance: ScenePerformance): ComposedPerfo
 
   const kept: SceneInteraction[] = [];
   const motions: PuppetMotion[] = [];
-  const dropped: InteractionVerb[] = [];
+  const dropped: SceneVerb[] = [];
 
   for (let i = 0; i < actions.length; i += 1) {
     const action = actions[i];
@@ -949,4 +978,73 @@ function extractSpeech(text: string, onScreenText?: string): string | undefined 
     return screen;
   }
   return undefined;
+}
+
+/**
+ * 一幕声明的三维动作（声明面统一入口）。
+ *
+ * 契约允许两个入口：`performance.actions[].action3d`（当前提示词教的就是这一种）与
+ * 旧的 `interaction.action3d`。读者以前各读各的——资格判定、缓存 key、白板保护各写
+ * 一句 `scene.interaction.action3d`，于是模型按提示词写在 performance 上的三维动作
+ * 没有任何读者看得见，blender-3d 任务在 preflight 就被判成"没有可渲染的 3D 幕"。
+ *
+ * 返回**原文**而不是校验后的结构：资格判定必须分得清"没声明"与"声明了但渲染不了"，
+ * 后者是 preflight 失败，不能静默降级成 2D 卡片。字段级清洗由调用方按各自的契约做
+ * （resolveAction3D / normalizeAction3D）。
+ */
+export interface DeclaredAction3D {
+  /** 声明它的那个动作原文（performance 里带 action3d 的那一项，或 interaction 本身） */
+  action: Record<string, any>;
+  /** 动作里的 action3d 原文 */
+  action3d: Record<string, any>;
+}
+
+function performanceActionsOf(raw: unknown): Record<string, any>[] {
+  const list = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object' && Array.isArray((raw as Record<string, unknown>).actions)
+      ? ((raw as Record<string, unknown>).actions as unknown[])
+      : [];
+  return list.filter((item): item is Record<string, any> => !!item && typeof item === 'object');
+}
+
+function action3dOf(action: unknown): Record<string, any> | null {
+  if (!action || typeof action !== 'object') return null;
+  const raw = (action as Record<string, unknown>).action3d;
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, any>) : null;
+}
+
+export function declaredAction3D(scene: unknown): DeclaredAction3D | null {
+  if (!scene || typeof scene !== 'object') return null;
+  const source = scene as Record<string, unknown>;
+  // performance 优先：它是当前契约，动作序列里第一个带 action3d 的动作就是这一幕的三维动作
+  for (const action of performanceActionsOf(source.performance)) {
+    const action3d = action3dOf(action);
+    if (action3d) return { action, action3d };
+  }
+  const interaction = source.interaction;
+  const legacy = action3dOf(interaction);
+  return legacy && interaction && typeof interaction === 'object'
+    ? { action: interaction as Record<string, any>, action3d: legacy }
+    : null;
+}
+
+/**
+ * 默认引擎（二维骨架 + three 舞台）演不演得出这个动作。
+ *
+ * 三维独占动词（attract / grow）在默认引擎里既没有二维原语，three 舞台也不认。
+ * 硬把它留在演出里，ActionStage 认不出动词会一路走到最后的 `return null`——整幕只剩
+ * 背景，连画板/关系图都被 hasInteraction 顶掉。所以装配遇到它要退回下一级声明
+ * （interaction → 文案提取），与"动词不在白名单"时的行为一致，而不是演一个空舞台。
+ * 声明本身仍然合法，blender-3d 引擎照常读它。
+ */
+export function isDefaultEnginePlayable(action: SceneInteraction): boolean {
+  const motion = action.action3d?.motion;
+  if (!motion || isStage3DMotion(motion)) return true;
+  // 声明了默认引擎三维舞台不认识的动作：只有别的演法（手势 / 双人接触）能兜住它
+  return (
+    !!action.puppet ||
+    !!VERB_AS_MOTION[action.verb] ||
+    (CARRY_VERBS as readonly string[]).includes(action.verb)
+  );
 }

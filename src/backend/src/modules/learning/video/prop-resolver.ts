@@ -73,7 +73,7 @@ export interface PropArtPayload {
 
 /** 生成通道的抽象：单测传假实现，生产传视觉素材服务 */
 export interface PropSvgSource {
-  loadSvg(name: string): Promise<{
+  loadSvg(name: string, styleId?: string): Promise<{
     markup: string;
     canvas: number;
     box?: { fill: number; anchorX: number; anchorY: number };
@@ -133,38 +133,54 @@ export function placeholderArt(): PropArtPayload {
  * markup——否则第 1 幕的"水桶"和第 3 幕的"水桶"会长得不一样，孩子会以为是
  * 两个东西。这也是缓存之外的第二道一致性保证。
  */
+/**
+ * 道具几何的表键：默认风格沿用纯 id（旧缓存/测试口径不变）；声明了非默认
+ * 风格时按「风格 + 道具」分开，同一节课里不同幕可以各用各的画风。
+ */
+function propArtKey(styleId: string | undefined, id: string): string {
+  const style = String(styleId || '').trim().toLowerCase();
+  return !style || style === 'flat-outline' ? id : `${style}:${id}`;
+}
+
 export async function resolveLessonPropArt(
-  scenes: Array<{ props?: ScenePropEntry[] }>,
+  scenes: Array<{ styleId?: string; props?: ScenePropEntry[] }>,
   source?: PropSvgSource,
   signal?: AbortSignal,
 ): Promise<Map<string, PropArtPayload>> {
-  /** id → 首次出现的展示名（生成时用名字，不用 id） */
+  /** 表键（风格 + id）→ 首次出现的展示名（生成时用名字，不用 id） */
   const wanted = new Map<string, string>();
+  /** 表键 → 风格 id（调用 loadSvg 时透传） */
+  const styleOf = new Map<string, string | undefined>();
   const order: string[] = [];
-  const add = (name: string, label?: string) => {
+  const add = (styleId: string | undefined, name: string, label?: string) => {
     const id = propIdOf(name || label || '');
-    if (!id || wanted.has(id)) return;
-    wanted.set(id, label || name || id);
-    order.push(id);
+    if (!id) return;
+    const key = propArtKey(styleId, id);
+    if (wanted.has(key)) return;
+    wanted.set(key, label || name || id);
+    styleOf.set(key, styleId);
+    order.push(key);
   };
   for (const scene of scenes) {
     for (const prop of scene.props || []) {
-      add(prop.id || prop.label || '', prop.label);
+      add(scene.styleId, prop.id || prop.label || '', prop.label);
       // state 的内页/内容物也走同一条几何链：它们不是独立道具，但同样要画
       if (prop.state && prop.state.kind !== 'split') {
-        add(prop.state.kind === 'open' ? prop.state.shows : prop.state.contents);
+        add(scene.styleId, prop.state.kind === 'open' ? prop.state.shows : prop.state.contents);
       }
     }
   }
 
   const result = new Map<string, PropArtPayload>();
-  const pending = order.filter((id) => !BUILTIN_IDS.has(id));
+  const bareIdOf = (key: string) => (key.includes(':') ? key.slice(key.indexOf(':') + 1) : key);
+  const pending = order.filter((key) => !BUILTIN_IDS.has(bareIdOf(key)));
 
   // 内置道具：markup 与几何由渲染层事实源预热（§6.2）；没有 loader 时保持旧行为（渲染端自带）
   const builtins = await Promise.all(
     order
-      .filter((id) => BUILTIN_IDS.has(id) && source?.loadBuiltin)
-      .map(async (id) => {
+      .filter((key) => BUILTIN_IDS.has(bareIdOf(key)) && source?.loadBuiltin)
+      .map(async (key) => {
+        const id = bareIdOf(key);
         signal?.throwIfAborted();
         try {
           const svg = await source!.loadBuiltin!(id);
@@ -176,7 +192,7 @@ export async function resolveLessonPropArt(
             source: 'builtin',
             ...(svg.geometry ? { geometry: svg.geometry } : {}),
           };
-          return [id, art] as const;
+          return [key, art] as const;
         } catch {
           signal?.throwIfAborted();
           return null;
@@ -187,13 +203,13 @@ export async function resolveLessonPropArt(
 
   // 生成通道只处理非内置道具
   const resolved = await Promise.all(
-    pending.map(async (id) => {
+    pending.map(async (key) => {
       signal?.throwIfAborted();
-      const name = wanted.get(id) || id;
-      if (!source) return [id, placeholderArt()] as const;
+      const name = wanted.get(key) || key;
+      if (!source) return [key, placeholderArt()] as const;
       try {
-        const svg = await source.loadSvg(name);
-        if (!svg || !svg.markup) return [id, placeholderArt()] as const;
+        const svg = await source.loadSvg(name, styleOf.get(key));
+        if (!svg || !svg.markup) return [key, placeholderArt()] as const;
         const box = svg.box;
         const art: PropArtPayload = {
           markup: svg.markup,
@@ -208,10 +224,10 @@ export async function resolveLessonPropArt(
           art.anchorX = box.anchorX;
           art.anchorY = box.anchorY;
         }
-        return [id, art] as const;
+        return [key, art] as const;
       } catch (error) {
         signal?.throwIfAborted();
-        return [id, placeholderArt()] as const;
+        return [key, placeholderArt()] as const;
       }
     }),
   );
@@ -234,16 +250,17 @@ export async function resolveLessonPropArt(
 
 /** 把解析结果贴回每一幕的道具声明上（渲染层按 scene.props[].art 取） */
 export function attachPropArt(
-  scenes: Array<{ props?: ScenePropEntry[] }>,
+  scenes: Array<{ styleId?: string; props?: ScenePropEntry[] }>,
   art: Map<string, PropArtPayload>,
 ): void {
   for (const scene of scenes) {
     for (const prop of scene.props || []) {
       const id = propIdOf(prop.id || prop.label || '');
-      const payload = art.get(id);
+      const payload = art.get(propArtKey(scene.styleId, id)) ?? art.get(id);
       if (payload) prop.art = payload;
       if (prop.state && prop.state.kind !== 'split') {
-        const inner = art.get(propIdOf(prop.state.kind === 'open' ? prop.state.shows : prop.state.contents));
+        const innerId = propIdOf(prop.state.kind === 'open' ? prop.state.shows : prop.state.contents);
+        const inner = art.get(propArtKey(scene.styleId, innerId)) ?? art.get(innerId);
         if (inner) {
           prop.stateArt = prop.state.kind === 'open' ? { shows: inner } : { contents: inner };
         }

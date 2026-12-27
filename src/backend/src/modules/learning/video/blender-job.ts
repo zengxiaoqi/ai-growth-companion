@@ -2,33 +2,41 @@ import { createHash } from 'crypto';
 import { createReadStream, promises as fs } from 'fs';
 import * as path from 'path';
 import type { ResolvedAction3D } from './action3d-registry';
+import {
+  BLENDER_TEMPLATES_BY_ID,
+  BLENDER_TEMPLATE_IDS,
+  templateForActorAndMotion,
+  type BlenderParamSpec,
+  type BlenderTemplateId,
+  type BlenderTemplateSpec,
+} from './blender-templates';
 
 /**
  * Blender Job 契约（后端侧）。
  *
  * 与 `src/blender-renderer/worker/job-schema.ts` 的 zod schema 和
- * `blender/validate_scene.py` 一一对应。后端不能依赖 worker 的包，也不能把
- * 任意 JSON 透传给 worker：入口先做一次严格白名单校验，worker 再做一次，
+ * `blender/validate_scene.py` 一一对应，三者都由
+ * `src/blender-renderer/blender/registry.json` 派生。后端单独部署、不能读 worker 的
+ * 包，所以 `blender-templates.ts` 保留一张镜像表，由 `blender-registry.spec.ts` 与
+ * registry.json 逐项对账；表里多一个模板就是多一处声明，而不是每个分支各改一次。
+ *
+ * 后端不能把任意 JSON 透传给 worker：入口先做一次严格白名单校验，worker 再做一次，
  * 两次都通过才允许触碰 .blend 文件。
+ *
+ * Job 不带模板参数：声明面只有意图，参数由 worker 的注册表默认值兜底
+ * （三层校验器都允许省略有默认值的参数）。需要覆盖参数时在 Job 层做，
+ * 不通过分镜声明。
  */
 
 export const BLENDER_JOB_SCHEMA_VERSION = 1 as const;
-export const BLENDER_ASSET_SET_VERSION = 'bear-v1' as const;
-export const BLENDER_PLANT_ASSET_SET_VERSION = 'plant-v1' as const;
 export const BLENDER_FRAME_PATTERN = 'frame-%04d.png' as const;
-export const BLENDER_PIPELINE_VERSION = 'blender-pipeline-v1' as const;
-
-export const BLENDER_TEMPLATE_IDS = ['bear-slide', 'bear-dribble', 'plant-growth'] as const;
-export type BlenderTemplateId = (typeof BLENDER_TEMPLATE_IDS)[number];
+export const BLENDER_PIPELINE_VERSION = 'blender-pipeline-v2' as const;
 
 export const BLENDER_QUALITIES = ['draft', 'standard', 'hero'] as const;
 export type BlenderQuality = (typeof BLENDER_QUALITIES)[number];
 
 export const BLENDER_RENDER_ENGINES = ['cycles', 'eevee'] as const;
 export type BlenderRenderEngine = (typeof BLENDER_RENDER_ENGINES)[number];
-
-export type BlenderMotion = 'slide' | 'dribble' | 'grow';
-export type BlenderVec3 = [number, number, number];
 
 export interface BlenderQualityPreset {
   width: number;
@@ -48,6 +56,7 @@ export const BLENDER_QUALITY_PRESETS: Record<BlenderQuality, BlenderQualityPrese
   hero: { width: 1920, height: 1080, samples: 128, engine: 'cycles' },
 };
 
+
 export interface BlenderJobOutput {
   width: number;
   height: number;
@@ -59,42 +68,13 @@ export interface BlenderJobOutput {
   colorSpace: 'srgb';
 }
 
-export interface BlenderDribbleBounce {
-  periodFrames: number;
-  height: number;
-}
-
-export interface BlenderSlideAction {
-  kind: 'slide';
-  actorId: 'bear';
-  propId: 'slide';
+export interface BlenderJobAction {
+  kind: string;
+  actorId: string;
+  propId: string;
   startFrame: number;
   endFrame: number;
-  params: { start?: BlenderVec3; end?: BlenderVec3 };
-}
-
-export interface BlenderDribbleAction {
-  kind: 'dribble';
-  actorId: 'bear';
-  propId: 'ball';
-  startFrame: number;
-  endFrame: number;
-  params: { bounce?: BlenderDribbleBounce; ballRestY?: number };
-}
-
-export interface BlenderGrowAction {
-  kind: 'grow';
-  actorId: 'plant';
-  propId: 'pot';
-  startFrame: number;
-  endFrame: number;
-  params: { bloom?: boolean };
-}
-
-export type BlenderJobAction = BlenderSlideAction | BlenderDribbleAction | BlenderGrowAction;
-
-export function blenderAssetSetVersion(templateId: BlenderTemplateId): string {
-  return templateId === 'plant-growth' ? BLENDER_PLANT_ASSET_SET_VERSION : BLENDER_ASSET_SET_VERSION;
+  params: Record<string, unknown>;
 }
 
 export interface BlenderJobInput {
@@ -147,6 +127,7 @@ export interface BlenderManifest {
   workerVersion?: string;
   jobSha256?: string;
   templateSha256?: string;
+  templateBlenderVersion?: string;
   preview?: {
     file: string;
     bytes: number;
@@ -217,6 +198,29 @@ export interface BlenderJobBuildOptions {
 const JOB_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
 const MIN_DURATION_FRAMES = 24;
 const MAX_DURATION_FRAMES = 240;
+const MAX_SCENE_ID_LENGTH = 120;
+const TOP_LEVEL_KEYS = [
+  'schemaVersion',
+  'jobId',
+  'sceneId',
+  'templateId',
+  'assetSetVersion',
+  'action',
+  'output',
+  'render',
+];
+const ACTION_KEYS = ['kind', 'actorId', 'propId', 'startFrame', 'endFrame', 'params'];
+const OUTPUT_KEYS = [
+  'width',
+  'height',
+  'fps',
+  'durationFrames',
+  'format',
+  'bitDepth',
+  'framePattern',
+  'colorSpace',
+];
+const RENDER_KEYS = ['quality', 'engine', 'seed', 'samples'];
 
 export class BlenderJobValidationError extends Error {
   constructor(
@@ -237,6 +241,14 @@ function finite(value: unknown, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
+function isRecord(value: unknown): value is Record<string, any> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function hasOnlyKeys(value: Record<string, any>, allowed: readonly string[]): boolean {
+  return Object.keys(value).every((key) => allowed.includes(key));
+}
+
 /**
  * 每幕渲染帧数 = min(幻灯片时长, 动作时长)。
  *
@@ -252,26 +264,6 @@ export function resolveBlenderJobFrames(slideFrames: number, actionFrames: numbe
     action >= MIN_DURATION_FRAMES ? action : slide,
   );
   return clamp(frames, MIN_DURATION_FRAMES, MAX_DURATION_FRAMES);
-}
-
-/**
- * 注册表给的轨迹通常是合法的；模型偶尔会塞进超出舞台的坐标。
- * 越界坐标在 worker 端会被拒绝，P1 在构造 Job 时收敛到模板可承载的区间，
- * 保留动作语义，同时不把非法值送进渲染器。
- */
-function toWorkerVec3(value: unknown, fallback: BlenderVec3): BlenderVec3 {
-  const raw = Array.isArray(value) ? value : [];
-  return [
-    clamp(finite(raw[0], fallback[0]), -2, 6),
-    clamp(finite(raw[1], fallback[1]), 0.2, 3.5),
-    clamp(finite(raw[2], fallback[2]), -0.5, 0.5),
-  ];
-}
-
-export function templateForMotion(motion: BlenderMotion): BlenderTemplateId {
-  if (motion === 'slide') return 'bear-slide';
-  if (motion === 'grow') return 'plant-growth';
-  return 'bear-dribble';
 }
 
 export function resolveBlenderQuality(value: unknown): BlenderQuality {
@@ -316,6 +308,18 @@ export function resolveBlenderOutputSize(quality: BlenderQuality): {
   };
 }
 
+function resolveParams(
+  template: BlenderTemplateSpec,
+  params: Record<string, unknown>,
+): Record<string, unknown> {
+  const resolved: Record<string, unknown> = {};
+  for (const [name, spec] of Object.entries(template.params)) {
+    if (params[name] !== undefined) resolved[name] = params[name];
+    else if (spec.default !== undefined) resolved[name] = spec.default;
+  }
+  return resolved;
+}
+
 export function buildBlenderJob(options: BlenderJobBuildOptions): BlenderJobInput {
   const outputDuration = clamp(
     Math.round(options.durationFrames),
@@ -341,13 +345,29 @@ export function buildBlenderJob(options: BlenderJobBuildOptions): BlenderJobInpu
   const height = clamp(Math.round(options.height ?? size.height), 180, 1080);
   const seed = clamp(Math.round(options.seed ?? 20261206), 0, 2147483647);
 
-  const templateId = templateForMotion(options.action.motion);
-  const base = {
+  const templateId = templateForActorAndMotion(options.action.actorId, options.action.motion);
+  const template = templateId ? BLENDER_TEMPLATES_BY_ID.get(templateId) : undefined;
+  if (!templateId || !template) {
+    throw new BlenderJobValidationError(
+      `no Blender template for actor "${options.action.actorId}" motion "${options.action.motion}"`,
+    );
+  }
+
+  const job: BlenderJobInput = {
     schemaVersion: BLENDER_JOB_SCHEMA_VERSION,
     jobId: options.jobId,
     sceneId: options.sceneId,
     templateId,
-    assetSetVersion: blenderAssetSetVersion(templateId),
+    assetSetVersion: template.assetSetVersion,
+    action: {
+      kind: template.motion,
+      actorId: template.actorId,
+      propId: template.propId,
+      startFrame: 1,
+      endFrame: actionDuration,
+      // 声明面只有意图：模板参数由 worker 的注册表默认值兜底，后端不发送。
+      params: {},
+    },
     output: {
       width,
       height,
@@ -366,53 +386,6 @@ export function buildBlenderJob(options: BlenderJobBuildOptions): BlenderJobInpu
     },
   };
 
-  let action: BlenderJobAction;
-  if (options.action.motion === 'grow') {
-    action = {
-      kind: 'grow',
-      actorId: 'plant',
-      propId: 'pot',
-      startFrame: 1,
-      endFrame: actionDuration,
-      params: { bloom: options.action.grow?.bloom !== false },
-    };
-  } else if (options.action.motion === 'slide') {
-    action = {
-      kind: 'slide',
-      actorId: 'bear',
-      propId: 'slide',
-      startFrame: 1,
-      endFrame: actionDuration,
-      params: {
-        start: toWorkerVec3(options.action.start, [0.66, 2.6, 0]),
-        end: toWorkerVec3(options.action.end, [4.26, 0.3, 0]),
-      },
-    };
-  } else {
-    const bounce = options.action.bounce;
-    action = {
-      kind: 'dribble',
-      actorId: 'bear',
-      propId: 'ball',
-      startFrame: 1,
-      endFrame: actionDuration,
-      params: {
-        ...(bounce
-          ? {
-              bounce: {
-                periodFrames: clamp(Math.round(finite(bounce.periodFrames, 18)), 6, 48),
-                height: clamp(finite(bounce.height, 0.62), 0.2, 1),
-              },
-            }
-          : {}),
-        ...(typeof options.action.ballRestY === 'number'
-          ? { ballRestY: clamp(finite(options.action.ballRestY, 0.27), 0.1, 0.45) }
-          : {}),
-      },
-    };
-  }
-
-  const job: BlenderJobInput = { ...base, action };
   const validation = validateBlenderJob(job);
   if (!validation.ok) {
     const issues = (validation as { ok: false; issues: string[] }).issues;
@@ -428,49 +401,131 @@ export type BlenderJobValidation =
   | { ok: true; job: BlenderJobInput }
   | { ok: false; issues: string[] };
 
-function isRecord(value: unknown): value is Record<string, any> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
+function validateParam(
+  spec: BlenderParamSpec,
+  value: unknown,
+  path: string,
+  issues: string[],
+): void {
+  switch (spec.type) {
+    case 'vec3': {
+      const min = spec.min as readonly number[];
+      const max = spec.max as readonly number[];
+      if (
+        !Array.isArray(value) ||
+        value.length !== 3 ||
+        value.some((item) => typeof item !== 'number' || !Number.isFinite(item))
+      ) {
+        issues.push(`${path} must be a finite vec3`);
+        return;
+      }
+      for (let axis = 0; axis < 3; axis += 1) {
+        if (value[axis] < min[axis] || value[axis] > max[axis]) {
+          issues.push(`${path}[${axis}] must be within [${min[axis]}, ${max[axis]}]`);
+        }
+      }
+      return;
+    }
+    case 'number': {
+      const min = spec.min as number;
+      const max = spec.max as number;
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
+        issues.push(`${path} must be a finite number`);
+        return;
+      }
+      if (value < min || value > max) issues.push(`${path} must be within [${min}, ${max}]`);
+      return;
+    }
+    case 'integer': {
+      const min = spec.min as number;
+      const max = spec.max as number;
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+        issues.push(`${path} must be an integer within [${min}, ${max}]`);
+      }
+      return;
+    }
+    case 'boolean':
+      if (typeof value !== 'boolean') issues.push(`${path} must be a boolean`);
+      return;
+    case 'object': {
+      if (!isRecord(value)) {
+        issues.push(`${path} must be an object`);
+        return;
+      }
+      const fields = spec.fields ?? {};
+      if (!hasOnlyKeys(value, Object.keys(fields))) issues.push(`${path} contains unknown fields`);
+      for (const [name, fieldSpec] of Object.entries(fields)) {
+        const fieldPath = `${path}.${name}`;
+        if (!(name in value)) issues.push(`${fieldPath} is required`);
+        else validateParam(fieldSpec, value[name], fieldPath, issues);
+      }
+      return;
+    }
+    default:
+      throw new Error(`unknown param type: ${(spec as BlenderParamSpec).type}`);
+  }
 }
 
-function hasOnlyKeys(value: Record<string, any>, allowed: string[]): boolean {
-  return Object.keys(value).every((key) => allowed.includes(key));
+function validateConstraints(
+  template: BlenderTemplateSpec,
+  params: Record<string, unknown>,
+  issues: string[],
+): void {
+  for (const constraint of template.constraints) {
+    if (constraint.type !== 'minAxisDistance') {
+      throw new Error(`unknown constraint type: ${constraint.type}`);
+    }
+    const left = params[constraint.params[0]];
+    const right = params[constraint.params[1]];
+    if (!Array.isArray(left) || !Array.isArray(right)) continue;
+    const leftValue = left[constraint.axis];
+    const rightValue = right[constraint.axis];
+    if (typeof leftValue !== 'number' || typeof rightValue !== 'number') continue;
+    if (Math.abs(rightValue - leftValue) < constraint.min) {
+      issues.push(
+        `action.params.${constraint.params[0]}/${constraint.params[1]} must be at least ${constraint.min} apart on axis ${constraint.axis}`,
+      );
+    }
+  }
 }
 
 /**
- * 与 worker zod schema 等价的白名单校验。错误信息保持稳定，便于任务证据与单测
- * 直接断言；任何未知字段都会被拒绝，避免业务输入顺带改变渲染脚本行为。
+ * 与 worker zod schema、Python `validate_job` 等价的白名单校验。任何未知字段都会被
+ * 拒绝，避免业务输入顺带改变渲染脚本行为；模板未知时直接失败，不再校验动作。
  */
 export function validateBlenderJob(value: unknown): BlenderJobValidation {
   const issues: string[] = [];
+  if (!isRecord(value)) return { ok: false, issues: ['job must be an object'] };
   const job = value as Record<string, any>;
 
-  if (!isRecord(job)) return { ok: false, issues: ['job must be an object'] };
-  if (!hasOnlyKeys(job, ['schemaVersion', 'jobId', 'sceneId', 'templateId', 'assetSetVersion', 'action', 'output', 'render'])) {
-    issues.push('job contains unknown fields');
-  }
+  if (!hasOnlyKeys(job, TOP_LEVEL_KEYS)) issues.push('job contains unknown fields');
   if (job.schemaVersion !== BLENDER_JOB_SCHEMA_VERSION) issues.push('schemaVersion must be 1');
   if (typeof job.jobId !== 'string' || !JOB_ID_PATTERN.test(job.jobId)) {
     issues.push('jobId must be filename-safe');
   }
-  if (typeof job.sceneId !== 'string' || job.sceneId.length < 1 || job.sceneId.length > 120) {
-    issues.push('sceneId must be 1-120 characters');
+  if (
+    typeof job.sceneId !== 'string' ||
+    job.sceneId.length < 1 ||
+    job.sceneId.length > MAX_SCENE_ID_LENGTH
+  ) {
+    issues.push(`sceneId must be 1-${MAX_SCENE_ID_LENGTH} characters`);
   }
-  const templateId = (BLENDER_TEMPLATE_IDS as readonly string[]).includes(job.templateId)
-    ? (job.templateId as BlenderTemplateId)
-    : null;
-  if (!templateId) {
+
+  const template =
+    typeof job.templateId === 'string' ? BLENDER_TEMPLATES_BY_ID.get(job.templateId) : undefined;
+  if (!template) {
     issues.push(`templateId must be one of ${BLENDER_TEMPLATE_IDS.join(', ')}`);
-  } else if (job.assetSetVersion !== blenderAssetSetVersion(templateId)) {
-    issues.push(`assetSetVersion must be ${blenderAssetSetVersion(templateId)} for ${templateId}`);
+    return { ok: false, issues };
+  }
+  if (job.assetSetVersion !== template.assetSetVersion) {
+    issues.push(`assetSetVersion must be ${template.assetSetVersion} for ${template.id}`);
   }
 
   const output = job.output;
   if (!isRecord(output)) {
     issues.push('output must be an object');
   } else {
-    if (!hasOnlyKeys(output, ['width', 'height', 'fps', 'durationFrames', 'format', 'bitDepth', 'framePattern', 'colorSpace'])) {
-      issues.push('output contains unknown fields');
-    }
+    if (!hasOnlyKeys(output, OUTPUT_KEYS)) issues.push('output contains unknown fields');
     for (const [key, min, max] of [
       ['width', 320, 1920],
       ['height', 180, 1080],
@@ -503,9 +558,7 @@ export function validateBlenderJob(value: unknown): BlenderJobValidation {
   if (!isRecord(render)) {
     issues.push('render must be an object');
   } else {
-    if (!hasOnlyKeys(render, ['quality', 'engine', 'seed', 'samples'])) {
-      issues.push('render contains unknown fields');
-    }
+    if (!hasOnlyKeys(render, RENDER_KEYS)) issues.push('render contains unknown fields');
     if (!(BLENDER_QUALITIES as readonly string[]).includes(render.quality)) {
       issues.push(`render.quality must be one of ${BLENDER_QUALITIES.join(', ')}`);
     }
@@ -524,121 +577,51 @@ export function validateBlenderJob(value: unknown): BlenderJobValidation {
   if (!isRecord(action)) {
     issues.push('action must be an object');
   } else {
-    const isSlide = action.kind === 'slide';
-    const isDribble = action.kind === 'dribble';
-    const isGrow = action.kind === 'grow';
-    if (!isSlide && !isDribble && !isGrow) {
-      issues.push('action.kind must be slide, dribble or grow');
+    if (!hasOnlyKeys(action, ACTION_KEYS)) issues.push('action contains unknown fields');
+    if (action.kind !== template.motion) {
+      issues.push(`action.kind must be ${template.motion} for ${template.id}`);
+    }
+    if (action.actorId !== template.actorId) {
+      issues.push(`action.actorId must be ${template.actorId} for ${template.id}`);
+    }
+    if (action.propId !== template.propId) {
+      issues.push(`action.propId must be ${template.propId} for ${template.id}`);
+    }
+    if (
+      !Number.isInteger(action.startFrame) ||
+      !Number.isInteger(action.endFrame) ||
+      action.startFrame < 1 ||
+      action.endFrame < 1
+    ) {
+      issues.push('action startFrame/endFrame must be positive integers');
     } else {
-      if (!hasOnlyKeys(action, ['kind', 'actorId', 'propId', 'startFrame', 'endFrame', 'params'])) {
-        issues.push('action contains unknown fields');
-      }
-      const expectedProp = isSlide ? 'slide' : isDribble ? 'ball' : 'pot';
-      const expectedActor = isGrow ? 'plant' : 'bear';
-      if (action.actorId !== expectedActor) {
-        issues.push(`action.actorId must be ${expectedActor} for ${action.kind}`);
-      }
-      if (action.propId !== expectedProp) {
-        issues.push(`action.propId must be ${expectedProp} for ${action.kind}`);
-      }
-      if (isSlide && job.templateId !== 'bear-slide') {
-        issues.push('action.kind slide requires templateId bear-slide');
-      }
-      if (isDribble && job.templateId !== 'bear-dribble') {
-        issues.push('action.kind dribble requires templateId bear-dribble');
-      }
-      if (isGrow && job.templateId !== 'plant-growth') {
-        issues.push('action.kind grow requires templateId plant-growth');
+      if (action.endFrame <= action.startFrame) {
+        issues.push('action.endFrame must be greater than startFrame');
       }
       if (
-        !Number.isInteger(action.startFrame) ||
-        !Number.isInteger(action.endFrame) ||
-        action.startFrame < 1 ||
-        action.endFrame < 1
+        isRecord(output) &&
+        (action.startFrame > output.durationFrames || action.endFrame > output.durationFrames)
       ) {
-        issues.push('action startFrame/endFrame must be positive integers');
-      } else {
-        if (action.endFrame <= action.startFrame) {
-          issues.push('action.endFrame must be greater than startFrame');
-        }
-        if (
-          isRecord(output) &&
-          (action.startFrame > output.durationFrames || action.endFrame > output.durationFrames)
-        ) {
-          issues.push('action frame range must fit output.durationFrames');
-        }
+        issues.push('action frame range must fit output.durationFrames');
       }
+    }
 
-      const params = action.params;
-      if (!isRecord(params)) {
-        issues.push('action.params must be an object');
-      } else if (isSlide) {
-        if (!hasOnlyKeys(params, ['start', 'end'])) issues.push('slide params contain unknown fields');
-        for (const key of ['start', 'end'] as const) {
-          const vec = params[key];
-          if (vec === undefined) continue;
-          if (
-            !Array.isArray(vec) ||
-            vec.length !== 3 ||
-            vec.some((item) => typeof item !== 'number' || !Number.isFinite(item))
-          ) {
-            issues.push(`slide params.${key} must be a finite vec3`);
-            continue;
-          }
-          const [x, y, z] = vec;
-          if (x < -2 || x > 6 || y < 0.2 || y > 3.5 || z < -0.5 || z > 0.5) {
-            issues.push(`slide params.${key} is outside the supported stage bounds`);
-          }
-        }
-        if (Array.isArray(params.start) && Array.isArray(params.end)) {
-          if (Math.abs(params.end[0] - params.start[0]) < 1) {
-            issues.push('slide start/end must be at least 1 world unit apart horizontally');
-          }
-        }
-      } else if (isGrow) {
-        if (!hasOnlyKeys(params, ['bloom'])) {
-          issues.push('grow params contain unknown fields');
-        }
-        if (params.bloom !== undefined && typeof params.bloom !== 'boolean') {
-          issues.push('grow bloom must be a boolean');
-        }
-      } else {
-        if (!hasOnlyKeys(params, ['bounce', 'ballRestY'])) {
-          issues.push('dribble params contain unknown fields');
-        }
-        if (params.bounce !== undefined) {
-          const bounce = params.bounce;
-          if (!isRecord(bounce) || !hasOnlyKeys(bounce, ['periodFrames', 'height'])) {
-            issues.push('dribble bounce must contain periodFrames and height only');
-          } else {
-            if (
-              !Number.isInteger(bounce.periodFrames) ||
-              bounce.periodFrames < 6 ||
-              bounce.periodFrames > 48
-            ) {
-              issues.push('dribble bounce.periodFrames must be an integer in [6, 48]');
-            }
-            if (
-              typeof bounce.height !== 'number' ||
-              !Number.isFinite(bounce.height) ||
-              bounce.height < 0.2 ||
-              bounce.height > 1
-            ) {
-              issues.push('dribble bounce.height must be in [0.2, 1]');
-            }
-          }
-        }
-        if (params.ballRestY !== undefined) {
-          if (
-            typeof params.ballRestY !== 'number' ||
-            !Number.isFinite(params.ballRestY) ||
-            params.ballRestY < 0.1 ||
-            params.ballRestY > 0.45
-          ) {
-            issues.push('dribble ballRestY must be in [0.1, 0.45]');
-          }
-        }
+    const params = action.params === undefined ? {} : action.params;
+    if (!isRecord(params)) {
+      issues.push('action.params must be an object');
+    } else {
+      if (!hasOnlyKeys(params, Object.keys(template.params))) {
+        issues.push('action.params contain unknown fields');
       }
+      for (const [name, spec] of Object.entries(template.params)) {
+        const paramPath = `action.params.${name}`;
+        if (!(name in params)) {
+          if (spec.default === undefined) issues.push(`${paramPath} is required`);
+          continue;
+        }
+        validateParam(spec, params[name], paramPath, issues);
+      }
+      validateConstraints(template, resolveParams(template, params), issues);
     }
   }
 
@@ -652,8 +635,8 @@ export async function sha256File(file: string): Promise<string> {
   await new Promise<void>((resolve, reject) => {
     const stream = createReadStream(file);
     stream.on('data', (chunk) => digest.update(chunk as Buffer));
-    stream.on('error', reject);
     stream.on('end', () => resolve());
+    stream.on('error', reject);
   });
   return digest.digest('hex');
 }
@@ -741,17 +724,27 @@ export function blenderCacheSeed(input: {
   width?: number;
   height?: number;
   workerVersion?: string;
+  blenderVersion?: string;
   maxScenes?: number;
 }): Record<string, unknown> {
   const quality = resolveBlenderQuality(input.quality ?? process.env.BLENDER_RENDER_QUALITY);
   const preset = BLENDER_QUALITY_PRESETS[quality];
   const size = resolveBlenderOutputSize(quality);
+  const templateIds = input.templateIds || [];
   return {
     schemaVersion: BLENDER_JOB_SCHEMA_VERSION,
     pipelineVersion: BLENDER_PIPELINE_VERSION,
     composition: 'TopicVideo',
-    assetSetVersion: BLENDER_ASSET_SET_VERSION,
-    templateIds: input.templateIds || [],
+    // 资产集按模板派生：植物任务用 plant-v1，早先写死 bear-v1 会让缓存键与真实资产脱节。
+    // 未登记的 id 仍要进 key（否则换了模板集合却复用旧片），所以保留可区分的占位。
+    assetSetVersions: Array.from(
+      new Set(
+        templateIds.map(
+          (templateId) => BLENDER_TEMPLATES_BY_ID.get(templateId)?.assetSetVersion ?? `unknown:${templateId}`,
+        ),
+      ),
+    ).sort(),
+    templateIds,
     quality,
     engine: input.engine || resolveBlenderRenderEngine(process.env.BLENDER_RENDER_ENGINE) || preset.engine,
     samples: input.samples ?? resolveBlenderSamples(quality),
@@ -765,5 +758,7 @@ export function blenderCacheSeed(input: {
       Math.max(1, Math.round(Number(process.env.BLENDER_MAX_SCENES || 2) || 2)),
     // worker 版本由部署写入；取不到时记为 unset，显式提示缓存不会自动随二进制升级失效。
     workerVersion: input.workerVersion || process.env.BLENDER_WORKER_VERSION || 'unset',
+    // 同理：换 Blender 版本会改变像素（引擎 id、采样器、色彩管理都可能变），必须进缓存键。
+    blenderVersion: input.blenderVersion || process.env.BLENDER_WORKER_BLENDER_VERSION || 'unset',
   };
 }

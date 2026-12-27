@@ -521,7 +521,7 @@ describe('LessonVideoQueueService', () => {
     const retried = await service.retryTask(36, 2);
 
     expect(contentRepo.findOne).toHaveBeenCalledWith({ where: { id: 77 } });
-    expect(cacheKey).toHaveBeenCalledWith(content, payload);
+    expect(cacheKey).toHaveBeenCalledWith(content, payload, 'auto');
     expect(retried).toMatchObject({
       status: 'pending',
       cacheKey: 'fresh-cache',
@@ -914,7 +914,7 @@ describe('LessonVideoQueueService', () => {
       fixture.templateId,
     );
     expect(retried.requestPayload.watchScene.scenes[1].visual.templateId).toBe(fixture.templateId);
-    expect(cacheKey).toHaveBeenCalledWith(content, retried.requestPayload);
+    expect(cacheKey).toHaveBeenCalledWith(content, retried.requestPayload, 'auto');
     expect(taskRepo.save).toHaveBeenCalledWith(task);
   });
 

@@ -21,6 +21,12 @@ import { extractJsonObject } from '../../agent-framework/core';
 import { stripThinking } from '../../agent-framework/core/utils/thinking-parser';
 import { resolveRemotionPublicDir } from './remotion-paths';
 import { buildPropGeometry, type PropGeometry } from './video/prop-geometry';
+import {
+  DEFAULT_VISUAL_STYLE_ID,
+  resolveVisualStyle,
+  type VisualStyleId,
+  type VisualStyleSpec,
+} from './video/visual-styles';
 
 export type GeneratedIcon = {
   /** public 相对路径，Remotion staticFile 可直接解析 */
@@ -32,6 +38,8 @@ export type GeneratedIcon = {
   license: 'generated';
   /** vision 未配置时为 undefined（只过了结构校验） */
   visionPassed?: boolean;
+  /** 生成时采用的视觉风格（缺省即默认风格） */
+  styleId: VisualStyleId;
 };
 
 export type SvgValidation = { ok: true } | { ok: false; reason: string };
@@ -288,8 +296,17 @@ export class AssetGenService {
     return Boolean(process.env.IMAGE_GEN_API_URL && process.env.IMAGE_GEN_API_KEY);
   }
 
-  cacheKey(subject: string): string {
-    return createHash('sha1').update(`subject-icon:${STYLE_VERSION}:${subject}`).digest('hex').slice(0, 16);
+  /**
+   * 缓存键：默认风格沿用改造前的公式（旧缓存继续命中）；非默认风格额外
+   * 带上风格 id 与版本——换风格必须换素材，改某个风格规格只让该风格失效。
+   */
+  cacheKey(subject: string, styleId?: string): string {
+    const style = resolveVisualStyle(styleId);
+    const seed =
+      style.id === DEFAULT_VISUAL_STYLE_ID
+        ? `subject-icon:${STYLE_VERSION}:${subject}`
+        : `subject-icon:${STYLE_VERSION}:${style.id}@${style.version}:${subject}`;
+    return createHash('sha1').update(seed).digest('hex').slice(0, 16);
   }
 
   /**
@@ -320,7 +337,7 @@ export class AssetGenService {
    */
   async generateSubjectIcon(
     subjectRaw: string,
-    opts: { svgOnly?: boolean; signal?: AbortSignal; cacheOnly?: boolean } = {},
+    opts: { svgOnly?: boolean; signal?: AbortSignal; cacheOnly?: boolean; styleId?: string } = {},
   ): Promise<GeneratedIcon | null> {
     opts.signal?.throwIfAborted();
     const subject = String(subjectRaw || '').trim().slice(0, 12);
@@ -330,8 +347,9 @@ export class AssetGenService {
       return null;
     }
 
-    const key = this.cacheKey(subject);
-    const cached = await this.readCache(key, subject, opts.svgOnly, opts.signal);
+    const style = resolveVisualStyle(opts.styleId);
+    const key = this.cacheKey(subject, style.id);
+    const cached = await this.readCache(key, subject, style, opts.svgOnly, opts.signal);
     opts.signal?.throwIfAborted();
     if (cached) return cached;
     // local 策略只读已有缓存：离线回归和本地渲染不做生成，缺什么就如实缺
@@ -348,7 +366,7 @@ export class AssetGenService {
       return result;
     }
 
-    const job = this.withSlot(() => this.generate(key, subject, opts), opts.signal);
+    const job = this.withSlot(() => this.generate(key, subject, style, opts), opts.signal);
     this.inFlight.set(flightKey, job);
     try {
       return await job;
@@ -375,12 +393,17 @@ export class AssetGenService {
   async loadSubjectSvg(
     subjectRaw: string,
     signal?: AbortSignal,
-    opts: { cacheOnly?: boolean } = {},
+    opts: { cacheOnly?: boolean; styleId?: string } = {},
   ): Promise<{ markup: string; canvas: number; box?: SvgContentBox; geometry?: PropGeometry } | null> {
     signal?.throwIfAborted();
     const subject = String(subjectRaw || '').trim().slice(0, 12);
     if (!subject) return null;
-    const icon = await this.generateSubjectIcon(subject, { svgOnly: true, signal, cacheOnly: opts.cacheOnly });
+    const icon = await this.generateSubjectIcon(subject, {
+      svgOnly: true,
+      signal,
+      cacheOnly: opts.cacheOnly,
+      styleId: opts.styleId,
+    });
     signal?.throwIfAborted();
     if (!icon || icon.layer !== 'svg') return null;
     let raw: string;
@@ -435,10 +458,11 @@ export class AssetGenService {
   private async generate(
     key: string,
     subject: string,
+    style: VisualStyleSpec,
     opts: { svgOnly?: boolean; signal?: AbortSignal } = {},
   ): Promise<GeneratedIcon | null> {
     // 层1：LLM 现画 SVG（首画 + 最多一轮带拒绝原因的重画）
-    const drawn = await this.drawAcceptedSvg(subject, opts.signal);
+    const drawn = await this.drawAcceptedSvg(subject, style, opts.signal);
     opts.signal?.throwIfAborted();
     if (drawn) {
       const saved = await this.save(
@@ -446,6 +470,7 @@ export class AssetGenService {
         subject,
         'svg',
         Buffer.from(drawn.svg, 'utf-8'),
+        style,
         drawn.visionPassed,
         opts.signal,
       );
@@ -462,13 +487,13 @@ export class AssetGenService {
     // 这一层不做重画：单次 120s、按张计费，且失败多是"提示词表达不到位"，
     // 换一句话重来一遍也未必好——不如直接让调用方回退矢量库。
     if (this.imageGenConfigured) {
-      const image = await this.generateImage(subject, opts.signal);
+      const image = await this.generateImage(subject, style, opts.signal);
       opts.signal?.throwIfAborted();
       if (image) {
-        const verdict = await this.visionAccept(image, subject, opts.signal);
+        const verdict = await this.visionAccept(image, subject, style, opts.signal);
         opts.signal?.throwIfAborted();
         if (verdict.pass) {
-          const saved = await this.save(key, subject, 'image', image, verdict.passed, opts.signal);
+          const saved = await this.save(key, subject, 'image', image, style, verdict.passed, opts.signal);
           opts.signal?.throwIfAborted();
           if (saved) return saved;
         } else {
@@ -496,18 +521,19 @@ export class AssetGenService {
    */
   private async drawAcceptedSvg(
     subject: string,
+    style: VisualStyleSpec,
     signal?: AbortSignal,
   ): Promise<{ svg: string; visionPassed?: boolean } | null> {
     signal?.throwIfAborted();
     let feedback: DrawFeedback | undefined;
     for (let round = 1; round <= MAX_DRAW_ROUNDS; round += 1) {
-      const attempt = await this.drawSvgOnce(subject, feedback, signal);
+      const attempt = await this.drawSvgOnce(subject, style, feedback, signal);
       signal?.throwIfAborted();
       if (attempt.ok) {
         const svg = attempt.svg || '';
         const png = svg ? this.rasterize(svg) : null;
         if (png) {
-          const verdict = await this.visionAccept(png, subject, signal);
+          const verdict = await this.visionAccept(png, subject, style, signal);
           signal?.throwIfAborted();
           if (verdict.pass) return { svg, visionPassed: verdict.passed };
           // 画面被拒时把它自己画的整段回灌——光说"不像水桶"，它会照着原样再画一遍
@@ -542,13 +568,18 @@ export class AssetGenService {
   }
 
   /** 单次绘制：组装提示词 → 调模型 → 抽 SVG → 结构校验。不碰缓存与落盘。 */
-  private async drawSvgOnce(subject: string, feedback?: DrawFeedback, signal?: AbortSignal): Promise<DrawAttempt> {
+  private async drawSvgOnce(
+    subject: string,
+    style: VisualStyleSpec,
+    feedback?: DrawFeedback,
+    signal?: AbortSignal,
+  ): Promise<DrawAttempt> {
     signal?.throwIfAborted();
     const prompt = [
-      `为「${subject}」画一个单独的扁平矢量儿童插画图标。`,
+      style.svgIntro(subject),
       '要求：',
       `- 只输出一个 <svg>，viewBox="0 0 ${ICON_CANVAS} ${ICON_CANVAS}"，不要输出任何其他文字`,
-      '- 扁平儿童插画风格：粗深色轮廓、圆润造型、纯色填充，颜色 ≤ 6 种',
+      `- ${style.svgStyleLine}`,
       `- 主体居中、占画面 60%~85%，一眼能认出是「${subject}」`,
       '- 背景透明（不要画背景矩形）',
       '- 禁止：文字/字母/数字、渐变、滤镜、阴影、外部引用（image/use/href）、脚本、动画',
@@ -655,7 +686,11 @@ export class AssetGenService {
     return this.renderSvg(svg)?.png || null;
   }
 
-  private async generateImage(subject: string, signal?: AbortSignal): Promise<Buffer | null> {
+  private async generateImage(
+    subject: string,
+    style: VisualStyleSpec,
+    signal?: AbortSignal,
+  ): Promise<Buffer | null> {
     signal?.throwIfAborted();
     const endpoint = String(process.env.IMAGE_GEN_API_URL);
     const model = process.env.IMAGE_GEN_MODEL || 'gpt-image-1';
@@ -667,8 +702,8 @@ export class AssetGenService {
     const transparent =
       isGptImage && String(process.env.IMAGE_GEN_TRANSPARENT ?? 'on').toLowerCase() !== 'off';
     const prompt =
-      `Flat vector children's illustration of ${subject}, for a preschool educational video. ` +
-      'Simple rounded shapes, bold dark outlines, solid bright colors (max 6), single centered subject ' +
+      `${style.imageIntro(subject)} ` +
+      `${style.imageStyleLine} ` +
       (transparent ? 'with a fully transparent background. ' : 'on a pure white background. ') +
       'No text, no letters, no numbers, no watermark, no border.';
     const controller = new AbortController();
@@ -730,6 +765,7 @@ export class AssetGenService {
   private async visionAccept(
     png: Buffer,
     subject: string,
+    style: VisualStyleSpec,
     signal?: AbortSignal,
   ): Promise<{ pass: boolean; passed?: boolean; reason: string }> {
     signal?.throwIfAborted();
@@ -743,7 +779,7 @@ export class AssetGenService {
               role: 'system',
               content: [
                 '你是儿童教学素材验收员。输入一张图标和它应该表现的主体。',
-                '判定四条：1) 主体在场且可辨认；2) 扁平矢量儿童插画风格（不是照片/3D）；',
+                `判定四条：1) 主体在场且可辨认；2) ${style.visionStyleRule}；`,
                 '3) 无文字/字母/数字/水印/乱码；4) 单一主体、背景干净。',
                 '只输出严格 JSON：{"pass":true|false,"reason":"一句话"}',
               ].join('\n'),
@@ -788,6 +824,7 @@ export class AssetGenService {
     subject: string,
     layer: 'svg' | 'image',
     data: Buffer,
+    style: VisualStyleSpec,
     visionPassed?: boolean,
     signal?: AbortSignal,
   ): Promise<GeneratedIcon | null> {
@@ -813,11 +850,22 @@ export class AssetGenService {
         subject,
         layer,
         visionPassed,
+        styleId: style.id,
+        styleVersion: style.version,
       });
       this.logger.log(
-        `[AssetGen] "${subject}" generated via layer${layer === 'svg' ? 1 : 2} → ${staticPath} (vision=${visionPassed ?? 'n/a'})`,
+        `[AssetGen] "${subject}" generated via layer${layer === 'svg' ? 1 : 2} → ${staticPath} (vision=${visionPassed ?? 'n/a'} style=${style.id})`,
       );
-      return { staticPath, filePath, subject, layer, provider: 'generated', license: 'generated', visionPassed };
+      return {
+        staticPath,
+        filePath,
+        subject,
+        layer,
+        provider: 'generated',
+        license: 'generated',
+        visionPassed,
+        styleId: style.id,
+      };
     } catch (error: any) {
       signal?.throwIfAborted();
       this.logger.warn(`[AssetGen] "${subject}" save failed: ${error?.message || 'unknown'}`);
@@ -828,6 +876,7 @@ export class AssetGenService {
   private async readCache(
     key: string,
     subject: string,
+    style: VisualStyleSpec,
     svgOnly = false,
     signal?: AbortSignal,
   ): Promise<GeneratedIcon | null> {
@@ -846,6 +895,7 @@ export class AssetGenService {
           layer,
           provider: 'generated',
           license: 'generated',
+          styleId: style.id,
         };
       } catch {
         signal?.throwIfAborted();

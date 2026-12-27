@@ -255,11 +255,24 @@ export function repairSceneSubjectCoverage(
         if (Array.isArray(nextPerformance?.actions)) {
           nextPerformance = {
             ...nextPerformance,
-            actions: nextPerformance.actions.map((action: any) =>
-              action?.propId !== undefined
-                ? { ...action, propId: remapPropId(action.propId) }
-                : action,
-            ),
+            actions: nextPerformance.actions.map((action: any) => {
+              const propId = action?.propId;
+              const action3dPropId = action?.action3d?.propId;
+              if (propId === undefined && action3dPropId === undefined) return action;
+              return {
+                ...action,
+                ...(propId !== undefined ? { propId: remapPropId(propId) } : {}),
+                // 动作自己声明的三维道具引用指向的是同一个被升级的道具
+                ...(action3dPropId !== undefined
+                  ? {
+                      action3d: {
+                        ...action.action3d,
+                        propId: remapPropId(action3dPropId),
+                      },
+                    }
+                  : {}),
+              };
+            }),
           };
         }
         if (nextInteraction?.propId !== undefined) {

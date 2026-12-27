@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "templates": [
+    {
+      "id": "bear-slide",
+      "blend": "bear-slide.blend",
+      "assetSetVersion": "bear-v1",
+      "motion": "slide",
+      "actorId": "bear",
+      "propId": "slide",
+      "camera": "wide",
+      "defaultDurationFrames": 90,
+      "partGroups": ["bear"],
+      "params": {
+        "start": {
+          "type": "vec3",
+          "default": [0.66, 2.6, 0.0],
+          "min": [-2.0, 0.2, -0.5],
+          "max": [6.0, 3.5, 0.5]
+        },
+        "end": {
+          "type": "vec3",
+          "default": [4.26, 0.3, 0.0],
+          "min": [-2.0, 0.2, -0.5],
+          "max": [6.0, 3.5, 0.5]
+        }
+      },
+      "constraints": [
+        { "type": "minAxisDistance", "params": ["start", "end"], "axis": 0, "min": 1.0 }
+      ]
+    },
+    {
+      "id": "bear-dribble",
+      "blend": "bear-dribble.blend",
+      "assetSetVersion": "bear-v1",
+      "motion": "dribble",
+      "actorId": "bear",
+      "propId": "ball",
+      "camera": "medium",
+      "defaultDurationFrames": 96,
+      "partGroups": ["bear", "ball"],
+      "params": {
+        "bounce": {
+          "type": "object",
+          "default": { "periodFrames": 18, "height": 0.62 },
+          "fields": {
+            "periodFrames": { "type": "integer", "min": 6, "max": 48 },
+            "height": { "type": "number", "min": 0.2, "max": 1.0 }
+          }
+        },
+        "ballRestY": { "type": "number", "default": 0.27, "min": 0.1, "max": 0.45 }
+      },
+      "constraints": []
+    },
+    {
+      "id": "plant-growth",
+      "blend": "plant-growth.blend",
+      "assetSetVersion": "plant-v1",
+      "motion": "grow",
+      "actorId": "plant",
+      "propId": "pot",
+      "camera": "medium",
+      "defaultDurationFrames": 120,
+      "partGroups": ["plant"],
+      "params": {
+        "bloom": { "type": "boolean", "default": true }
+      },
+      "constraints": []
+    },
+    {
+      "id": "magnet-attract",
+      "blend": "magnet-attract.blend",
+      "assetSetVersion": "magnet-v1",
+      "motion": "attract",
+      "actorId": "magnet",
+      "propId": "magnet",
+      "camera": "medium",
+      "defaultDurationFrames": 96,
+      "partGroups": ["magnet"],
+      "params": {
+        "objects": { "type": "integer", "default": 2, "min": 1, "max": 3 },
+        "distance": { "type": "number", "default": 1.6, "min": 0.8, "max": 2.5 },
+        "staggerFrames": { "type": "integer", "default": 12, "min": 0, "max": 30 }
+      },
+      "constraints": []
+    },
+    {
+      "id": "water-cycle",
+      "blend": "water-cycle.blend",
+      "assetSetVersion": "water-v1",
+      "motion": "cycle",
+      "actorId": "water",
+      "propId": "water",
+      "camera": "wide",
+      "defaultDurationFrames": 240,
+      "partGroups": ["water"],
+      "params": {
+        "drops": { "type": "integer", "default": 6, "min": 1, "max": 8 },
+        "rain": { "type": "integer", "default": 8, "min": 1, "max": 12 }
+      },
+      "constraints": []
+    }
+  ]
+}

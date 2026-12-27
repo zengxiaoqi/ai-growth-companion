@@ -4,11 +4,20 @@ This module is deliberately free of `bpy` so it can run with a plain Python 3
 interpreter. The worker uses it to reject a job before Blender is started; the
 same rules are enforced again inside Blender (`render_scene.py`) because the
 worker must not assume its own validator is the only line of defence.
+
+`registry.json` is the single source of truth for templates, their action
+contract and their parameter ranges. The worker (`worker/registry.ts`) and the
+backend (`blender-job.ts`, checked against this file by
+`blender-registry.spec.ts`) derive from the same data, so a new template is one
+declaration instead of one edit per layer.
 """
 
 from __future__ import annotations
 
+import copy
+import json
 import math
+import os
 import re
 from typing import Any
 
@@ -18,6 +27,7 @@ FRAME_PATTERN = "frame-%04d.png"
 FPS = 30
 MAX_DURATION_FRAMES = 240
 MIN_DURATION_FRAMES = 24
+MAX_SCENE_ID_LENGTH = 120
 
 JOB_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 
@@ -27,52 +37,80 @@ QUALITY_PRESETS = {
     "hero": {"samples": 96},
 }
 
-TEMPLATES = {
-    "bear-slide": {
-        "assetSetVersion": "bear-v1",
-        "blend": "bear-slide.blend",
-        "action": {
-            "kind": "slide",
-            "actorId": "bear",
-            "propId": "slide",
-            "defaultStart": [0.66, 2.6, 0.0],
-            "defaultEnd": [4.26, 0.3, 0.0],
-        },
-        "camera": "wide",
-    },
-    "bear-dribble": {
-        "assetSetVersion": "bear-v1",
-        "blend": "bear-dribble.blend",
-        "action": {
-            "kind": "dribble",
-            "actorId": "bear",
-            "propId": "ball",
-            "defaultBounce": {"periodFrames": 18, "height": 0.62},
-            "defaultBallRestY": 0.27,
-        },
-        "camera": "medium",
-    },
-    "plant-growth": {
-        "assetSetVersion": "plant-v1",
-        "blend": "plant-growth.blend",
-        "action": {
-            "kind": "grow",
-            "actorId": "plant",
-            "propId": "pot",
-            "defaultBloom": True,
-        },
-        "camera": "medium",
-    },
-}
-
 TOP_KEYS = {"schemaVersion", "jobId", "sceneId", "templateId", "assetSetVersion", "action", "output", "render"}
 ACTION_KEYS = {"kind", "actorId", "propId", "startFrame", "endFrame", "params"}
 OUTPUT_KEYS = {"width", "height", "fps", "durationFrames", "format", "bitDepth", "framePattern", "colorSpace"}
 RENDER_KEYS = {"quality", "engine", "seed", "samples"}
-SLIDE_PARAM_KEYS = {"start", "end"}
-DRIBBLE_PARAM_KEYS = {"bounce", "ballRestY"}
-GROW_PARAM_KEYS = {"bloom"}
-BOUNCE_KEYS = {"periodFrames", "height"}
+
+PARAM_TYPES = {"vec3", "number", "integer", "boolean", "object"}
+CONSTRAINT_TYPES = {"minAxisDistance"}
+TEMPLATE_KEYS = (
+    "id",
+    "blend",
+    "assetSetVersion",
+    "motion",
+    "actorId",
+    "propId",
+    "camera",
+    "defaultDurationFrames",
+    "partGroups",
+    "params",
+    "constraints",
+)
+
+REGISTRY_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "registry.json")
+
+
+def _check_param_spec(spec: Any, where: str) -> None:
+    if not isinstance(spec, dict) or spec.get("type") not in PARAM_TYPES:
+        raise RuntimeError(f"registry {where} must declare one of: {', '.join(sorted(PARAM_TYPES))}")
+    kind = spec["type"]
+    if kind == "object":
+        fields = spec.get("fields")
+        if not isinstance(fields, dict) or not fields:
+            raise RuntimeError(f"registry {where} must declare non-empty fields")
+        for name, field_spec in fields.items():
+            _check_param_spec(field_spec, f"{where}.{name}")
+        return
+    if kind == "boolean":
+        return
+    if kind == "vec3":
+        for key in ("min", "max"):
+            bounds = spec.get(key)
+            if not (isinstance(bounds, list) and len(bounds) == 3):
+                raise RuntimeError(f"registry {where}.{key} must be an array of 3 numbers")
+        return
+    for key in ("min", "max"):
+        if not _is_number(spec.get(key)):
+            raise RuntimeError(f"registry {where}.{key} must be a finite number")
+
+
+def _load_registry() -> dict:
+    with open(REGISTRY_PATH, "r", encoding="utf-8") as handle:
+        registry = json.load(handle)
+    templates = registry.get("templates") if isinstance(registry, dict) else None
+    if not isinstance(templates, list) or not templates:
+        raise RuntimeError("registry.json must declare a non-empty templates list")
+    seen: set[str] = set()
+    for template in templates:
+        if not isinstance(template, dict):
+            raise RuntimeError("registry.json templates must be objects")
+        for key in TEMPLATE_KEYS:
+            if key not in template:
+                raise RuntimeError(f"registry template {template.get('id')!r} is missing {key}")
+        if template["id"] in seen:
+            raise RuntimeError(f"registry declares template {template['id']!r} twice")
+        seen.add(template["id"])
+        if not isinstance(template["params"], dict):
+            raise RuntimeError(f"registry template {template['id']!r} params must be an object")
+        for name, spec in template["params"].items():
+            _check_param_spec(spec, f"{template['id']}.{name}")
+        for constraint in template["constraints"]:
+            if not isinstance(constraint, dict) or constraint.get("type") not in CONSTRAINT_TYPES:
+                raise RuntimeError(
+                    f"registry template {template['id']!r} declares an unknown constraint: {constraint!r}"
+                )
+    return registry
 
 
 def _is_number(value: Any) -> bool:
@@ -102,31 +140,116 @@ def _check_keys(obj: Any, allowed: set[str], name: str, errors: list[str]) -> No
         errors.append(f"{name} has unknown field(s): {', '.join(unknown)}")
 
 
+REGISTRY = _load_registry()
+TEMPLATES = {template["id"]: template for template in REGISTRY["templates"]}
+
+
+def _validate_param(spec: dict, value: Any, path: str, errors: list[str]) -> None:
+    kind = spec["type"]
+    if kind == "vec3":
+        vec = _vec3(value, path, errors)
+        if vec is None:
+            return
+        for axis in range(3):
+            low = float(spec["min"][axis])
+            high = float(spec["max"][axis])
+            if not (low <= vec[axis] <= high):
+                errors.append(f"{path}[{axis}] must be within [{low}, {high}]")
+        return
+    if kind == "number":
+        if not _is_number(value):
+            errors.append(f"{path} must be a finite number")
+            return
+        low = float(spec["min"])
+        high = float(spec["max"])
+        if not (low <= float(value) <= high):
+            errors.append(f"{path} must be within [{low}, {high}]")
+        return
+    if kind == "integer":
+        low = int(spec["min"])
+        high = int(spec["max"])
+        if not _is_int(value):
+            errors.append(f"{path} must be an integer within [{low}, {high}]")
+            return
+        if not (low <= value <= high):
+            errors.append(f"{path} must be an integer within [{low}, {high}]")
+        return
+    if kind == "boolean":
+        if not isinstance(value, bool):
+            errors.append(f"{path} must be a boolean")
+        return
+    if kind == "object":
+        if not isinstance(value, dict):
+            errors.append(f"{path} must be an object")
+            return
+        _check_keys(value, set(spec["fields"]), path, errors)
+        for name, field_spec in spec["fields"].items():
+            field_path = f"{path}.{name}"
+            if name not in value:
+                errors.append(f"{field_path} is required")
+            else:
+                _validate_param(field_spec, value[name], field_path, errors)
+        return
+    raise RuntimeError(f"unknown param type: {kind}")
+
+
+def _default_params(template: dict) -> dict:
+    return {
+        name: copy.deepcopy(spec["default"])
+        for name, spec in template["params"].items()
+        if "default" in spec
+    }
+
+
+def resolve_params(template: dict, params: Any) -> dict:
+    """Template defaults with the job's overrides applied on top."""
+    resolved = _default_params(template)
+    if isinstance(params, dict):
+        for name, value in params.items():
+            if name in template["params"]:
+                resolved[name] = copy.deepcopy(value)
+    return resolved
+
+
+def _validate_constraints(template: dict, params: dict, errors: list[str]) -> None:
+    for constraint in template["constraints"]:
+        if constraint["type"] != "minAxisDistance":
+            raise RuntimeError(f"unknown constraint type: {constraint['type']}")
+        left_name, right_name = constraint["params"]
+        axis = int(constraint["axis"])
+        minimum = float(constraint["min"])
+        left = params.get(left_name)
+        right = params.get(right_name)
+        if (
+            isinstance(left, (list, tuple))
+            and isinstance(right, (list, tuple))
+            and len(left) > axis
+            and len(right) > axis
+            and _is_number(left[axis])
+            and _is_number(right[axis])
+            and abs(float(right[axis]) - float(left[axis])) < minimum
+        ):
+            errors.append(
+                f"action.params.{left_name}/{right_name} must be at least {minimum} apart on axis {axis}"
+            )
+
+
 def default_action(template_id: str, start_frame: int, end_frame: int) -> dict:
     template = TEMPLATES[template_id]
-    spec = template["action"]
-    if spec["kind"] == "slide":
-        params = {"start": list(spec["defaultStart"]), "end": list(spec["defaultEnd"])}
-    elif spec["kind"] == "dribble":
-        params = {"bounce": dict(spec["defaultBounce"]), "ballRestY": spec["defaultBallRestY"]}
-    else:
-        params = {"bloom": spec["defaultBloom"]}
     return {
-        "kind": spec["kind"],
-        "actorId": spec["actorId"],
-        "propId": spec["propId"],
+        "kind": template["motion"],
+        "actorId": template["actorId"],
+        "propId": template["propId"],
         "startFrame": start_frame,
         "endFrame": end_frame,
-        "params": params,
+        "params": _default_params(template),
     }
 
 
 def default_job(template_id: str, job_id: str, quality: str = "draft", duration_frames: int | None = None) -> dict:
     """Fixture helper used by tests and the sample render script."""
     template = TEMPLATES[template_id]
-    duration = duration_frames or (
-        90 if template_id == "bear-slide" else 120 if template_id == "plant-growth" else 96
-    )
+    duration = duration_frames or int(template["defaultDurationFrames"])
     width, height = (1280, 720) if quality == "draft" else (1920, 1080)
     return {
         "schemaVersion": SCHEMA_VERSION,
@@ -165,8 +288,11 @@ def validate_job(job: Any) -> list[str]:
     job_id = job.get("jobId")
     if not isinstance(job_id, str) or not JOB_ID_RE.match(job_id):
         errors.append("jobId must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
-    if not isinstance(job.get("sceneId"), str) or not job["sceneId"].strip():
+    scene_id = job.get("sceneId")
+    if not isinstance(scene_id, str) or not scene_id:
         errors.append("sceneId must be a non-empty string")
+    elif len(scene_id) > MAX_SCENE_ID_LENGTH:
+        errors.append(f"sceneId must be at most {MAX_SCENE_ID_LENGTH} characters")
 
     template_id = job.get("templateId")
     template = TEMPLATES.get(template_id) if isinstance(template_id, str) else None
@@ -179,13 +305,12 @@ def validate_job(job: Any) -> list[str]:
     action = job.get("action")
     _check_keys(action, ACTION_KEYS, "action", errors)
     if isinstance(action, dict):
-        spec = template["action"]
-        if action.get("kind") != spec["kind"]:
-            errors.append(f"action.kind must be {spec['kind']} for {template_id}")
-        if action.get("actorId") != spec["actorId"]:
-            errors.append(f"action.actorId must be {spec['actorId']}")
-        if action.get("propId") != spec["propId"]:
-            errors.append(f"action.propId must be {spec['propId']}")
+        if action.get("kind") != template["motion"]:
+            errors.append(f"action.kind must be {template['motion']} for {template_id}")
+        if action.get("actorId") != template["actorId"]:
+            errors.append(f"action.actorId must be {template['actorId']} for {template_id}")
+        if action.get("propId") != template["propId"]:
+            errors.append(f"action.propId must be {template['propId']} for {template_id}")
         start_frame = action.get("startFrame")
         end_frame = action.get("endFrame")
         if not _is_int(start_frame) or start_frame < 1:
@@ -195,56 +320,16 @@ def validate_job(job: Any) -> list[str]:
         if _is_int(start_frame) and _is_int(end_frame) and end_frame <= start_frame:
             errors.append("action.endFrame must be greater than action.startFrame")
         params = action.get("params", {})
-        param_keys = (
-            SLIDE_PARAM_KEYS
-            if spec["kind"] == "slide"
-            else DRIBBLE_PARAM_KEYS
-            if spec["kind"] == "dribble"
-            else GROW_PARAM_KEYS
-        )
-        _check_keys(params, param_keys, "action.params", errors)
+        _check_keys(params, set(template["params"]), "action.params", errors)
         if isinstance(params, dict):
-            if spec["kind"] == "slide":
-                for key in ("start", "end"):
-                    if key in params:
-                        vec = _vec3(params[key], f"action.params.{key}", errors)
-                        if vec is not None:
-                            if not (-2.0 <= vec[0] <= 6.0):
-                                errors.append(f"action.params.{key}[0] must be within [-2, 6]")
-                            if not (0.2 <= vec[1] <= 3.5):
-                                errors.append(f"action.params.{key}[1] must be within [0.2, 3.5]")
-                            if not (-0.5 <= vec[2] <= 0.5):
-                                errors.append(f"action.params.{key}[2] must be within [-0.5, 0.5]")
-                start = params.get("start", spec["defaultStart"])
-                end = params.get("end", spec["defaultEnd"])
-                if (
-                    isinstance(start, (list, tuple))
-                    and isinstance(end, (list, tuple))
-                    and len(start) == 3
-                    and len(end) == 3
-                    and _is_number(start[0])
-                    and _is_number(end[0])
-                    and abs(float(end[0]) - float(start[0])) < 1.0
-                ):
-                    errors.append("slide start/end must be at least 1 world unit apart horizontally")
-            elif spec["kind"] == "dribble":
-                if "bounce" in params:
-                    bounce = params["bounce"]
-                    _check_keys(bounce, BOUNCE_KEYS, "action.params.bounce", errors)
-                    if isinstance(bounce, dict):
-                        period = bounce.get("periodFrames")
-                        if not _is_int(period) or not (6 <= period <= 48):
-                            errors.append("action.params.bounce.periodFrames must be an integer within [6, 48]")
-                        height = bounce.get("height")
-                        if not _is_number(height) or not (0.2 <= float(height) <= 1.0):
-                            errors.append("action.params.bounce.height must be within [0.2, 1.0]")
-                if "ballRestY" in params:
-                    rest = params["ballRestY"]
-                    if not _is_number(rest) or not (0.1 <= float(rest) <= 0.45):
-                        errors.append("action.params.ballRestY must be within [0.1, 0.45]")
-            else:
-                if "bloom" in params and not isinstance(params["bloom"], bool):
-                    errors.append("action.params.bloom must be a boolean")
+            for name, spec in template["params"].items():
+                path = f"action.params.{name}"
+                if name not in params:
+                    if "default" not in spec:
+                        errors.append(f"{path} is required")
+                    continue
+                _validate_param(spec, params[name], path, errors)
+            _validate_constraints(template, resolve_params(template, params), errors)
 
     output = job.get("output")
     _check_keys(output, OUTPUT_KEYS, "output", errors)
@@ -303,19 +388,10 @@ def validate_job(job: Any) -> list[str]:
 
 def resolve_action(template_id: str, action: dict) -> dict:
     """Merge job overrides with template defaults."""
-    spec = TEMPLATES[template_id]["action"]
-    params = dict(action.get("params") or {})
-    if spec["kind"] == "slide":
-        params.setdefault("start", list(spec["defaultStart"]))
-        params.setdefault("end", list(spec["defaultEnd"]))
-    elif spec["kind"] == "dribble":
-        params.setdefault("bounce", dict(spec["defaultBounce"]))
-        params.setdefault("ballRestY", spec["defaultBallRestY"])
-    else:
-        params.setdefault("bloom", spec["defaultBloom"])
+    template = TEMPLATES[template_id]
     return {
-        "kind": spec["kind"],
+        "kind": template["motion"],
         "startFrame": int(action["startFrame"]),
         "endFrame": int(action["endFrame"]),
-        "params": params,
+        "params": resolve_params(template, action.get("params")),
     }

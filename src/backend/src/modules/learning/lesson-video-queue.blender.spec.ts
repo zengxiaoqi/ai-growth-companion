@@ -1,4 +1,5 @@
 import { LessonVideoQueueService } from './lesson-video-queue.service';
+import { ensureTeachingWhiteboards } from './teaching-whiteboard';
 import { BlenderEligibilityPlanner } from './video/blender-eligibility';
 import { VideoBudget, VideoStageError } from './video-reliability';
 import type { VideoGenerationTask } from '../../database/entities/video-generation-task.entity';
@@ -212,6 +213,57 @@ describe('LessonVideoQueueService blender failure semantics', () => {
     expect(plan.blenderScenes[0].templateId).toBe('plant-growth');
   });
 
+  it('keeps a performance-declared action3d scene out of the whiteboard rebuild', () => {
+    const service = makeService();
+    delete (service as any).ensureWhiteboardPayload;
+    const action3d = { motion: 'attract', actorId: 'magnet', propId: 'magnet' };
+    const scene = (narration: string) => ({
+      title: '磁铁吸铁',
+      narration,
+      visual: { templateId: 'science.whiteboard-process' },
+      performance: {
+        actors: [{ id: 'magnet', label: '磁铁', role: 'helper' }],
+        actions: [{ verb: 'attract', action3d }],
+      },
+    });
+    const payload = (withDeclaration: boolean) => ({
+      topic: '磁铁',
+      domain: 'art',
+      __storyboard: { scenes: [withDeclaration ? scene('磁铁把铁钉吸了过来。') : { ...scene('磁铁把铁钉吸了过来。'), performance: undefined }] },
+      visualStory: { scenes: [{ ...scene('白板讲解：磁铁能吸铁。'), performance: undefined }] },
+    });
+
+    const declared = (service as any).ensureWhiteboardPayload(payload(true));
+    expect(declared.__storyboard.scenes[0].narration).toBe('磁铁把铁钉吸了过来。');
+    expect(declared.__storyboard.scenes[0].performance.actions[0].action3d).toEqual(action3d);
+
+    const control = (service as any).ensureWhiteboardPayload(payload(false));
+    expect(control.__storyboard.scenes[0].narration).toBe('白板讲解：磁铁能吸铁。');
+  });
+
+  it('leaves a science pack alone when a scene declares action3d on a performance action', () => {
+    const pack = {
+      topic: '磁铁',
+      domain: 'science',
+      visualStory: {
+        scenes: [
+          {
+            title: '磁铁吸铁',
+            narration: '磁铁把铁钉吸了过来。',
+            performance: {
+              actors: [{ id: 'magnet', label: '磁铁', role: 'helper' }],
+              actions: [{ verb: 'attract', action3d: { motion: 'attract', actorId: 'magnet' } }],
+            },
+          },
+        ],
+      },
+      videoLesson: { shots: [{ shot: '磁铁吸铁', narration: '磁铁把铁钉吸了过来。' }] },
+    };
+
+    expect(ensureTeachingWhiteboards(pack)).toBe(pack);
+    expect(ensureTeachingWhiteboards({ ...pack, domain: 'art', topic: '分享' })).not.toBe(pack);
+  });
+
   it('records the actual renderer source of every composed scene', () => {
     const service = makeService();
     const plan = new BlenderEligibilityPlanner().plan({
@@ -260,6 +312,35 @@ describe('LessonVideoQueueService blender failure semantics', () => {
       source: 'remotion',
       durationFrames: 90,
     });
+  });
+
+  it('reads blender template ids from both declaration surfaces', () => {
+    const service = makeService();
+    const fromInteraction = (service as any).blenderCacheTemplateIds({
+      __storyboard: { scenes: [{ id: 's1', interaction: { action3d: { motion: 'attract' } } }] },
+    });
+    const fromPerformance = (service as any).blenderCacheTemplateIds({
+      __storyboard: {
+        scenes: [
+          {
+            id: 's1',
+            performance: {
+              actors: [{ id: 'magnet', label: '磁铁', role: 'helper' }],
+              actions: [{ verb: 'attract', action3d: { motion: 'attract' } }],
+            },
+          },
+        ],
+      },
+    });
+    const unknown = (service as any).blenderCacheTemplateIds({
+      __storyboard: {
+        scenes: [{ id: 's1', performance: { actions: [{ verb: 'jump', action3d: { motion: 'jump' } }] } }],
+      },
+    });
+
+    expect(fromInteraction).toEqual(['magnet-attract']);
+    expect(fromPerformance).toEqual(['magnet-attract']);
+    expect(unknown).toEqual(['unknown-motion:jump']);
   });
 
   it('adds blender dimensions only to blender cache keys', async () => {

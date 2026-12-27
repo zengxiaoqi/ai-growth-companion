@@ -13,8 +13,8 @@ import math
 import bpy
 from mathutils import Vector
 
-from motion import dribble_pose, plant_growth_pose, slide_pose
-from stage import PLANT, SPEC, rotate_z_three, to_blender
+from motion import attract_pose, dribble_pose, plant_growth_pose, slide_pose, water_cycle_pose
+from stage import MAGNET, PLANT, SPEC, WATER, rotate_z_three, to_blender
 
 
 def _world_three(root, rot_z, local):
@@ -183,11 +183,26 @@ def _keyframe(obj, frame, scale=True):
         obj.keyframe_insert("scale", frame=frame)
 
 
-def _linearize(obj):
-    action = obj.animation_data.action if obj.animation_data else None
+def _iter_fcurves(obj):
+    """F-curves of the object's active action across the 4.2 → 5.x layered-action break."""
+    data = obj.animation_data
+    action = data.action if data else None
     if not action:
-        return
-    for fcurve in action.fcurves:
+        return []
+    legacy = getattr(action, "fcurves", None)
+    if legacy is not None:
+        return list(legacy)
+    from bpy_extras import anim_utils
+
+    slot = getattr(data, "action_slot", None)
+    channelbag = anim_utils.action_get_channelbag_for_slot(action, slot) if slot is not None else None
+    if channelbag is None:
+        raise RuntimeError(f"cannot reach f-curves of {obj.name}: action has no channelbag for its slot")
+    return list(channelbag.fcurves)
+
+
+def _linearize(obj):
+    for fcurve in _iter_fcurves(obj):
         for point in fcurve.keyframe_points:
             point.interpolation = "LINEAR"
 
@@ -221,50 +236,153 @@ def clear_animation(objects):
         obj.animation_data_clear()
 
 
-def bake_action(scene, template_id, parts, action):
-    start = int(action["startFrame"])
-    end = int(action["endFrame"])
-    duration = end - start + 1
-    params = action["params"]
-    ball_parts = parts.get("ball") or []
-
-    if template_id == "plant-growth":
-        plant_objects = _all_plant_objects(parts)
-        clear_animation(plant_objects)
-        for frame in range(start, end + 1):
-            state = plant_growth_pose(frame - start, duration, params)
-            apply_plant(parts, state)
-            for obj in plant_objects:
-                _keyframe(obj, frame)
-        for obj in plant_objects:
-            _linearize(obj)
-        scene.frame_start = start
-        scene.frame_end = end
-        scene.frame_set(start)
-        return
-
-    animated = _all_objects(parts) + list(ball_parts)
+def bake_slide(scene, parts, params, start, end, duration):
+    animated = _all_objects(parts)
     clear_animation(animated)
-
     for frame in range(start, end + 1):
-        local = frame - start
-        if template_id == "bear-slide":
-            pose = slide_pose(params["start"], params["end"], local, duration)
-            apply_pose(parts, pose)
-            for obj in _all_objects(parts):
-                _keyframe(obj, frame)
-        else:
-            sample = dribble_pose(params.get("bounce"), params.get("ballRestY", 0.27), local)
-            apply_pose(parts, sample["pose"])
-            apply_ball(ball_parts, sample["ball"], sample["squash"], sample["spin"])
-            for obj in _all_objects(parts):
-                _keyframe(obj, frame)
-            for obj in ball_parts:
-                _keyframe(obj, frame)
-
+        pose = slide_pose(params["start"], params["end"], frame - start, duration)
+        apply_pose(parts, pose)
+        for obj in animated:
+            _keyframe(obj, frame)
     for obj in animated:
         _linearize(obj)
 
+
+def bake_dribble(scene, parts, params, start, end, duration):
+    ball_parts = parts.get("ball")
+    if not ball_parts:
+        raise RuntimeError("dribble action requires the template's ball parts")
+    animated = _all_objects(parts) + list(ball_parts)
+    clear_animation(animated)
+    for frame in range(start, end + 1):
+        sample = dribble_pose(params["bounce"], params["ballRestY"], frame - start)
+        apply_pose(parts, sample["pose"])
+        apply_ball(ball_parts, sample["ball"], sample["squash"], sample["spin"])
+        for obj in animated:
+            _keyframe(obj, frame)
+    for obj in animated:
+        _linearize(obj)
+
+
+def bake_grow(scene, parts, params, start, end, duration):
+    plant_objects = _all_plant_objects(parts)
+    clear_animation(plant_objects)
+    for frame in range(start, end + 1):
+        state = plant_growth_pose(frame - start, duration, params)
+        apply_plant(parts, state)
+        for obj in plant_objects:
+            _keyframe(obj, frame)
+    for obj in plant_objects:
+        _linearize(obj)
+
+
+def _all_magnet_objects(parts):
+    return [parts[f"object{index}"] for index in range(MAGNET["object_count"])]
+
+
+def apply_attract(parts, state):
+    """Places every iron object for one frame.
+
+    The template bakes the modelling rotation and scale into the mesh, so the
+    animation only writes a position and a uniform scale.
+    """
+    for item in state["items"]:
+        obj = parts[f"object{item['index']}"]
+        scale = item["scale"]
+        obj.location = to_blender(item["position"])
+        obj.rotation_mode = "XYZ"
+        obj.rotation_euler = (0.0, 0.0, 0.0)
+        obj.scale = (scale, scale, scale)
+
+
+def bake_attract(scene, parts, params, start, end, duration):
+    animated = _all_magnet_objects(parts)
+    clear_animation(animated)
+    for frame in range(start, end + 1):
+        state = attract_pose(
+            params["objects"],
+            params["distance"],
+            params["staggerFrames"],
+            frame - start,
+            duration,
+        )
+        apply_attract(parts, state)
+        for obj in animated:
+            _keyframe(obj, frame)
+    for obj in animated:
+        _linearize(obj)
+
+
+def _all_water_objects(parts):
+    objects = [parts[f"cloud{index}"] for index in range(len(WATER["cloud_puffs"]))]
+    objects += [parts[f"evap{index}"] for index in range(WATER["evap_count"])]
+    objects += [parts[f"rain{index}"] for index in range(WATER["rain_count"])]
+    return objects
+
+
+def apply_cycle(parts, state):
+    """Places the cloud puffs and every drop for one frame.
+
+    Puffs and drops are modelled around the origin with their shape baked into
+    the mesh, so the animation only writes a position and a uniform scale.
+    """
+    cloud = state["cloud"]
+    for index, puff in enumerate(WATER["cloud_puffs"]):
+        obj = parts[f"cloud{index}"]
+        obj.location = to_blender(
+            (
+                cloud["position"][0] + puff[0] * cloud["scale"],
+                cloud["position"][1] + puff[1] * cloud["scale"],
+                cloud["position"][2],
+            )
+        )
+        obj.rotation_mode = "XYZ"
+        obj.rotation_euler = (0.0, 0.0, 0.0)
+        obj.scale = (cloud["scale"], cloud["scale"], cloud["scale"])
+
+    for kind in ("evap", "rain"):
+        for item in state[kind]:
+            obj = parts[f"{kind}{item['index']}"]
+            obj.location = to_blender(item["position"])
+            obj.rotation_mode = "XYZ"
+            obj.rotation_euler = (0.0, 0.0, 0.0)
+            obj.scale = (item["scale"], item["scale"], item["scale"])
+
+
+def bake_cycle(scene, parts, params, start, end, duration):
+    animated = _all_water_objects(parts)
+    clear_animation(animated)
+    for frame in range(start, end + 1):
+        state = water_cycle_pose(frame - start, duration, params)
+        apply_cycle(parts, state)
+        for obj in animated:
+            _keyframe(obj, frame)
+    for obj in animated:
+        _linearize(obj)
+
+
+BAKERS = {
+    "slide": bake_slide,
+    "dribble": bake_dribble,
+    "grow": bake_grow,
+    "attract": bake_attract,
+    "cycle": bake_cycle,
+}
+
+
+def bake_action(scene, template_id, parts, action):
+    """Re-bakes the action's motion sampler onto the template objects, frame by frame.
+
+    Dispatch is by action kind and nothing else: an unregistered kind is a bug in
+    the registry, not a reason to fall back to some other motion.
+    """
+    kind = action["kind"]
+    baker = BAKERS.get(kind)
+    if baker is None:
+        raise RuntimeError(f"no animation baker for action kind {kind!r} (template {template_id})")
+    start = int(action["startFrame"])
+    end = int(action["endFrame"])
+    baker(scene, parts, action["params"], start, end, end - start + 1)
     scene.frame_start = start
     scene.frame_end = end
     scene.frame_set(start)

@@ -33,6 +33,11 @@ import type {
   TimeOfDay,
 } from './stage-pure/contract-capabilities';
 import { ACTOR_INSTANCE_MAX, isEnsembleVerb } from './scene-interaction';
+import {
+  VISUAL_STYLE_IDS,
+  normalizeVisualStyleId,
+  type VisualStyleId,
+} from './visual-styles';
 
 export type SceneSetting = { timeOfDay: TimeOfDay; venue?: string };
 
@@ -46,6 +51,8 @@ export type ActionTrackContract = {
 
 export type SceneContract = {
   setting?: SceneSetting;
+  /** 视觉风格（生成素材时生效）；缺省 = 默认风格 */
+  styleId?: VisualStyleId;
   props: DeclaredProp[];
   track?: ActionTrackContract;
   /** 本幕是否声明了群像（同形象多个演员）。空/老分镜为 undefined */
@@ -175,6 +182,19 @@ export function hasRawEnsemble(rawScene: Record<string, any>): boolean {
   });
 }
 
+function normalizeStyleId(raw: unknown, problems: ContractProblem[]): VisualStyleId | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const text = textOf(raw).toLowerCase();
+  if (!text) return undefined;
+  const styleId = normalizeVisualStyleId(text);
+  if (styleId) return styleId;
+  problems.push({
+    code: 'style-invalid',
+    detail: `styleId "${text}" is not one of [${VISUAL_STYLE_IDS.join(', ')}]`,
+  });
+  return undefined;
+}
+
 export function normalizeSceneContract(rawScene: unknown): SceneContract {
   const scene = asRecord(rawScene) || {};
   const problems: ContractProblem[] = [];
@@ -182,11 +202,13 @@ export function normalizeSceneContract(rawScene: unknown): SceneContract {
   if (!setting) {
     problems.push({ code: 'setting-missing', detail: 'v2 scenes require setting.timeOfDay' });
   }
+  const styleId = normalizeStyleId(scene.styleId, problems);
   const { props, problems: propProblems } = normalizeDeclaredPropsWithProblems(scene.props);
   problems.push(...propProblems);
   const track = normalizeTrack(rawTrackOf(scene), problems);
   return {
     ...(setting ? { setting } : {}),
+    ...(styleId ? { styleId } : {}),
     props,
     ...(track ? { track } : {}),
     ...(hasRawEnsemble(scene) ? { ensemble: true } : {}),

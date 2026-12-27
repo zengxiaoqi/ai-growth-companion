@@ -8,6 +8,7 @@ import {
 } from '../../../../animations/animation-templates';
 import { checkActionTemplate } from '../../../learning/video/action-scene-dsl';
 import { SCENE_CONTRACT_PROMPT } from '../../../learning/video/scene-contract-prompt';
+import { VISUAL_STYLE_IDS } from '../../../learning/video/visual-styles';
 import {
   derivePracticeSceneDocument,
   deriveWatchSceneDocument,
@@ -482,7 +483,7 @@ ${this.outputModuleSchemaBlock(args.domain)}
   },
   "visualStory": {
     "style": "string",
-    "scenes": [{"scene":"string","imagePrompt":"string","narration":"string","onScreenText":"string","durationSec":12,"setting":{"timeOfDay":"day|dusk|night","venue":"playground|meadow|riverside|forest|classroom"},"animationTemplate":"template-id (optional, from the template list above)","templateReason":"optional narration fragment","animationParams":{},"track":{"cells":["string"],"runner":"string","quote":"string"},"props":[{"name":"水桶","place":"floor|on|in","anchor":"承载道具 id (place=on/in)","affords":"surface|container|canopy|page|@sky","heightRatio":0.22,"count":3,"parts":5,"state":{"kind":"split|open|empty|full","contents":"string"}}]}]
+    "scenes": [{"scene":"string","imagePrompt":"string","narration":"string","onScreenText":"string","durationSec":12,"setting":{"timeOfDay":"day|dusk|night","venue":"playground|meadow|riverside|forest|classroom"},"styleId":"${VISUAL_STYLE_IDS.join('|')} (optional; omit for default)","animationTemplate":"template-id (optional, from the template list above)","templateReason":"optional narration fragment","animationParams":{},"track":{"cells":["string"],"runner":"string","quote":"string"},"props":[{"name":"水桶","place":"floor|on|in","anchor":"承载道具 id (place=on/in)","affords":"surface|container|canopy|page|@sky","heightRatio":0.22,"count":3,"parts":5,"state":{"kind":"split|open|empty|full","contents":"string"}}]}]
   },
   "videoLesson": {
     "title": "string",
@@ -1186,6 +1187,7 @@ ${this.outputModuleSchemaBlock(args.domain)}
         // 契约字段原样透传：watchScene 派生时还要按同样的规则读取（方案 §3.1 #5）
         ...(s?.setting !== undefined ? { setting: s.setting } : {}),
         ...(s?.track !== undefined ? { track: s.track } : {}),
+        ...(s?.styleId !== undefined ? { styleId: s.styleId } : {}),
         ...(Array.isArray(s?.props) ? { props: s.props } : {}),
         ...this.validateAnimationTemplate(s, args),
       }))

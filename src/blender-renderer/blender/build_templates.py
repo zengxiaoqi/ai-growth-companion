@@ -15,6 +15,7 @@ import math
 import os
 import sys
 
+import bmesh
 import bpy
 from mathutils import Vector
 
@@ -25,17 +26,23 @@ from motion import dribble_bounds  # noqa: E402
 from scene_registry import TEMPLATES, default_action, default_job  # noqa: E402
 from stage import (  # noqa: E402
     LADDER,
+    MAGNET,
     PLANT,
     SLIDE,
     SPEC,
+    WATER,
     framing_for,
     ladder_rung_ys,
+    magnet_arm_center_y,
+    magnet_bounds,
+    magnet_top_y,
     plant_bounds,
     slide_bounds,
     slide_deck_angle,
     slide_ladder_x,
     slide_top_y,
     to_blender,
+    water_bounds,
 )
 
 
@@ -151,6 +158,32 @@ def add_box(name: str, center_three, size_three, rotation_z: float = 0.0, mat=No
     return obj
 
 
+def add_prism(name: str, profile_three, half_z: float, mat=None):
+    """Extrudes a three-space x/y polygon along z, for shapes a box cannot express."""
+    count = len(profile_three)
+    verts = [to_blender((x, y, half_z)) for x, y in profile_three]
+    verts += [to_blender((x, y, -half_z)) for x, y in profile_three]
+    faces = [list(range(count)), list(range(2 * count - 1, count - 1, -1))]
+    for index in range(count):
+        following = (index + 1) % count
+        faces.append([index, following, count + following, count + index])
+
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(mesh)
+    bm.free()
+
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.collection.objects.link(obj)
+    if mat:
+        mesh.materials.append(mat)
+    return obj
+
+
 def add_torus(name: str, major: float, minor: float, location, rotation=(0.0, 0.0, 0.0), mat=None):
     bpy.ops.mesh.primitive_torus_add(
         major_radius=major,
@@ -170,6 +203,29 @@ def add_torus(name: str, major: float, minor: float, location, rotation=(0.0, 0.
 
 def check(name, obj):
     assert obj is not None, name
+    return obj
+
+
+def join(active, other):
+    """Merges `other` into `active` so one object carries the whole shape."""
+    bpy.ops.object.select_all(action="DESELECT")
+    active.select_set(True)
+    other.select_set(True)
+    bpy.context.view_layer.objects.active = active
+    bpy.ops.object.join()
+    return active
+
+
+def freeze(obj):
+    """Bakes the modelling rotation and scale into the mesh.
+
+    Animated parts are placed per frame with an identity rotation, so a rest
+    rotation left on the object would be silently overwritten by the baker.
+    """
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
     return obj
 
 
@@ -362,6 +418,227 @@ def build_plant():
     return parts
 
 
+def build_magnet_set():
+    """Platform plus a horseshoe magnet whose two pole faces point at +x.
+
+    The arch sits on the left, the arms stack vertically and the coloured pole
+    tips end at `pole_x`, so a front-on camera reads the U shape, both poles and
+    every object approaching them without any part hiding another.
+    """
+    platform_mat = material("MagnetPlatform", "#a67c52", 0.85)
+    body_mat = material("MagnetBody", "#6b7684", 0.5, 0.2)
+    north_mat = material("MagnetPoleNorth", "#e04b3f", 0.5)
+    south_mat = material("MagnetPoleSouth", "#2f7fd6", 0.5)
+
+    top = MAGNET["platform_top_y"]
+    add_box(
+        "Magnet_Platform",
+        ((MAGNET["platform_min_x"] + MAGNET["platform_max_x"]) / 2, top / 2, 0.0),
+        (MAGNET["platform_max_x"] - MAGNET["platform_min_x"], top, MAGNET["platform_half_depth"] * 2),
+        0.0,
+        platform_mat,
+    )
+
+    total = magnet_top_y() - top
+    add_box(
+        "Magnet_Arch",
+        (MAGNET["arch_x"] + MAGNET["bar_thickness"] / 2, top + total / 2, 0.0),
+        (MAGNET["bar_thickness"], total, MAGNET["arm_depth"]),
+        0.0,
+        body_mat,
+    )
+
+    arm_start = MAGNET["arch_x"] + MAGNET["bar_thickness"]
+    arm_length = MAGNET["pole_x"] - MAGNET["tip_length"] - arm_start
+    for pole, pole_mat in enumerate((south_mat, north_mat)):
+        center_y = magnet_arm_center_y(pole)
+        add_box(
+            f"Magnet_Arm_{pole}",
+            (arm_start + arm_length / 2, center_y, 0.0),
+            (arm_length, MAGNET["arm_height"], MAGNET["arm_depth"]),
+            0.0,
+            body_mat,
+        )
+        add_box(
+            f"Magnet_Pole_{pole}",
+            (MAGNET["pole_x"] - MAGNET["tip_length"] / 2, center_y, 0.0),
+            (MAGNET["tip_length"], MAGNET["arm_height"], MAGNET["arm_depth"]),
+            0.0,
+            pole_mat,
+        )
+
+
+def build_magnet_objects():
+    """The three iron objects the template always ships; a job picks how many act.
+
+    Every mesh is built around the origin with its modelling rotation and scale
+    baked in, so `anim.apply_attract` only writes a position and a uniform
+    scale, and `stage.magnet_*_point` can treat the half extents as constants.
+    """
+    iron = material("MagnetIron", "#b4bec9", 0.4, 0.3)
+    half_x = MAGNET["object_half_x"]
+    half_y = MAGNET["object_half_y"]
+
+    ball = add_sphere("Magnet_Object_0", half_x[0], (0.0, 0.0, 0.0), (1, 1, 1), iron, 24, 16)
+
+    nail = add_cylinder(
+        "Magnet_Object_1",
+        MAGNET["nail_radius"],
+        half_x[1] * 2,
+        (0.0, 0.0, 0.0),
+        rotation=(0.0, math.pi / 2, 0.0),
+        mat=iron,
+        vertices=16,
+    )
+    head = add_sphere(
+        "Magnet_Object_1_Head",
+        half_y[1],
+        to_blender((half_x[1] - half_y[1] * MAGNET["nail_head_flatten"], 0.0, 0.0)),
+        (MAGNET["nail_head_flatten"], 1.0, 1.0),
+        iron,
+        16,
+        10,
+    )
+    nail = join(nail, head)
+
+    minor = MAGNET["clip_minor_radius"]
+    major = half_y[2] - minor
+    clip = add_torus("Magnet_Object_2", major, minor, (0.0, 0.0, 0.0), rotation=(math.pi / 2, 0.0, 0.0), mat=iron)
+    clip.scale = ((half_x[2] - minor) / major, 1.0, 1.0)
+
+    return {
+        "object0": freeze(ball),
+        "object1": freeze(nail),
+        "object2": freeze(clip),
+    }
+
+
+def build_water_parts():
+    """Cloud puffs and drops, all modelled around the origin.
+
+    Every mesh carries its shape (radius, rain stretch) baked in, so
+    `anim.apply_cycle` only writes a position and a uniform scale per frame.
+    """
+    cloud_mat = emission_material("WaterCloud", "#ffffff", 1.1)
+    # Deep and glossy: the drops have to read against both the sea and the pale sky.
+    drop_mat = material("WaterDrop", "#0b79d0", 0.2)
+
+    parts = {}
+    for index, puff in enumerate(WATER["cloud_puffs"]):
+        obj = add_sphere(f"Water_Cloud_{index}", puff[2], (0.0, 0.0, 0.0), (1, 1, 1), cloud_mat, 24, 14)
+        parts[f"cloud{index}"] = freeze(obj)
+    for index in range(WATER["evap_count"]):
+        obj = add_sphere(f"Water_Evap_{index}", WATER["drop_radius"], (0.0, 0.0, 0.0), (1, 1, 1), drop_mat, 16, 10)
+        parts[f"evap{index}"] = freeze(obj)
+    for index in range(WATER["rain_count"]):
+        obj = add_sphere(
+            f"Water_Rain_{index}",
+            WATER["drop_radius"],
+            (0.0, 0.0, 0.0),
+            (0.75, 0.75, WATER["rain_drop_stretch"]),
+            drop_mat,
+            16,
+            10,
+        )
+        parts[f"rain{index}"] = freeze(obj)
+    return parts
+
+
+def build_water_set():
+    """Sea to the horizon, the shore slope with the river running down it, and a hill."""
+    sea_mat = material("WaterSea", "#2f9be6", 0.25)
+    land_mat = material("WaterLand", "#7fce74", 0.95)
+    river_mat = material("WaterRiver", "#7fd4ff", 0.3)
+    hill_mat = material("WaterHill", "#5fae62", 0.95)
+
+    bpy.ops.mesh.primitive_plane_add(size=WATER["sea_size"], location=(0.0, 0.0, 0.0))
+    sea = bpy.context.object
+    sea.name = "Water_Sea"
+    sea.data.materials.append(sea_mat)
+
+    span = WATER["land_end_x"] - WATER["land_start_x"]
+    angle = math.atan2(WATER["land_top_y"], span)
+    length = math.hypot(span, WATER["land_top_y"])
+    mid_x = (WATER["land_start_x"] + WATER["land_end_x"]) / 2
+    mid_y = WATER["land_top_y"] / 2
+    normal_x = -math.sin(angle)
+    normal_y = math.cos(angle)
+
+    add_prism(
+        "Water_Land",
+        [
+            (WATER["land_start_x"] + WATER["land_base_y"] * span / WATER["land_top_y"], WATER["land_base_y"]),
+            (WATER["land_end_x"] + WATER["land_plateau"], WATER["land_base_y"]),
+            (WATER["land_end_x"] + WATER["land_plateau"], WATER["land_top_y"]),
+            (WATER["land_end_x"], WATER["land_top_y"]),
+        ],
+        WATER["land_half_z"],
+        land_mat,
+    )
+    add_box(
+        "Water_River",
+        (
+            mid_x + normal_x * WATER["river_lift"],
+            mid_y + normal_y * WATER["river_lift"],
+            0.0,
+        ),
+        (length, WATER["river_thickness"], WATER["river_half_z"] * 2),
+        angle,
+        river_mat,
+    )
+
+    bpy.ops.mesh.primitive_cone_add(
+        vertices=40,
+        radius1=WATER["hill_radius"],
+        radius2=0.0,
+        depth=WATER["hill_height"],
+        location=(WATER["hill_x"], -WATER["hill_z"], WATER["hill_height"] / 2),
+    )
+    hill = bpy.context.object
+    hill.name = "Water_Hill"
+    shade_smooth(hill)
+    hill.data.materials.append(hill_mat)
+
+
+def build_water_environment():
+    """Sky backdrop, sun disc, world light and the same three-point rig as the other templates."""
+    bpy.ops.mesh.primitive_plane_add(size=1, location=(0.0, 9.0, 12.0), rotation=(math.pi / 2, 0, 0))
+    backdrop = bpy.context.object
+    backdrop.name = "Water_Backdrop"
+    backdrop.scale = (80, 24, 1)
+    backdrop.data.materials.append(gradient_material("WaterSky", "#e3f6ff", "#7cc8f5"))
+
+    sun_mat = emission_material("WaterSun", "#ffd35c", 2.2)
+    add_sphere(
+        "Water_Sun",
+        WATER["sun_radius"],
+        to_blender((WATER["sun_x"], WATER["sun_y"], WATER["sun_z"])),
+        (1, 1, 1),
+        sun_mat,
+        32,
+        16,
+    )
+
+    world = bpy.data.worlds.new("WaterWorld")
+    world.use_nodes = True
+    background = world.node_tree.nodes.get("Background")
+    background.inputs["Color"].default_value = srgb("#cfefff")
+    background.inputs["Strength"].default_value = 0.4
+    bpy.context.scene.world = world
+
+    add_area_light("Water_KeyLight", (-3.6, -4.4, 5.4), 4.0, 420.0, "#fff1dd")
+    add_area_light("Water_FillLight", (5.6, -3.0, 2.6), 5.0, 130.0, "#dff1ff")
+    add_area_light("Water_RimLight", (2.4, 4.6, 4.6), 3.0, 260.0, "#fff6e8")
+
+    sun_data = bpy.data.lights.new("Water_SunLight", type="SUN")
+    sun_data.energy = 2.4
+    sun_data.angle = math.radians(6)
+    sun_obj = bpy.data.objects.new("Water_SunLight", sun_data)
+    bpy.context.scene.collection.objects.link(sun_obj)
+    direction = Vector((-0.45, 0.55, -0.72))
+    sun_obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+
+
 def build_environment():
     ground_mat = material("Grass", "#7fce74", 0.95)
     bpy.ops.mesh.primitive_plane_add(size=200, location=(0, 0, 0))
@@ -471,34 +748,69 @@ def setup_render(scene):
     scene.render.threads_mode = "AUTO"
 
 
+def build_bear_slide(action, job):
+    parts = build_bear()
+    build_slide(action["params"]["start"], action["params"]["end"])
+    build_environment()
+    bounds = slide_bounds(action["params"]["start"], action["params"]["end"], 1.0)
+    return parts, bounds, SPEC["stand_hip_y"] + SPEC["head_y"] + SPEC["head_r"]
+
+
+def build_bear_dribble(action, job):
+    parts = build_bear()
+    parts["ball"] = build_ball()
+    build_environment()
+    bounds = dribble_bounds(
+        action["params"]["bounce"],
+        action["params"]["ballRestY"],
+        job["output"]["durationFrames"],
+        1.0,
+    )
+    return parts, bounds, SPEC["stand_hip_y"] + SPEC["head_y"] + SPEC["head_r"]
+
+
+def build_plant_growth(action, job):
+    parts = build_plant()
+    build_environment()
+    bounds = plant_bounds()
+    return parts, bounds, bounds["maxY"]
+
+
+def build_magnet_attract(action, job):
+    parts = build_magnet_objects()
+    build_magnet_set()
+    build_environment()
+    return parts, magnet_bounds(), magnet_top_y()
+
+
+def build_water_cycle(action, job):
+    parts = build_water_parts()
+    build_water_set()
+    build_water_environment()
+    bounds = water_bounds()
+    return parts, bounds, bounds["maxY"]
+
+
+BUILDERS = {
+    "bear-slide": build_bear_slide,
+    "bear-dribble": build_bear_dribble,
+    "plant-growth": build_plant_growth,
+    "magnet-attract": build_magnet_attract,
+    "water-cycle": build_water_cycle,
+}
+
+
 def build_template(template_id, out_dir):
+    builder = BUILDERS.get(template_id)
+    if builder is None:
+        raise SystemExit(f"no template builder for {template_id}")
     scene = reset_scene()
     spec = TEMPLATES[template_id]
     job = default_job(template_id, f"build-{template_id}", quality="standard")
     action = default_action(template_id, 1, job["output"]["durationFrames"])
-    start = action["params"].get("start")
-    end = action["params"].get("end")
+    parts, bounds, subject_height = builder(action, job)
 
-    if template_id == "plant-growth":
-        parts = build_plant()
-        build_environment()
-        bounds = plant_bounds()
-        shot = "medium"
-        subject_height = bounds["maxY"]
-    else:
-        parts = build_bear()
-        if template_id == "bear-slide":
-            build_slide(start, end)
-            bounds = slide_bounds(start, end, 1.0)
-            shot = "wide"
-        else:
-            parts["ball"] = build_ball()
-            bounds = dribble_bounds(action["params"].get("bounce"), action["params"].get("ballRestY"), job["output"]["durationFrames"], 1.0)
-            shot = "medium"
-        build_environment()
-        subject_height = 0.66 + SPEC["head_y"] + SPEC["head_r"]
-
-    framing = framing_for(bounds, subject_height, shot)
+    framing = framing_for(bounds, subject_height, spec["camera"])
     setup_camera(scene, framing)
     setup_render(scene)
 
@@ -506,6 +818,7 @@ def build_template(template_id, out_dir):
     scene.frame_end = job["output"]["durationFrames"]
     scene["p0_template_id"] = template_id
     scene["p0_asset_set_version"] = spec["assetSetVersion"]
+    scene["p0_blender_version"] = bpy.app.version_string
     scene["p0_schema_version"] = 1
     scene["p0_built_by"] = "src/blender-renderer/blender/build_templates.py"
     scene["p0_bounds"] = [bounds["minX"], bounds["maxX"], bounds["minY"], bounds["maxY"]]

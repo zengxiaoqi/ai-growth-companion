@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "jobId": "smoke-water-cycle",
+  "sceneId": "scene-2",
+  "templateId": "water-cycle",
+  "assetSetVersion": "water-v1",
+  "action": {
+    "kind": "cycle",
+    "actorId": "water",
+    "propId": "water",
+    "startFrame": 1,
+    "endFrame": 240,
+    "params": {
+      "drops": 6,
+      "rain": 8
+    }
+  },
+  "output": {
+    "width": 640,
+    "height": 360,
+    "fps": 30,
+    "durationFrames": 240,
+    "format": "png",
+    "bitDepth": 8,
+    "framePattern": "frame-%04d.png",
+    "colorSpace": "srgb"
+  },
+  "render": {
+    "quality": "draft",
+    "engine": "cycles",
+    "seed": 20261128,
+    "samples": 8
+  }
+}

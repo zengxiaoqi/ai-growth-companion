@@ -98,9 +98,15 @@ import {
   verifyBlenderArtifact,
   type BlenderJobInput,
   type BlenderQuality,
-  type BlenderTemplateId,
 } from './video/blender-job';
-import { hasThreeMotionCue } from './video/scene-interaction';
+import { templateIdsForMotion, type BlenderTemplateId } from './video/blender-templates';
+import { declaredAction3D, hasThreeMotionCue } from './video/scene-interaction';
+import {
+  DEFAULT_VISUAL_STYLE_ID,
+  VISUAL_STYLES,
+  VISUAL_STYLE_VERSION,
+  normalizeVisualStyleId,
+} from './video/visual-styles';
 import { dropUnrenderableFigures } from './video/figure-gate';
 import { dropInvalidEnsembles } from './video/ensemble-contract';
 import { assertTopicSpecificScienceFacts, ScienceFactGateError } from './science-fact-guards';
@@ -2654,8 +2660,8 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     const scenes = storyboardScenes.map((storyboardScene: Record<string, any>, index: number) => {
       const visualScene = visualScenes[index];
       // 三维动作幕由 Blender 接管，不是白板。白板归一化会重建 scene，
-      // 只保留白板字段，把 interaction.action3d 丢掉，资格判定就看不到这一幕。
-      if (storyboardScene?.interaction?.action3d || visualScene?.interaction?.action3d) {
+      // 只保留白板字段，把声明的 action3d 丢掉，资格判定就看不到这一幕。
+      if (declaredAction3D(storyboardScene) || declaredAction3D(visualScene)) {
         return storyboardScene;
       }
       const visualIsTeachingWhiteboard = this.isTeachingWhiteboardScene(visualScene);
@@ -4261,6 +4267,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     const whiteboardAssetHashes = hasWhiteboard
       ? await this.hashWhiteboardSourceAssets(payload)
       : {};
+    const visualStyleIds = this.visualStyleCacheIds(payload);
     const seed = JSON.stringify({
       contentId: content.id,
       updatedAt: content.updatedAt || '',
@@ -4288,6 +4295,16 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         version: SUBTITLE_HOLD_VERSION,
         enabled: String(process.env.SUBTITLE_HOLD ?? 'on').trim().toLowerCase() !== 'off',
       },
+      // 风格规格变了素材就要重画：只有声明了非默认风格才加维度，
+      // 未声明或只用默认风格时 seed 与改造前逐字一致（旧缓存不失效）。
+      ...(visualStyleIds.length > 0
+        ? {
+            visualStyle: {
+              version: VISUAL_STYLE_VERSION,
+              ids: visualStyleIds,
+            },
+          }
+        : {}),
       // 只有 Blender 任务加入这组维度：模板、资产、质量、分辨率、worker 版本
       // 任何一项变化都必须重新渲染序列帧，不能复用旧的 2D/3D MP4。
       ...(engine === BLENDER_ENGINE
@@ -4301,6 +4318,29 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     return createHash('sha1').update(seed).digest('hex');
   }
 
+  /**
+   * 声明了非默认视觉风格的 id + 版本（去重排序）。
+   * 与 blenderCacheTemplateIds 一样同时看原始分镜与 watchScene 兜底。
+   */
+  private visualStyleCacheIds(
+    payload: Record<string, any>,
+  ): Array<{ id: string; version: string }> {
+    const scenes = [
+      ...(Array.isArray(payload?.__storyboard?.scenes) ? payload.__storyboard.scenes : []),
+      ...this.effectiveWatchScenes(payload),
+    ];
+    const ids = new Set<string>();
+    for (const scene of scenes) {
+      const raw = scene?.styleId ?? scene?.visual?.styleId;
+      const id = normalizeVisualStyleId(raw);
+      if (!id || id === DEFAULT_VISUAL_STYLE_ID) continue;
+      ids.add(id);
+    }
+    return Array.from(ids)
+      .sort()
+      .map((id) => ({ id, version: VISUAL_STYLES[id as keyof typeof VISUAL_STYLES].version }));
+  }
+
   /** 缓存 key 只关心会用到的模板集合，不读取 worker 实时状态。 */
   private blenderCacheTemplateIds(payload: Record<string, any>): string[] {
     const scenes = [
@@ -4309,13 +4349,15 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     ];
     const ids = new Set<string>();
     for (const scene of scenes) {
-      const motion = String(scene?.interaction?.action3d?.motion || '')
+      const declared = declaredAction3D(scene);
+      const motion = String(declared?.action3d?.motion || '')
         .trim()
         .toLowerCase();
-      if (motion === 'slide') ids.add('bear-slide');
-      else if (motion === 'dribble') ids.add('bear-dribble');
-      else if (motion === 'grow') ids.add('plant-growth');
-      else if (motion) ids.add(`action-${motion.slice(0, 20)}`);
+      if (!motion) continue;
+      const templateIds = templateIdsForMotion(motion);
+      // 未登记的 motion 仍要进 key：分镜改动作后必须重新出片，不能复用旧序列帧。
+      if (templateIds.length === 0) ids.add(`unknown-motion:${motion.slice(0, 40)}`);
+      for (const templateId of templateIds) ids.add(templateId);
     }
     return Array.from(ids).sort();
   }

@@ -1,12 +1,12 @@
 {
-  "last_analysis": "2026-12-27",
-  "analysis_count": 201,
-  "commit_count": 1062,
-  "last_commit": "2026-12-25",
-  "remote_head": "500dfdee",
+  "last_analysis": "2026-12-28",
+  "analysis_count": 202,
+  "commit_count": 1063,
+  "last_commit": "2026-12-28",
+  "remote_head": "afbb3ab3",
   "commits_ahead_remote": 0,
   "uncommitted_files": [],
-  "stale_days": 3,
+  "stale_days": 0,
   "capabilities": {
     "child_experience": 100,
     "parent_dashboard": 100,
@@ -23,7 +23,8 @@
     "2026-12-16: Daily evolution analysis #197 — No new commits since #196 (a9950791, 12-10). Deploy health: Flutter Web 200, React Web 200, API 200. Backend systemd active since 12-14 12:32 on nvm node v22; tunnel active same window. Flutter build fresh (no stale lib/ files, 79MB build dir). Sync 0/0, commit count 1059.",
     "2026-12-19: Daily evolution analysis #198 — No new commits since #197 (fb6c3c3a, 12-16 metrics commit). Deploy health: Flutter Web 200 (v202611280308), React Web 200, API /contents 200. Backend + tunnel systemd services both active. Flutter build fresh (no lib/ files newer than main.dart.js, build dir 79MB). Sync 0/0, commit count 1060.",
     "2026-12-25: Daily evolution analysis #200 — No new commits since #199 (74ad2a61, 12-22 metrics commit). Deploy health: Flutter Web 200 (v202611280308), React Web 200, API /contents 200, login probe 201. Backend + tunnel systemd active on nvm node v22; Flutter build fresh (no stale lib/ files, 79MB). Sync 0/0, commit count 1061.",
-    "2026-12-27: Daily evolution analysis #201 — New commit: 500dfdee Add MIT LICENSE (12-25). Deploy health: Flutter Web 200, API /contents 200. Backend + tunnel systemd active on nvm node v22; Flutter build fresh (no stale lib/ files, 79MB). Sync 0/0, commit count 1062."
+    "2026-12-27: Daily evolution analysis #201 — New commit: 500dfdee Add MIT LICENSE (12-25). Deploy health: Flutter Web 200, API /contents 200. Backend + tunnel systemd active on nvm node v22; Flutter build fresh (no stale lib/ files, 79MB). Sync 0/0, commit count 1062.",
+    "2026-12-28: Daily evolution analysis #202 — New commit: afbb3ab3 feat(video): Forma 离线资产验证、场景时间轴/镜头语法、儿童风格规格与 Blender 模板扩展 (pulled from origin). Deploy health: Flutter Web 200 (v202611280308), API 200. Flutter build fresh (no stale lib/ files, 79MB). Sync 0/0, commit count 1063."
   ],
   "lessons_learned": [
     "better-sqlite3 native addon is compiled for nvm node v22 (MODULE_VERSION 127); systemd service pins nvm v22 — consistent. Do NOT run backend with /usr/bin/node (v24).",

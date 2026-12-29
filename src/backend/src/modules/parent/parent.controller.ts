@@ -34,34 +34,67 @@ export class ParentController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: '获取家长控制设置' })
-  async getControls(@Param('parentId') parentId: string) {
-    return this.parentService.getByParent(+parentId);
+  async getControls(@Param('parentId') parentId: string, @Request() req: any) {
+    const ownParentId = this.assertOwnParent(req, parentId);
+    return this.parentService.getByParent(ownParentId);
   }
 
   @Post('controls')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: '创建家长控制' })
-  async create(@Body() body: { parentId: number; childId: number }) {
-    return this.parentService.create(body.parentId, body.childId);
+  async create(@Body() body: { parentId?: number; childId: number }, @Request() req: any) {
+    const parentId = this.assertOwnParent(req, body?.parentId);
+    const childId = Number(body?.childId);
+    if (!Number.isInteger(childId) || childId < 0) {
+      throw new BadRequestException('childId 无效');
+    }
+    if (childId !== 0) {
+      await this.assertParentChildAccess(req, childId);
+    }
+    return this.parentService.create(parentId, childId);
   }
 
   @Patch('controls/:parentId')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: '更新家长控制设置' })
-  async update(@Param('parentId') parentId: string, @Body() body: any) {
+  async update(@Param('parentId') parentId: string, @Body() body: any, @Request() req: any) {
+    const ownParentId = this.assertOwnParent(req, parentId);
+    if (body?.parentId !== undefined && Number(body.parentId) !== ownParentId) {
+      throw new ForbiddenException('无权操作其他家长的设置');
+    }
+
+    // 防止通过请求体改写归属字段或主键
+    const updateData = { ...(body || {}) };
+    delete updateData.parentId;
+    delete updateData.id;
+    delete updateData.uuid;
+    delete updateData.createdAt;
+    delete updateData.updatedAt;
+
+    if (updateData.childId !== undefined) {
+      const childId = Number(updateData.childId);
+      if (!Number.isInteger(childId) || childId < 0) {
+        throw new BadRequestException('childId 无效');
+      }
+      if (childId !== 0) {
+        await this.assertParentChildAccess(req, childId);
+      }
+      updateData.childId = childId;
+    }
+
     // Find or create controls for this parent
-    const controls = await this.parentService.getByParent(+parentId);
+    const controls = await this.parentService.getByParent(ownParentId);
     if (controls.id === 0) {
       // No existing controls — create with defaults including required fields
-      const created = await this.parentService.createWithDefaults(+parentId);
-      if (Object.keys(body).length > 0) {
-        return this.parentService.update(created.id, body);
+      const created = await this.parentService.createWithDefaults(ownParentId);
+      if (Object.keys(updateData).length > 0) {
+        return this.parentService.update(created.id, updateData);
       }
       return created;
     }
-    return this.parentService.update(controls.id, body);
+    return this.parentService.update(controls.id, updateData);
   }
 
   @Get('controls/child/:childId/casual-tools')
@@ -106,6 +139,24 @@ export class ParentController {
     }
     const control = await this.parentService.setCasualTools(req.user.sub, id, normalized);
     return { override: control.casualTools };
+  }
+
+  private assertOwnParent(req: any, requestedParentId?: number | string): number {
+    if (req.user?.type !== 'parent') {
+      throw new ForbiddenException('仅家长可操作家长控制');
+    }
+    const ownParentId = Number(req.user?.sub);
+    if (!Number.isInteger(ownParentId) || ownParentId <= 0) {
+      throw new ForbiddenException('无访问权限');
+    }
+    if (
+      requestedParentId !== undefined &&
+      requestedParentId !== null &&
+      Number(requestedParentId) !== ownParentId
+    ) {
+      throw new ForbiddenException('无权操作其他家长的设置');
+    }
+    return ownParentId;
   }
 
   private async assertParentChildAccess(req: any, childId: number) {

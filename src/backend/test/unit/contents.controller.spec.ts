@@ -86,6 +86,15 @@ describe('ContentsController', () => {
       expect(result.list).toEqual([]);
       expect(result.total).toBe(0);
     });
+
+    it('should pass authenticated viewer to service', async () => {
+      contentsService.findAll.mockResolvedValue({ list: [], total: 0 });
+      const viewer = { sub: 1, type: 'parent' };
+
+      await controller.findAll({ page: 2 }, { user: viewer });
+
+      expect(contentsService.findAll).toHaveBeenCalledWith({ page: 2 }, viewer);
+    });
   });
 
   describe('findById', () => {
@@ -113,6 +122,15 @@ describe('ContentsController', () => {
       const result = await controller.findById('999');
 
       expect(result).toBeNull();
+    });
+
+    it('should pass authenticated viewer to service', async () => {
+      contentsService.findById.mockResolvedValue({ id: 1 });
+      const viewer = { sub: 2, type: 'child' };
+
+      await controller.findById('1', { user: viewer });
+
+      expect(contentsService.findById).toHaveBeenCalledWith(1, viewer);
     });
   });
 

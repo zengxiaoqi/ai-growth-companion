@@ -1,19 +1,37 @@
-import { Controller, Get, Post, Body, Param, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Param,
+  Query,
+  UseGuards,
+  Req,
+} from '@nestjs/common';
 import { ContentsService } from './contents.service';
-import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { JwtAuthGuard, OptionalJwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 
 @Controller('contents')
 export class ContentsController {
   constructor(private readonly contentsService: ContentsService) {}
 
+  // 保持匿名可访问（探活 / 公共课程浏览）；携带 token 时追加家庭私有课程可见性。
+  @UseGuards(OptionalJwtAuthGuard)
   @Get()
-  async findAll(@Query() query: any) {
-    return this.contentsService.findAll(query);
+  async findAll(@Query() query: any, @Req() req?: any) {
+    const viewer = req?.user;
+    return viewer
+      ? this.contentsService.findAll(query, viewer)
+      : this.contentsService.findAll(query);
   }
 
+  @UseGuards(OptionalJwtAuthGuard)
   @Get(':id')
-  async findById(@Param('id') id: string) {
-    return this.contentsService.findById(+id);
+  async findById(@Param('id') id: string, @Req() req?: any) {
+    const viewer = req?.user;
+    return viewer
+      ? this.contentsService.findById(+id, viewer)
+      : this.contentsService.findById(+id);
   }
 
   @UseGuards(JwtAuthGuard)

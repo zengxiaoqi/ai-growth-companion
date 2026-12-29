@@ -1,8 +1,8 @@
 # P0 游戏桥接 PoC · 自动化验证报告
 
-- 生成时间：2026-11-09T17:53:03.990Z
-- Node：v22.22.2
-- 结论：**PASS**（通过 31 / 失败 0 / 跳过 0）
+- 生成时间：2026-12-29T17:18:35.570Z
+- Node：v24.22.1
+- 结论：**PASS**（通过 30 / 失败 0 / 跳过 1）
 - 命令：`node poc/game-bridge/verify.mjs`
 
 ## A 静态审核
@@ -10,7 +10,7 @@
 | 结果 | 检查项 | 说明 |
 | --- | --- | --- |
 | PASS | A1 审核通过样例包，bridge sha256 与固定源一致 | 4 files / 9083 bytes, hash 3efa07912f3e… |
-| PASS | A2 拒绝既有 kids-brain-training 原型（外链字体 + localStorage + input） | 14 hits: external-url, external-style, form-input, client-storage |
+| PASS | A2 拒绝独立最小 fixture（外链字体 + localStorage + input，缺失 bridge） | 4 hits: external-url, external-style, form-input, client-storage |
 | PASS | A3 造恶意包，8 类禁用能力全部命中 | 20 hits across 9 rules |
 | PASS | A4 W3C SVG namespace 白名单不误报 | allowlisted namespace URLs accepted |
 | PASS | A5 超过 5MB 的产物被体积上限拒绝 | 5244461 / 5242880 bytes |
@@ -19,7 +19,7 @@
 | 结果 | 检查项 | 说明 |
 | --- | --- | --- |
 | PASS | B1 宿主页下发父页 CSP（含 frame-ancestors） | CSP 8 directives, cache no-cache |
-| PASS | B2 游戏产物 CSP 使用显式 origin + connect-src none | CSP default-src http://127.0.0.1:52861, cache public, max-age=300 |
+| PASS | B2 游戏产物 CSP 使用显式 origin + connect-src none | CSP default-src http://127.0.0.1:43839, cache public, max-age=300 |
 | PASS | B3 游戏内 bridge 与样式可正常加载 | 3 assets served with correct MIME |
 | PASS | B4 /games/ 目录穿越被拒绝 | encoded ../ traversal -> 403 |
 | PASS | B5 根路径重定向到宿主页 | 302 -> /host.html |
@@ -28,7 +28,7 @@
 
 | 结果 | 检查项 | 说明 |
 | --- | --- | --- |
-| PASS | C1 签发会话，字段齐全且 bridgeHash 与磁盘一致 | session 79195558…, bridge 3efa07912f3e… |
+| PASS | C1 签发会话，字段齐全且 bridgeHash 与磁盘一致 | session e65cfae2…, bridge 3efa07912f3e… |
 | PASS | C2 两次签发得到不同 sessionId | sessionIds are unique |
 ## D postMessage 校验器
 
@@ -63,10 +63,12 @@
 
 | 结果 | 检查项 | 说明 |
 | --- | --- | --- |
-| PASS | G1 headless Chromium 自动通关并回写（CDP 实证 event.origin） | event.origin="null", 自动通关后回写成功, contentId=9001 |
+| SKIP | G1 headless Chromium 自动通关并回写 | 未找到可用的 Chromium 二进制 |
 
 ## 说明
 
 - 本报告由 `verify.mjs` 自动生成，随验证脚本一起提交；重跑会覆盖本文件。
+- 退役说明：两个旁支原型已删除，A2 改用运行时生成的独立最小 fixture，不再依赖原型目录；仍校验外链字体、客户端存储、输入控件和缺失 bridge。
+- 历史快照：2026-11-09 的旧报告为 31 PASS / 0 FAIL / 0 SKIP，其中 A2 对现已退役的脑力训练原型命中 14 处，G1 在当时的 Chromium 环境通过；不代表本次运行结果。
 - G 组使用本机已有的 headless Chromium 真实加载 sandbox iframe，用于实证 `event.origin` 的取值。
 - 全流程不改动任何生产代码，所有文件位于 `poc/game-bridge/`。

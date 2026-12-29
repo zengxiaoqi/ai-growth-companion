@@ -169,7 +169,7 @@ interface GameResult {
 | G3 | 无 iframe / WebView 运行时；历史决策明确弃用 WebView 内嵌 |
 | G4 | 无第三方静态游戏目录、无 CSP/沙箱、无内容审核入库表 |
 | G5 | `game` 模块与积分/成就不直连，仅靠 `LearningTracker` 间接触发 |
-| G6 | 两个 HTML 单文件原型（`kids-brain-training/index.html`、`kids-points-app/index.html`）完全未被引用，属沉没资产 |
+| G6（已退役） | 两个旁支原型 `kids-brain-training/`、`kids-points-app/` 已删除，不属于主项目功能，不再作为待收编资产；积分由主应用 reward 模块负责，脑力训练后续集成进主功能 |
 
 ---
 
@@ -672,7 +672,7 @@ location ^~ /games/ {
 7. **积分（reward）是否要与游戏直连？** 当前 G5 缺口，需产品给出规则（得分 → 积分映射）。
 8. **未成年人合规**：新增静态内容托管是否影响既有隐私政策/备案表述？需法务确认。
 9. **ohmygame 版本锁定策略**：Beta 期更新频繁，是否固定到某个 release 并重跑导出回归？
-10. **G6 沉没资产**：`kids-brain-training` / `kids-points-app` 两个 HTML 原型是否顺便按方案 A 的管线收编？可作为 P0 的低成本验证素材（无需先装 ohmygame）。
+10. **G6 已退役（问题关闭）**：`kids-brain-training/` / `kids-points-app/` 两个旁支原型已删除，不再收编或作为 P0 实验素材；验证使用隔离 PoC 手写样例包，积分沿用主应用 reward 模块，脑力训练后续集成进主功能。
 
 ---
 
@@ -709,6 +709,8 @@ location ^~ /games/ {
 
 ## 附录 D：P0 PoC 验证结论（v1.1 补充）
 
+> 历史快照：本附录的检查结果来自 2026-11 的旧版验证，不代表当前运行结果。两个旁支原型现已退役删除，A2 已改为运行时生成的独立最小 fixture，保留相同的四类违规规则及缺失 bridge 校验；最新结果以重跑生成的 `poc/game-bridge/verification-report.md` 为准。
+
 ### D.1 交付物与运行方式
 
 | 项 | 值 |
@@ -725,7 +727,7 @@ location ^~ /games/ {
 
 | 组 | 覆盖 | 结果 |
 | --- | --- | --- |
-| A 静态审核 | 样例包放行 + bridge sha256 一致；既有 `kids-brain-training/index.html` 因外链字体 / `localStorage` / `<input>` 被拒（14 命中）；构造恶意包命中 9 类规则；SVG namespace 白名单不误报；5MB 体积上限 | 5 PASS |
+| A 静态审核 | 样例包放行 + bridge sha256 一致；现已退役的 `kids-brain-training/index.html` 在旧快照中因外链字体 / `localStorage` / `<input>` 被拒（14 命中，当前 A2 使用独立 fixture）；构造恶意包命中 9 类规则；SVG namespace 白名单不误报；5MB 体积上限 | 5 PASS |
 | B 静态托管 | 父页 CSP `frame-ancestors 'self'`；游戏 CSP 显式 origin + `connect-src 'none'`；`Cache-Control: public, max-age=300`（非 `1y immutable`）；MIME；编码路径穿越 403；302 跳转 | 6 PASS |
 | C 会话 | 字段齐全、`bridgeHash` 与磁盘一致、sessionId 唯一、未发布 build 拒签 | 2 PASS |
 | D 消息校验 | source/origin/channel/session/bridgeHash 校验；`INIT` 反向、未知类型、非对象消息；分数与时长 clamp；非法题目数；`COMPLETE` 只记一次；超时；会话字段覆盖游戏自报值 | 9 PASS |

@@ -22,7 +22,6 @@ import {
 import { startServer } from './server.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
-const PROJECT_ROOT = path.resolve(ROOT, '..', '..');
 const GAME_DIR = path.join(ROOT, 'games', 'count-bubbles');
 const CANONICAL_BRIDGE = path.join(ROOT, 'bridge', 'lingxi-bridge.js');
 const NO_BROWSER = process.argv.includes('--no-browser');
@@ -212,9 +211,18 @@ await test('A1 审核通过样例包，bridge sha256 与固定源一致', () => 
   return `${report.files.length} files / ${report.totalBytes} bytes, hash ${canonicalHash.slice(0, 12)}…`;
 });
 
-await test('A2 拒绝既有 kids-brain-training 原型（外链字体 + localStorage + input）', () => {
-  const report = auditDirectory(path.join(PROJECT_ROOT, 'kids-brain-training'));
-  must(!report.pass, 'legacy prototype must be denied');
+await test('A2 拒绝独立最小 fixture（外链字体 + localStorage + input，缺失 bridge）', () => {
+  const dir = fixture('unmanaged', {
+    'index.html': [
+      '<!DOCTYPE html><html><head>',
+      '<link rel="stylesheet" href="https://fonts.example.com/font.css">',
+      '</head><body><input type="text">',
+      '<script>localStorage.setItem("key", "value");</script>',
+      '</body></html>',
+    ].join('\n'),
+  });
+  const report = auditDirectory(dir);
+  must(!report.pass, 'unmanaged fixture must be denied');
   const rules = new Set(report.denied.map((d) => d.rule));
   for (const rule of ['external-url', 'external-style', 'client-storage', 'form-input']) {
     must(rules.has(rule), `missing deny rule: ${rule}`);
@@ -662,6 +670,8 @@ for (const c of cases) {
 lines.push('');
 lines.push('## 说明', '');
 lines.push('- 本报告由 `verify.mjs` 自动生成，随验证脚本一起提交；重跑会覆盖本文件。');
+lines.push('- 退役说明：两个旁支原型已删除，A2 改用运行时生成的独立最小 fixture，不再依赖原型目录；仍校验外链字体、客户端存储、输入控件和缺失 bridge。');
+lines.push('- 历史快照：2026-11-09 的旧报告为 31 PASS / 0 FAIL / 0 SKIP，其中 A2 对现已退役的脑力训练原型命中 14 处，G1 在当时的 Chromium 环境通过；不代表本次运行结果。');
 lines.push('- G 组使用本机已有的 headless Chromium 真实加载 sandbox iframe，用于实证 `event.origin` 的取值。');
 lines.push('- 全流程不改动任何生产代码，所有文件位于 `poc/game-bridge/`。');
 lines.push('');

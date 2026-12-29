@@ -6,20 +6,29 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Not, Repository } from 'typeorm';
 import { v4 as uuidv4 } from 'uuid';
 import { Assignment } from '../../database/entities/assignment.entity';
 import { GenerateActivityTool } from '../ai/agent/tools/generate-activity';
-import { LearningTrackerService } from '../learning/learning-tracker.service';
+import { LearningTrackerService, RecordActivityResult } from '../learning/learning-tracker.service';
 import { LearningArchiveService } from '../learning/learning-archive.service';
 import { UsersService } from '../users/users.service';
 import { bankRecordResults } from '../../common/activity/question-bank-registry';
 
 const ACTIVITY_GENERATION_TIMEOUT_MS = 45000;
 
+type AssignmentCompletion = { assignment: Assignment; activity: RecordActivityResult | null };
+type LessonStepCompletion = {
+  childId: number;
+  contentId: number;
+  stepId: string;
+  durationSeconds: number;
+};
+
 @Injectable()
 export class AssignmentService {
   private readonly logger = new Logger(AssignmentService.name);
+  private readonly completions = new Map<number, Promise<AssignmentCompletion>>();
 
   constructor(
     @InjectRepository(Assignment)
@@ -336,22 +345,81 @@ export class AssignmentService {
       resultData?: any;
     },
   ): Promise<Assignment> {
-    const assignment = await this.findById(id);
-    assignment.status = 'completed';
-    assignment.completedAt = new Date();
-    assignment.score = result.score;
-    assignment.resultData = result.resultData;
-    const saved = await this.assignmentRepo.save(assignment);
+    return (await this.completeWithActivity(id, result)).assignment;
+  }
 
-    bankRecordResults(assignment.childId, assignment.activityData, result.resultData);
-
+  async completeWithActivity(
+    id: number,
+    result: { score: number; resultData?: any },
+    step?: LessonStepCompletion,
+  ): Promise<AssignmentCompletion> {
+    const assignment = await this.assignmentRepo.findOne({ where: { id } });
+    if (!assignment) throw new NotFoundException(`Assignment ${id} not found`);
+    if (step && (assignment.childId !== step.childId || assignment.contentId !== step.contentId)) {
+      throw new BadRequestException('Assignment does not match lesson step');
+    }
+    // Let overlapping requests observe the record produced by the local winner.
+    // The conditional database update below remains authoritative across instances.
+    const pending = this.completions.get(id);
+    if (pending) {
+      await pending;
+      return this.completeWithActivity(id, result, step);
+    }
+    const completion = this.settleAssignment(assignment, result, step);
+    this.completions.set(id, completion);
     try {
-      await this.learningTracker.recordActivity({
+      return await completion;
+    } finally {
+      this.completions.delete(id);
+    }
+  }
+
+  private async settleAssignment(
+    assignment: Assignment,
+    result: { score: number; resultData?: any },
+    step?: LessonStepCompletion,
+  ): Promise<AssignmentCompletion> {
+    const id = assignment.id;
+    const replay = async (saved: Assignment) => {
+      const record = step ? await this.learningTracker.findAssignmentRecord(saved.childId, id) : null;
+      return {
+        assignment: saved,
+        activity: record
+          ? { learningRecord: record, abilityUpdated: false, achievementsAwarded: [] }
+          : null,
+      };
+    };
+    if (assignment.status === 'completed') return replay(assignment);
+
+    const update = await this.assignmentRepo.update(
+      { id, status: Not('completed') },
+      {
+        status: 'completed',
+        completedAt: new Date(),
+        score: result.score,
+        resultData: result.resultData,
+      },
+    );
+    const saved = await this.assignmentRepo.findOne({ where: { id } });
+    if (!saved) throw new NotFoundException(`Assignment ${id} not found`);
+    if (update.affected !== 1) return replay(saved);
+
+    bankRecordResults(
+      assignment.childId,
+      assignment.activityData,
+      result.resultData?.gameResult ?? result.resultData,
+    );
+
+    let activity: RecordActivityResult | null = null;
+    try {
+      activity = await this.learningTracker.recordActivity({
         type: 'assignment_completion',
         childId: assignment.childId,
         assignmentId: assignment.id,
+        contentId: assignment.contentId,
         domain: assignment.domain || 'language',
         score: result.score,
+        durationSeconds: step?.durationSeconds,
         activityType: assignment.activityType,
         topic: assignment.activityData?.topic,
         interactionData: result.resultData,
@@ -359,13 +427,14 @@ export class AssignmentService {
           activityType: assignment.activityType,
           difficulty: assignment.difficulty,
           resultData: result.resultData,
+          ...(step ? { stepId: step.stepId, lessonType: 'structured_lesson' } : {}),
         },
       });
     } catch (err: any) {
       this.logger.warn(`Failed to record learning activity for assignment ${id}: ${err.message}`);
     }
 
-    return saved;
+    return { assignment: saved, activity };
   }
 
   async getPendingCount(childId: number): Promise<number> {

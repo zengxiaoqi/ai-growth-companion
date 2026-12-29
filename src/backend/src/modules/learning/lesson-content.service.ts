@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   OnModuleInit,
   Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -1239,7 +1240,24 @@ export class LessonContentService implements OnModuleInit {
     }
     if (!step) throw new NotFoundException(`Step "${stepId}" not found`);
 
-    // Feed per-question results back to the bank (lesson practice flow).
+    // Check if this step has an assignment (practice/assess)
+    if (step.assignmentId) {
+      const { activity: result } = await this.assignmentService.completeWithActivity(
+        step.assignmentId,
+        { score, resultData: interactionData },
+        { childId, contentId, stepId, durationSeconds },
+      );
+      if (!result) throw new ServiceUnavailableException('Assignment learning record not available');
+
+      return {
+        success: true,
+        recordId: result.learningRecord.id,
+        abilityUpdated: result.abilityUpdated,
+        achievementsAwarded: result.achievementsAwarded,
+      };
+    }
+
+    // Assignment feedback is owned by AssignmentService and must run only once.
     const gameModule = (step as any).module?.game;
     const gameActivity = gameModule?.activityData;
     if (gameActivity) {
@@ -1248,31 +1266,6 @@ export class LessonContentService implements OnModuleInit {
         { ...gameActivity, type: gameActivity.type ?? gameModule.activityType },
         (interactionData as any)?.gameResult,
       );
-    }
-
-    // Check if this step has an assignment (practice/assess)
-    if (step.assignmentId) {
-      // Complete via assignment service
-      const result = await this.learningTracker.recordActivity({
-        type: 'assignment_completion',
-        childId,
-        assignmentId: step.assignmentId,
-        contentId,
-        domain: content.domain || 'language',
-        score,
-        durationSeconds,
-        interactionData: {
-          stepId,
-          ...interactionData,
-        },
-      });
-
-      return {
-        success: true,
-        recordId: result.learningRecord.id,
-        abilityUpdated: result.abilityUpdated,
-        achievementsAwarded: result.achievementsAwarded,
-      };
     }
 
     // For non-assignment steps, record as a learning activity
@@ -1308,6 +1301,13 @@ export class LessonContentService implements OnModuleInit {
     overallScore: number;
     stepResults: Record<string, { status: string; score: number | null }>;
   }> {
+    const content = await this.contentRepo.findOne({ where: { id: contentId } });
+    const steps = (content?.content as unknown as StructuredLessonContent)?.steps;
+    const assignmentSteps = new Map<number, string>(
+      (Array.isArray(steps) ? steps : [])
+        .filter((step) => step.assignmentId)
+        .map((step) => [step.assignmentId, step.id]),
+    );
     const records = await this.recordRepo
       .createQueryBuilder('r')
       .where('r.userId = :childId', { childId })
@@ -1320,7 +1320,8 @@ export class LessonContentService implements OnModuleInit {
     let scoreCount = 0;
 
     for (const record of records) {
-      const stepId = record.interactionData?.stepId;
+      const stepId = record.interactionData?.stepId ||
+        assignmentSteps.get(record.interactionData?.assignmentId);
       if (stepId) {
         const status = record.status === 'completed' ? 'completed' : 'in_progress';
         stepResults[stepId] = { status, score: record.score ?? null };

@@ -1,6 +1,6 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Not, Repository } from 'typeorm';
 import { LearningRecord } from '../../database/entities/learning-record.entity';
 import { ParentControl } from '../../database/entities/parent-control.entity';
 import { SseService } from '../sse/sse.service';
@@ -66,6 +66,27 @@ export class LearningService {
 
   async findById(id: number) {
     return this.recordRepository.findOne({ where: { id } });
+  }
+
+  /** Only the request that changes the persisted status may settle this attempt. */
+  async completeOnce(id: number, userId: number, data: Partial<LearningRecord>) {
+    const result = await this.recordRepository.update(
+      { id, userId, status: Not('completed') },
+      { ...data, status: 'completed', completedAt: new Date() },
+    );
+    const record = await this.findById(id);
+    const completed = result.affected === 1;
+    if (completed && record) {
+      const control = await this.controlRepository.findOne({ where: { childId: userId } });
+      if (control) {
+        this.sseService.sendToUser(control.parentId, 'learning_completed', {
+          childId: userId,
+          recordId: id,
+          score: record.score,
+        });
+      }
+    }
+    return { record, completed };
   }
 
   async findByUser(userId: number, limit = 10) {

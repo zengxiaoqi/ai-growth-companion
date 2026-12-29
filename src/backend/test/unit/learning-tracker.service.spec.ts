@@ -46,6 +46,11 @@ describe('LearningTrackerService', () => {
     learningService = {
       create: jest.fn(),
       update: jest.fn(),
+      findById: jest.fn(),
+      completeOnce: jest.fn(async (id, userId, data) => ({
+        completed: true,
+        record: { ...mockRecord, id, userId, ...data, status: 'completed' },
+      })),
     };
 
     abilitiesService = {
@@ -99,9 +104,10 @@ describe('LearningTrackerService', () => {
       });
 
       expect(learningService.create).toHaveBeenCalledWith(2, 10);
-      expect(learningService.update).toHaveBeenCalledWith(
+      expect(learningService.completeOnce).toHaveBeenCalledWith(
         99,
-        expect.objectContaining({ score: 85, status: 'completed' }),
+        2,
+        expect.objectContaining({ score: 85 }),
       );
       expect(result).toHaveProperty('learningRecord');
       expect(result).toHaveProperty('abilityUpdated');
@@ -256,8 +262,9 @@ describe('LearningTrackerService', () => {
         score: 100,
       });
 
-      expect(learningService.update).toHaveBeenCalledWith(
+      expect(learningService.completeOnce).toHaveBeenCalledWith(
         99,
+        2,
         expect.objectContaining({
           interactionData: expect.objectContaining({ assignmentId: 42 }),
         }),
@@ -278,5 +285,75 @@ describe('LearningTrackerService', () => {
       expect(statsArg).toHaveProperty('distinctDomains');
       expect(statsArg).toHaveProperty('latestAbilityScores');
     });
+
+    it('completes an existing attempt once and returns the saved record on retry', async () => {
+      let saved = { ...mockRecord, contentId: 10, interactionData: { previous: true } };
+      learningService.findById.mockImplementation(async () => saved);
+      learningService.completeOnce.mockImplementation(async (id, userId, data) => {
+        saved = { ...saved, ...data, status: 'completed' };
+        return { completed: true, record: saved };
+      });
+
+      const first = await service.recordActivity({ ...baseParams, recordId: 99, contentId: 10 });
+      const second = await service.recordActivity({ ...baseParams, recordId: 99, contentId: 10, score: 1 });
+
+      expect(first.learningRecord).toMatchObject({
+        id: 99, status: 'completed', score: 85, durationSeconds: 300,
+        interactionData: { previous: true, source: 'content_completion', domain: 'language' },
+      });
+      expect(second.learningRecord).toEqual(first.learningRecord);
+      expect(second.abilityUpdated).toBe(false);
+      expect(learningService.create).not.toHaveBeenCalled();
+      expect(recordRepo.save).not.toHaveBeenCalled();
+      expect(learningService.completeOnce).toHaveBeenCalledTimes(1);
+      expect(abilitiesService.create).toHaveBeenCalledTimes(1);
+      expect(achievementsService.checkAchievements).toHaveBeenCalledTimes(1);
+    });
+
+    it('skips every side effect when a concurrent request already completed the attempt', async () => {
+      learningService.findById.mockResolvedValue(mockRecord);
+      learningService.completeOnce.mockResolvedValue({
+        completed: false, record: { ...mockRecord, status: 'completed', score: 50 },
+      });
+      const result = await service.recordActivity({
+        ...baseParams, recordId: 99, type: 'interactive_activity', topic: '计数',
+        reviewItems: [{ question: 'q', isCorrect: false }],
+      });
+      expect(result.learningRecord.score).toBe(50);
+      expect(abilitiesService.create).not.toHaveBeenCalled();
+      expect(achievementsService.checkAchievements).not.toHaveBeenCalled();
+      expect(archiveService.recordActivityLearning).not.toHaveBeenCalled();
+      expect(archiveService.recordWrongQuestions).not.toHaveBeenCalled();
+    });
+
+    it('rejects a missing or mismatched existing attempt without creating records', async () => {
+      learningService.findById.mockResolvedValue(null);
+      await expect(service.recordActivity({ ...baseParams, recordId: 404 })).rejects.toThrow('not found');
+      learningService.findById.mockResolvedValue({ ...mockRecord, userId: 3 });
+      await expect(service.recordActivity({ ...baseParams, recordId: 99 })).rejects.toThrow('does not match');
+      learningService.findById.mockResolvedValue({ ...mockRecord, contentId: 8 });
+      await expect(service.recordActivity({ ...baseParams, recordId: 99, contentId: 9 })).rejects.toThrow('does not match');
+      expect(learningService.completeOnce).not.toHaveBeenCalled();
+      expect(recordRepo.save).not.toHaveBeenCalled();
+    });
+
+    it.each(['assignment_completion', 'interactive_activity'] as const)(
+      'does not add the saved %s to queried statistics a second time', async (type) => {
+        const records = [{
+          ...mockRecord, status: 'completed', interactionData: { source: type, domain: 'language' },
+        }];
+        recordRepo.createQueryBuilder.mockReturnValue({
+          where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(),
+          getMany: jest.fn().mockResolvedValue(records),
+        });
+        await service.recordActivity({ ...baseParams, type });
+        expect(achievementsService.checkAchievements.mock.calls[0][2]).toMatchObject({
+          totalLearningRecords: 1,
+          completedAssignments: type === 'assignment_completion' ? 1 : 0,
+          completedActivities: type === 'interactive_activity' ? 1 : 0,
+          distinctDomains: ['language'],
+        });
+      },
+    );
   });
 });

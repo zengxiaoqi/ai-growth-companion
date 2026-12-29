@@ -159,6 +159,25 @@ describe('LearningService', () => {
     });
   });
 
+  describe('completeOnce', () => {
+    it('only changes an unfinished attempt and sends one completion notification', async () => {
+      const completed = { id: 1, userId: 2, status: 'completed', score: 90, durationSeconds: 60 };
+      recordRepo.update.mockResolvedValueOnce({ affected: 1 }).mockResolvedValueOnce({ affected: 0 });
+      recordRepo.findOne.mockResolvedValue(completed);
+      controlRepo.findOne.mockResolvedValue({ parentId: 10 });
+
+      expect((await service.completeOnce(1, 2, { score: 90, durationSeconds: 60 })).completed).toBe(true);
+      expect(await service.completeOnce(1, 2, { score: 1, durationSeconds: 999 })).toEqual({
+        record: completed, completed: false,
+      });
+      expect(recordRepo.update).toHaveBeenCalledWith(
+        { id: 1, userId: 2, status: expect.objectContaining({ _type: 'not', _value: 'completed' }) },
+        expect.objectContaining({ status: 'completed', completedAt: expect.any(Date) }),
+      );
+      expect(sseService.sendToUser).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('getTodayStatsWithSources', () => {
     it('breaks down records by source', async () => {
       recordRepo.createQueryBuilder.mockReturnValue({

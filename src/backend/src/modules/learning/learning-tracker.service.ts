@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { LearningService } from './learning.service';
 import { AbilitiesService } from '../abilities/abilities.service';
 import { AchievementsService } from '../achievements/achievements.service';
@@ -13,10 +13,12 @@ export type ActivityType = 'content_completion' | 'assignment_completion' | 'int
 export interface RecordActivityParams {
   type: ActivityType;
   childId: number;
+  recordId?: number;
   contentId?: number;
   assignmentId?: number;
   domain: string;
   score: number;
+  answers?: any[];
   durationSeconds?: number;
   sessionId?: string;
   activityType?: string;
@@ -56,60 +58,66 @@ export class LearningTrackerService {
     const contentId = params.contentId || null;
     let record: LearningRecord;
 
-    if (contentId) {
+    if (params.recordId !== undefined) {
+      record = await this.learningService.findById(params.recordId);
+      if (!record) throw new NotFoundException('Learning record not found');
+      if (record.userId !== params.childId || (contentId && record.contentId !== contentId)) {
+        throw new BadRequestException('Learning record does not match activity');
+      }
+      if (record.status === 'completed') {
+        return { learningRecord: record, abilityUpdated: false, achievementsAwarded: [] };
+      }
+    } else if (contentId && params.type !== 'assignment_completion') {
       // Has a real content — use LearningService (enforces time limits, sends SSE)
       record = await this.learningService.create(params.childId, contentId);
     } else {
-      // No specific content (e.g. AI interactive activity) — create directly
+      // Assignments already exist as attempts; completing them must not enforce a new start limit.
       const { v4: uuidv4 } = await import('uuid');
       record = this.recordRepo.create({
         uuid: uuidv4(),
         userId: params.childId,
-        contentId: null,
+        contentId,
         status: 'in_progress',
       });
       record = await this.recordRepo.save(record);
     }
 
-    await this.learningService.update(record.id, {
-      score: params.score,
-      status: 'completed',
-      completedAt: new Date(),
-      durationSeconds: params.durationSeconds || 0,
+    const completion = await this.learningService.completeOnce(record.id, params.childId, {
+      ...(params.score !== undefined ? { score: params.score } : {}),
+      ...(params.answers !== undefined ? { answers: params.answers } : {}),
+      durationSeconds: params.durationSeconds ?? record.durationSeconds ?? 0,
       interactionData: {
-        source: params.type,
-        assignmentId: params.assignmentId,
-        domain: params.domain,
-        sessionId: params.sessionId,
-        activityType: params.activityType,
-        topic: params.topic,
-        reviewItems: params.reviewItems,
+        ...record.interactionData,
         ...params.interactionData,
         ...params.metadata,
+        source: params.type,
+        domain: params.domain,
+        ...(params.assignmentId !== undefined ? { assignmentId: params.assignmentId } : {}),
+        ...(params.sessionId !== undefined ? { sessionId: params.sessionId } : {}),
+        ...(params.activityType !== undefined ? { activityType: params.activityType } : {}),
+        ...(params.topic !== undefined ? { topic: params.topic } : {}),
+        ...(params.reviewItems !== undefined ? { reviewItems: params.reviewItems } : {}),
       },
     });
+    if (!completion.record) throw new NotFoundException('Learning record not found');
+    record = completion.record;
+    if (!completion.completed) {
+      return { learningRecord: record, abilityUpdated: false, achievementsAwarded: [] };
+    }
 
     // 2. Update ability assessment
     const abilityUpdated = await this.updateAbility(
       params.childId,
       params.domain,
-      params.score,
+      params.score ?? 0,
       params.type,
     );
 
-    // 3. Check and award achievements — include current activity in stats manually
-    // to avoid race condition where the just-saved record isn't visible yet
+    // 3. The awaited save is already included in the queried statistics.
     const stats = await this.gatherStats(params.childId);
-    // Increment counts for the activity we just recorded
-    if (params.type === 'interactive_activity') stats.completedActivities++;
-    if (params.type === 'assignment_completion') stats.completedAssignments++;
-    stats.totalLearningRecords++;
-    if (params.domain && !stats.distinctDomains.includes(params.domain)) {
-      stats.distinctDomains.push(params.domain);
-    }
     const achievementsAwarded = await this.achievementsService.checkAchievements(
       params.childId,
-      { type: params.type, score: params.score, domain: params.domain },
+      { type: params.type, score: params.score ?? 0, domain: params.domain },
       stats,
     );
 
@@ -149,6 +157,14 @@ export class LearningTrackerService {
       abilityUpdated,
       achievementsAwarded,
     };
+  }
+
+  async findAssignmentRecord(childId: number, assignmentId: number) {
+    const records = await this.recordRepo.find({
+      where: { userId: childId, status: 'completed' },
+      order: { id: 'ASC' },
+    });
+    return records.find((record) => record.interactionData?.assignmentId === assignmentId) ?? null;
   }
 
   private async updateAbility(

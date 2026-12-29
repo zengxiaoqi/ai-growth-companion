@@ -114,6 +114,7 @@ export class LearningController {
     if (!record) return null;
 
     await this.assertAccessToChild(req, record.userId);
+    if (record.status === 'completed') return record;
     const nowMs = Date.now();
     const startedAtMs = record.startedAt ? new Date(record.startedAt).getTime() : nowMs;
     const fallbackDurationSeconds = Math.max(1, Math.floor((nowMs - startedAtMs) / 1000));
@@ -124,43 +125,26 @@ export class LearningController {
         ? Math.max(1, Math.floor(requestedDuration))
         : fallbackDurationSeconds;
 
-    const updatePayload: any = {
-      status: 'completed',
-      completedAt: new Date(),
-      durationSeconds,
-    };
-
-    if (typeof body.score === 'number') {
-      updatePayload.score = body.score;
+    try {
+      const content = await this.contentRepo.findOne({ where: { id: record.contentId } });
+      const result = await this.learningTracker.recordActivity({
+        type: 'content_completion',
+        recordId: record.id,
+        childId: record.userId,
+        contentId: record.contentId,
+        domain: content?.domain || 'language',
+        score: body.score ?? record.score,
+        durationSeconds,
+        answers: body.answers,
+        interactionData: body.interactionData,
+      });
+      return result.learningRecord;
+    } catch (error) {
+      // Preserve successful completion if a subsequent tracker side effect fails.
+      const completed = await this.learningService.findById(record.id);
+      if (completed?.status === 'completed') return completed;
+      throw error;
     }
-    if (Array.isArray(body.answers)) {
-      updatePayload.answers = body.answers;
-    }
-    if (body.interactionData && typeof body.interactionData === 'object') {
-      updatePayload.interactionData = body.interactionData;
-    }
-
-    const updatedRecord = await this.learningService.update(+id, updatePayload);
-
-    if (updatedRecord) {
-      try {
-        const content = await this.contentRepo.findOne({
-          where: { id: updatedRecord.contentId },
-        });
-        await this.learningTracker.recordActivity({
-          type: 'content_completion',
-          childId: updatedRecord.userId,
-          contentId: updatedRecord.contentId,
-          domain: content?.domain || 'language',
-          score: typeof updatedRecord.score === 'number' ? updatedRecord.score : 0,
-          durationSeconds: updatedRecord.durationSeconds,
-        });
-      } catch {
-        // Keep completion success if tracker fails.
-      }
-    }
-
-    return updatedRecord;
   }
 
   @Post('record-activity')

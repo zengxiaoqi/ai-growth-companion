@@ -28,12 +28,14 @@ describe('ParentController', () => {
     );
   });
 
+  const parentReq = { user: { sub: 1, type: 'parent' } };
+
   describe('GET /parent/controls/:parentId', () => {
     it('returns parent controls', async () => {
       const controls = { id: 1, parentId: 1, childId: 2, dailyLimitMinutes: 30 };
       parentService.getByParent.mockResolvedValue(controls);
 
-      const result = await controller.getControls('1');
+      const result = await controller.getControls('1', parentReq);
 
       expect(result).toEqual(controls);
       expect(parentService.getByParent).toHaveBeenCalledWith(1);
@@ -42,21 +44,62 @@ describe('ParentController', () => {
     it('returns empty when no controls exist', async () => {
       parentService.getByParent.mockResolvedValue({ id: 0 });
 
-      const result = await controller.getControls('99');
+      const result = await controller.getControls('99', { user: { sub: 99, type: 'parent' } });
 
       expect(result).toEqual({ id: 0 });
+    });
+
+    it('rejects reading another parent controls', async () => {
+      await expect(controller.getControls('2', parentReq)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+      expect(parentService.getByParent).not.toHaveBeenCalled();
+    });
+
+    it('rejects non-parent callers', async () => {
+      await expect(
+        controller.getControls('1', { user: { sub: 1, type: 'child' } }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(parentService.getByParent).not.toHaveBeenCalled();
     });
   });
 
   describe('POST /parent/controls', () => {
     it('creates parent control', async () => {
       const created = { id: 1, parentId: 1, childId: 2 };
+      usersService.canAccessChild.mockResolvedValue(true);
       parentService.create.mockResolvedValue(created);
 
-      const result = await controller.create({ parentId: 1, childId: 2 });
+      const result = await controller.create({ parentId: 1, childId: 2 }, parentReq);
 
       expect(result).toEqual(created);
+      expect(usersService.canAccessChild).toHaveBeenCalledWith(1, 'parent', 2);
       expect(parentService.create).toHaveBeenCalledWith(1, 2);
+    });
+
+    it('uses authenticated parent id when body parentId is omitted', async () => {
+      usersService.canAccessChild.mockResolvedValue(true);
+      parentService.create.mockResolvedValue({ id: 1, parentId: 1, childId: 2 });
+
+      await controller.create({ childId: 2 }, parentReq);
+
+      expect(parentService.create).toHaveBeenCalledWith(1, 2);
+    });
+
+    it('rejects creating controls for another parent', async () => {
+      await expect(
+        controller.create({ parentId: 2, childId: 2 }, parentReq),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(parentService.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects binding a control to a child not owned by the parent', async () => {
+      usersService.canAccessChild.mockResolvedValue(false);
+
+      await expect(
+        controller.create({ parentId: 1, childId: 2 }, parentReq),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(parentService.create).not.toHaveBeenCalled();
     });
   });
 
@@ -67,7 +110,7 @@ describe('ParentController', () => {
       parentService.getByParent.mockResolvedValue(existing);
       parentService.update.mockResolvedValue(updated);
 
-      const result = await controller.update('1', { dailyLimitMinutes: 45 });
+      const result = await controller.update('1', { dailyLimitMinutes: 45 }, parentReq);
 
       expect(result).toEqual(updated);
       expect(parentService.update).toHaveBeenCalledWith(1, { dailyLimitMinutes: 45 });
@@ -80,10 +123,14 @@ describe('ParentController', () => {
       parentService.createWithDefaults.mockResolvedValue(defaults);
       parentService.update.mockResolvedValue(updated);
 
-      const result = await controller.update('1', {
-        dailyLimitMinutes: 45,
-        allowedDomains: ['language'],
-      });
+      const result = await controller.update(
+        '1',
+        {
+          dailyLimitMinutes: 45,
+          allowedDomains: ['language'],
+        },
+        parentReq,
+      );
 
       expect(result).toEqual(updated);
       expect(parentService.createWithDefaults).toHaveBeenCalledWith(1);
@@ -98,10 +145,46 @@ describe('ParentController', () => {
       parentService.getByParent.mockResolvedValue({ id: 0 });
       parentService.createWithDefaults.mockResolvedValue(defaults);
 
-      const result = await controller.update('1', {});
+      const result = await controller.update('1', {}, parentReq);
 
       expect(result).toEqual(defaults);
       expect(parentService.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects updating another parent controls by path', async () => {
+      await expect(
+        controller.update('2', { dailyLimitMinutes: 45 }, parentReq),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(parentService.getByParent).not.toHaveBeenCalled();
+    });
+
+    it('rejects rewriting parentId through request body', async () => {
+      await expect(
+        controller.update('1', { parentId: 2, dailyLimitMinutes: 45 }, parentReq),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(parentService.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects moving a control to a child not owned by the parent', async () => {
+      usersService.canAccessChild.mockResolvedValue(false);
+
+      await expect(
+        controller.update('1', { childId: 2, dailyLimitMinutes: 45 }, parentReq),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(parentService.update).not.toHaveBeenCalled();
+    });
+
+    it('strips ownership and primary key fields from update payload', async () => {
+      parentService.getByParent.mockResolvedValue({ id: 1, parentId: 1 });
+      parentService.update.mockResolvedValue({ id: 1, parentId: 1, dailyLimitMinutes: 45 });
+
+      await controller.update(
+        '1',
+        { id: 99, uuid: 'hijack', parentId: 1, dailyLimitMinutes: 45 },
+        parentReq,
+      );
+
+      expect(parentService.update).toHaveBeenCalledWith(1, { dailyLimitMinutes: 45 });
     });
   });
 

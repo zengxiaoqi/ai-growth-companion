@@ -20,14 +20,15 @@ node poc/game-bridge/server.mjs
 ```
 
 `verify.mjs` 会打印分组结果并覆盖生成 `verification-report.md`；有任一 FAIL 时退出码为 1。
-当前基线：**31 PASS / 0 FAIL / 0 SKIP**。
+退役清理后本环境基线：**30 PASS / 0 FAIL / 1 SKIP**（未找到 Chromium，G1 跳过）。历史快照（2026-11-09）：**31 PASS / 0 FAIL / 0 SKIP**，包含当时的真实浏览器验证，不代表当前环境结果。
 
 单独使用审核器：
 
 ```bash
 node poc/game-bridge/audit-game-build.mjs poc/game-bridge/games/count-bubbles
-node poc/game-bridge/audit-game-build.mjs kids-brain-training --json   # 预期 DENY
 ```
+
+拒绝用例由 `verify.mjs` 的 A2 在临时目录生成独立最小 fixture，覆盖外链字体、`localStorage`、`<input>` 及缺失 bridge，不依赖已退役的旁支原型目录。
 
 ## 2. 目录结构
 
@@ -67,7 +68,7 @@ POST /api/assignments/42/complete ── assignment.completed + learningRecord(c
 3. **CSP 的 `'self'` 不匹配 opaque origin**：给 `/games/` 下发的 CSP 必须写显式部署 origin（PoC 用 `http://127.0.0.1:<port>`；nginx 侧建议 `map` 白名单 + `${scheme}://${http_host}`），`img-src` / `media-src` 同理。`connect-src 'none'` 仍可禁止网络请求，且不影响 `postMessage`。
 4. **`resolveContentId` 的修复可验证**：把 `contentId` 显式放在 `GameBuild` 上（PoC 为 `9001`），回写的 `learningRecord.contentId` 正确落为该值，不再静默 fallback 到 `1`。
 5. **缓存必须覆盖 `expires 1y`**：`/games/` 使用 `public, max-age=300`，避免产物更新不生效。
-6. **既有 HTML 原型不能直接收编**：`kids-brain-training/index.html` 被审核器拒绝 14 处（Google Fonts 外链、`<input>`、`localStorage`），正好作为反面样本。
+6. **旁支原型已退役，拒绝校验独立保留**：`kids-brain-training/` 与 `kids-points-app/` 已删除，不再收编或作为实验组；积分由主应用 reward 模块负责，脑力训练后续集成进主功能。旧快照中脑力训练原型曾被拒绝 14 处（Google Fonts 外链、`<input>`、`localStorage`）；当前 A2 使用独立最小 fixture 保留上述规则及缺失 bridge 的校验，命中数不沿用旧快照。
 
 ## 5. 安全模型要点
 

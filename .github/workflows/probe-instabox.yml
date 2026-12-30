@@ -12,12 +12,15 @@ jobs:
         with:
           node-version: 22
       - run: npm install -g instabox
-      - name: Probe host
+      - name: Probe LLM models
         env:
           INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
           PROBE_SCRIPT: |
             cd /data/ai-growth-companion
-            docker compose -f docker-compose.instabox.yml logs --tail=800 backend 2>&1 | grep -iE "stream failed|llm|provider|401|402|403|429|quota|api.key|unauthorized|error" | tail -40
-            echo ---ENV-NAMES---
-            docker compose -f docker-compose.instabox.yml exec -T backend sh -c 'printenv | cut -d= -f1 | sort'
-        run: printf '%s' "$PROBE_SCRIPT" | instabox exec yes --stdin --timeout 180 -- sh -s
+            grep -E "^LLM_(MODEL|BASE_URL)" .env
+            docker compose -f docker-compose.instabox.yml exec -T backend sh -c '
+              for m in qwen3.8-flash qwen-flash qwen-plus qwen-turbo qwen3-flash qwen3-plus deepseek-v3.2 glm-5.2; do
+                code=$(curl -s -o /tmp/r.json -w "%{http_code}" --max-time 30 "$LLM_BASE_URL/chat/completions" -H "Authorization: Bearer $LLM_API_KEY" -H "Content-Type: application/json" -d "{\"model\":\"$m\",\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}],\"max_tokens\":5}")
+                echo "$m -> $code $(head -c 160 /tmp/r.json)"
+              done'
+        run: printf '%s' "$PROBE_SCRIPT" | instabox exec yes --stdin --timeout 300 -- sh -s

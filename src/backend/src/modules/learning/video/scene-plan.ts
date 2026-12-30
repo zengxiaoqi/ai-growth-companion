@@ -358,7 +358,7 @@ function buildSummaryEntities(
   return combined.map((entity, index) => ({ ...entity, nodeId: `summary-${index}` }));
 }
 
-function matchEntity(entities: ScenePlanEntity[], ref: unknown): ScenePlanEntity | undefined {
+function _matchEntity(entities: ScenePlanEntity[], ref: unknown): ScenePlanEntity | undefined {
   const value = String(ref ?? '').trim();
   if (!value) return undefined;
   return (

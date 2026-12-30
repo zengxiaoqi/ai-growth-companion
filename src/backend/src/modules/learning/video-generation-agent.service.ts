@@ -51,7 +51,6 @@ import {
   isStage3DMotion,
   normalizeSceneInteraction,
   normalizeScenePerformance,
-  type InteractionVerb,
   type PuppetMotion,
   type SceneInteraction,
 } from './video/scene-interaction';
@@ -81,7 +80,6 @@ import {
   beatWindows,
   enforceAgeProfile,
   sanitizeBeats,
-  type Beat,
 } from './video/choreography';
 import {
   ANIMAL_SUBJECTS,
@@ -109,7 +107,6 @@ import {
 } from './video/scene-contract';
 import { sceneContractMode } from './video/scene-contract-mode';
 import { normalizeVoiceRole } from './video/voice-roles';
-import { lookupEmoji } from './video/stage-pure/emoji-lexicon';
 
 /**
  * 3D 舞台总开关。置 VIDEO_3D_STAGE=off 后，分镜不再挂 action3d，
@@ -389,7 +386,7 @@ export class VideoGenerationAgentService {
       const sceneText = this.toText(
         `${scene?.title || ''} ${scene?.narration || ''} ${scene?.visualDescription || ''} ${scene?.onScreenText || ''}`,
       );
-      const sourceText = `${sceneText} ${topic}`;
+      const _sourceText = `${sceneText} ${topic}`;
       const hasFigure = !!scene?.figure;
       const hasGraph = !!scene?.sceneGraph;
       const graph = normalizeSceneGraph(scene?.sceneGraph);

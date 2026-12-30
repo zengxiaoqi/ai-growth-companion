@@ -17,11 +17,15 @@ import * as path from 'path';
 import * as remotionTsValidator from '../../src/modules/learning/remotion-ts-validator';
 import * as ts from 'typescript';
 
-const compileAuthorFunction = (declaration: string, name: string, parameterNames: string[]): Function => {
+const compileAuthorFunction = (
+  declaration: string,
+  name: string,
+  parameterNames: string[],
+): ((...args: unknown[]) => unknown) => {
   const { outputText } = ts.transpileModule(`${declaration}\nreturn ${name};`, {
     compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
   });
-  return new Function(...parameterNames, outputText);
+  return new Function(...parameterNames, outputText) as (...args: unknown[]) => unknown;
 };
 
 const VALID_SOURCE = `import React from "react";

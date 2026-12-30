@@ -8,6 +8,7 @@ import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { loggerConfig } from './common/logger.module';
 import { resolveCourseAssetsDir } from './common/course-assets';
+import { resolveCorsOptions } from './common/cors-options';
 import {
   InstanceBusyError,
   announcePortOwner,
@@ -92,26 +93,8 @@ async function bootstrap() {
   // 且等于把儿童数据相关接口开放给任意站点，因此不再使用。
   // 必须早于静态挂载注册：课程音频在 Web 端经 fetch/Web Audio 加载，跨域播放依赖响应头。
   const isProduction = process.env.NODE_ENV === 'production';
-  const corsAllowlist = (process.env.CORS_ORIGINS || '')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-
-  app.enableCors({
-    origin: (origin, callback) => {
-      // curl / 健康检查 / 服务端调用没有 Origin 头，直接放行
-      if (!origin) return callback(null, true);
-      if (corsAllowlist.length > 0) {
-        return callback(null, corsAllowlist.includes(origin));
-      }
-      if (!isProduction) return callback(null, true);
-      // 兼容尚未配置 CORS_ORIGINS 的现存部署：反射调用方来源而非返回 '*'，
-      // 保证 credentials:true 生效；启动时下方会打印加固提醒。
-      return callback(null, origin);
-    },
-    methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',
-    credentials: true,
-  });
+  const corsOptions = resolveCorsOptions(process.env);
+  app.enableCors(corsOptions);
 
   // 静态文件服务（Web 前端）
   app.useStaticAssets(join(__dirname, '..', 'public'), {
@@ -195,9 +178,12 @@ async function bootstrap() {
   if (swaggerEnabled) {
     logger.log(`Swagger 文档: http://localhost:${port}/api/docs`);
   }
-  if (isProduction && corsAllowlist.length === 0) {
+  if (
+    isProduction &&
+    !(process.env.CORS_ORIGINS || '').split(',').some((origin) => origin.trim())
+  ) {
     logger.warn(
-      'CORS_ORIGINS 未配置，当前为兼容模式（反射任意来源）。建议配置自有域名白名单。',
+      'CORS_ORIGINS 未配置，已禁止跨域访问；同源部署不受影响。跨域前端需配置来源白名单。',
     );
   }
   const contractWarning = sceneContractConfigWarning();

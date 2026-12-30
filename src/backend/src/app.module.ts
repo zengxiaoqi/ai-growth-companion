@@ -31,6 +31,7 @@ import { CareModule } from './modules/care/care.module';
 import { AppUpdateModule } from './modules/app-update/app-update.module';
 import { MusicModule } from './modules/music/music.module';
 import { resolveSynchronize } from './database/resolve-synchronize';
+import { resolvePostgresSsl } from './database/resolve-postgres-ssl';
 
 /**
  * Detect whether better-sqlite3 native bindings are available.
@@ -80,7 +81,7 @@ function resolveSqliteDriver(): 'better-sqlite3' | 'sqljs' {
           'AppModule',
         );
 
-        // PostgreSQL (Railway 生产环境)
+        // PostgreSQL（配置 DATABASE_URL 时启用）
         if (databaseUrl) {
           return {
             type: 'postgres',
@@ -89,10 +90,7 @@ function resolveSqliteDriver(): 'better-sqlite3' | 'sqljs' {
             migrations: [__dirname + '/database/migrations/*{.ts,.js}'],
             migrationsRun: !synchronize,
             synchronize,
-            ssl:
-              configService.get('NODE_ENV') === 'production'
-                ? { rejectUnauthorized: false }
-                : false,
+            ssl: resolvePostgresSsl(configService),
             // Log only errors/warnings to prevent log flooding from
             // periodic query polling (e.g. video generation task queue).
             logging: ['error', 'warn'],

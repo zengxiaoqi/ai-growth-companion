@@ -1775,7 +1775,7 @@ export function toActivityImageUrl(label: unknown): string | null {
 export function sanitizeExperimentModule(raw: any, topic: string): ExperimentModuleData {
   const label = resolveTopicLabel(topic);
   const steps = (Array.isArray(raw?.steps) ? raw.steps : [])
-    .map((entry: any, index: number): ExperimentStepData | null => {
+    .map((entry: any, _index: number): ExperimentStepData | null => {
       const instruction = toText(entry?.instruction || entry?.text || entry?.prompt);
       if (!instruction) return null;
       const targets = toStringArray(entry?.targets, 6);
@@ -1951,7 +1951,7 @@ export function deriveRoleplaySceneDocument(
 
 export function deriveExperimentSceneDocument(
   experiment: ExperimentModuleData,
-  topic: string,
+  _topic: string,
 ): LessonSceneDocument {
   const stepScenes = experiment.steps.slice(0, 6).map((step, index) => ({
     id: `experiment-step-${index + 1}`,

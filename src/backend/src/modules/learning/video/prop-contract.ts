@@ -245,7 +245,7 @@ export function normalizeDeclaredPropsWithProblems(raw: unknown): {
       problems.push({ code: 'count-invalid', detail: 'count must be an integer 1-10', propId: id });
     }
     const partsRaw = source.parts ?? source.partCount;
-    let parts = intIn(partsRaw, 1, 10) ?? undefined;
+    const parts = intIn(partsRaw, 1, 10) ?? undefined;
     if (partsRaw !== undefined && parts === undefined) {
       problems.push({ code: 'parts-invalid', detail: 'parts must be an integer 1-10', propId: id });
     }

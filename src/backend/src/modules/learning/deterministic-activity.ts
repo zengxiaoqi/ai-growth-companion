@@ -337,7 +337,6 @@ export function buildDeterministicActivity(
   input: DeterministicActivityInput,
 ): Record<string, any> | null {
   const content = Array.isArray(input.content) ? input.content.filter(Boolean) : [];
-  const objectives = Array.isArray(input.objectives) ? input.objectives : [];
 
   const embedded = collectEmbeddedQuestions(content, 4);
   let questions = [...embedded, ...buildMetaQuestions(input, embedded)];

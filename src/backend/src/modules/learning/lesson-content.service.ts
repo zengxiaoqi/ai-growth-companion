@@ -17,7 +17,6 @@ import { StudyPlanRecord } from '../../database/entities/study-plan-record.entit
 import { ContentsService } from '../contents/contents.service';
 import { GenerateCoursePackTool } from '../ai/agent/tools/generate-course-pack';
 import { GenerateActivityTool } from '../ai/agent/tools/generate-activity';
-import { type ActivityType } from '../../agent-framework/core/types/tool-metadata';
 import { AiService } from '../ai/ai.service';
 import { AssignmentService } from '../assignment/assignment.service';
 import { LearningTrackerService } from './learning-tracker.service';
@@ -45,7 +44,6 @@ import { buildFallbackActivity as buildFallbackActivityPayload } from './determi
 import { resolveTopicLabel } from './topic-label';
 import {
   assembleStructuredLesson,
-  type LessonQualityInfo,
   type LessonStep,
   type StructuredLessonContent,
 } from './lesson-assembler';

@@ -53,7 +53,7 @@ describe('contrast / 每个角色的肢体描边都看得见', () => {
   });
 
   it('所有 belly（手掌/肚皮色）与它的描边色对比度 ≥ 1.5', () => {
-    for (const [id, rig] of Object.entries(ACTOR_RIGS)) {
+    for (const [_id, rig] of Object.entries(ACTOR_RIGS)) {
       expect(contrast(rig.belly, limbRim(rig.belly))).toBeGreaterThanOrEqual(1.5);
     }
   });

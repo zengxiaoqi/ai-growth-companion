@@ -1,11 +1,7 @@
 name: Deploy to Railway
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'src/backend/**'
-      - 'railway.json'
+  # 生产部署已迁至 InstaBox，Railway 仅保留手动触发。
   workflow_dispatch:
 
 jobs:

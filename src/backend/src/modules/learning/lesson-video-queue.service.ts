@@ -16,7 +16,6 @@ import { Repository } from 'typeorm';
 import { Content } from '../../database/entities/content.entity';
 import {
   VideoGenerationTask,
-  type VideoGenerationStage,
   type VideoRenderEngine,
 } from '../../database/entities/video-generation-task.entity';
 import { suggestTemplateByDomain } from '../../animations/animation-templates';
@@ -39,7 +38,6 @@ import {
   AudioJobError,
   AudioStackService,
   type AudioMixOutcome,
-  type AudioStaging,
 } from './audio-stack.service';
 import {
   DETERMINISTIC_QA_VERSION,
@@ -1998,13 +1996,13 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       agentFilesEntries.map((entry) => [entry.name, entry.content]),
     );
 
-    let manifest = await this.videoGenerationAgent.generateRemotionComposition(
+    const manifest = await this.videoGenerationAgent.generateRemotionComposition(
       storyboard,
       payload,
       agentFiles,
     );
     let activeManifest = manifest;
-    let outputPath = this.attemptOutputPath(task, 'dynamic-remotion.mp4');
+    const outputPath = this.attemptOutputPath(task, 'dynamic-remotion.mp4');
     await fs.mkdir(this.storageDir, { recursive: true });
 
     const onProgress = async (percent: number) => {

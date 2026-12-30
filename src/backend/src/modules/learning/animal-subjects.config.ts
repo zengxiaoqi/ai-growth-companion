@@ -59,7 +59,7 @@ export const ANIMAL_SUBJECTS: AnimalSubjectConfig[] = [
  * 也供 findAnimalSubject 做通用动物识别——小熊、熊猫、小狗等角色
  * 虽然不在 ANIMAL_SUBJECTS 里，但矢量库有对应素材，应当能被画出来。
  */
-const CN_ANIMAL_MAP: Record<string, string> = {
+export const CN_ANIMAL_MAP: Record<string, string> = {
   虎: 'tiger',
   老虎: 'tiger',
   兔: 'rabbit',
@@ -407,6 +407,7 @@ export const VECTOR_ANIMAL_IDS: string[] = [
   'sheep', 'chicken', 'rooster', 'chick', 'mouse', 'goat', 'camel', 'wolf', 'dolphin', 'whale',
   'octopus', 'crab', 'shrimp', 'snail', 'squirrel', 'ladybug', 'peacock', 'parrot', 'bat',
   'dragon', 'unicorn',
+  'shark', 'koala', 'sloth', 'polar-bear', 'jellyfish', 'eagle',
 ];
 
 export type AnimalVisualVariant = 'generic' | 'white' | 'striped' | 'retracted';

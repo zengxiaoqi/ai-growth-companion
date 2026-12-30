@@ -17,10 +17,13 @@ jobs:
           INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
           PROBE_SCRIPT: |
             cd /data/ai-growth-companion
-            grep -E "^LLM_(MODEL|BASE_URL)" .env
-            docker compose -f docker-compose.instabox.yml exec -T backend sh -c '
-              for m in qwen3.8-flash qwen-flash qwen-plus qwen-turbo qwen3-flash qwen3-plus deepseek-v3.2 glm-5.2; do
-                code=$(curl -s -o /tmp/r.json -w "%{http_code}" --max-time 30 "$LLM_BASE_URL/chat/completions" -H "Authorization: Bearer $LLM_API_KEY" -H "Content-Type: application/json" -d "{\"model\":\"$m\",\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}],\"max_tokens\":5}")
-                echo "$m -> $code $(head -c 160 /tmp/r.json)"
-              done'
+            docker compose -f docker-compose.instabox.yml exec -T backend node -e '
+              const models=["qwen3.8-flash","qwen-flash","qwen-plus","qwen-turbo","qwen3-flash","qwen3-plus","deepseek-v3.2","glm-5.2","qwen3.8-max"];
+              (async()=>{for(const m of models){
+                try{
+                  const r=await fetch(process.env.LLM_BASE_URL+"/chat/completions",{method:"POST",headers:{Authorization:"Bearer "+process.env.LLM_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({model:m,messages:[{role:"user",content:"ping"}],max_tokens:5})});
+                  const t=await r.text();
+                  console.log(m,"->",r.status,t.slice(0,140).replace(/\n/g," "));
+                }catch(e){console.log(m,"-> ERR",e.message)}
+              }})()'
         run: printf '%s' "$PROBE_SCRIPT" | instabox exec yes --stdin --timeout 300 -- sh -s

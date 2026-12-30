@@ -12,10 +12,12 @@ jobs:
         with:
           node-version: 22
       - run: npm install -g instabox
-      - name: Probe backend errors
+      - name: Probe container stability
         env:
           INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
           PROBE_SCRIPT: |
             cd /data/ai-growth-companion
-            docker compose -f docker-compose.instabox.yml logs --tail=1500 backend 2>&1 | grep -iE "error|failed|exception" | grep -vE "Remotion project not found|load errors" | tail -50
+            docker inspect lingxi-backend --format 'restarts={{.RestartCount}} started={{.State.StartedAt}} oom={{.State.OOMKilled}}'
+            docker stats --no-stream lingxi-backend
+            docker compose -f docker-compose.instabox.yml logs --tail=2000 backend 2>&1 | grep -iE "error|failed|exception|econnreset|socket" | grep -vE "Remotion project|load errors|pi-ai" | tail -40
         run: printf '%s' "$PROBE_SCRIPT" | instabox exec yes --stdin --timeout 300 -- sh -s

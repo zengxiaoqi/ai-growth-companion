@@ -50,7 +50,7 @@ jobs:
           TRANSWARP_API_KEY: ${{ secrets.TRANSWARP_API_KEY }}
         run: |
           if [ -n "$TRANSWARP_API_KEY" ]; then
-            BASE="https://console.transwarp-cloud.com/tokenhub/v1"; MODEL="glm-5.3"; CASUAL="glm-5.3-flash"; KEY="$TRANSWARP_API_KEY"; EFFORT=""
+            BASE="https://console.transwarp-cloud.com/tokenhub/v1"; MODEL="deepseek-v4.1-flash"; CASUAL="deepseek-v4.1-flash"; KEY="$TRANSWARP_API_KEY"; EFFORT=""
           elif [ -n "$SENSENOVA_API_KEY" ]; then
             BASE="https://token.sensenova.cn/v1"; MODEL="sensenova-6.8-flash-lite"; CASUAL="sensenova-6.8-flash-lite"; KEY="$SENSENOVA_API_KEY"; EFFORT="none"
           else

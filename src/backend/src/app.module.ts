@@ -9,6 +9,7 @@ import { AbilitiesModule } from './modules/abilities/abilities.module';
 import { AchievementsModule } from './modules/achievements/achievements.module';
 import { AiModule } from './modules/ai/ai.module';
 import { ParentModule } from './modules/parent/parent.module';
+import { ParentLlmConfigModule } from './modules/parent-llm-config/parent-llm-config.module';
 import { RecommendModule } from './modules/recommend/recommend.module';
 import { ReportModule } from './modules/report/report.module';
 import { GameModule } from './modules/game/game.module';
@@ -148,6 +149,7 @@ function resolveSqliteDriver(): 'better-sqlite3' | 'sqljs' {
     AchievementsModule,
     AiModule,
     ParentModule,
+    ParentLlmConfigModule,
     RecommendModule,
     ReportModule,
     GameModule,

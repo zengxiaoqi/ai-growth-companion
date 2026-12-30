@@ -620,6 +620,14 @@ class ProfileScreen extends StatelessWidget {
   Widget _buildSettingsSection(BuildContext context, UserProvider userProvider,
       ChildThemePalette palette, bool isParent) {
     final settings = <({IconData icon, String title, String subtitle, Color color, VoidCallback onTap})>[
+      if (isParent)
+        (
+          icon: Icons.tune_rounded,
+          title: '模型接入',
+          subtitle: '配置家庭专属 AI 模型接口',
+          color: palette.subjects[3],
+          onTap: () => Navigator.pushNamed(context, '/parent/modelAccess'),
+        ),
       (
         icon: Icons.person_rounded,
         title: '个人资料',

@@ -1256,6 +1256,48 @@ class ApiService {
     await _dio.patch('/parent/controls/child/$childId/casual-tools', data: {'tools': tools});
   }
 
+  // ==================== 家长模型接入 API ====================
+
+  /// 获取当前家长的模型接入配置（不含 API Key 明文）。
+  Future<Map<String, dynamic>?> getParentLlmConfig() async {
+    try {
+      final response = await _dio.get('/parent/llm-config');
+      final data = response.data;
+      if (data is Map<String, dynamic>) return data;
+      if (data is Map) return data.map((k, v) => MapEntry(k.toString(), v));
+      return null;
+    } catch (e) {
+      _log.warning('Get parent llm config error: $e');
+      return null;
+    }
+  }
+
+  /// 保存/更新模型接入配置。API Key 留空表示保持原值不变。
+  Future<Map<String, dynamic>> saveParentLlmConfig(Map<String, dynamic> data) async {
+    final response = await _dio.put('/parent/llm-config', data: data);
+    final body = response.data;
+    if (body is Map<String, dynamic>) return body;
+    if (body is Map) return body.map((k, v) => MapEntry(k.toString(), v));
+    return {};
+  }
+
+  /// 清除当前家长的模型接入配置。
+  Future<bool> deleteParentLlmConfig() async {
+    final response = await _dio.delete('/parent/llm-config');
+    final body = response.data;
+    if (body is Map) return body['deleted'] == true;
+    return response.statusCode == 200;
+  }
+
+  /// 测试模型接口连通性；提交的字段优先，留空则使用已保存配置。
+  Future<Map<String, dynamic>> testParentLlmConfig(Map<String, dynamic> data) async {
+    final response = await _dio.post('/parent/llm-config/test', data: data);
+    final body = response.data;
+    if (body is Map<String, dynamic>) return body;
+    if (body is Map) return body.map((k, v) => MapEntry(k.toString(), v));
+    return {};
+  }
+
   // ==================== 通知 API ====================
 
   /// [FIXED: was missing userId param]

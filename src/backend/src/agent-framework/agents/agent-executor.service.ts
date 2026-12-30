@@ -60,6 +60,9 @@ export class AgentExecutorService {
   private chatModelOverride(context: AgentContext): string | undefined {
     const metadata = context.metadata as Record<string, any> | undefined;
     if (metadata?.authoring) return this.llmClient.authorModel;
+    // A parent-configured override carries its own model; env-level model
+    // aliases (casual/english) belong to the system default provider only.
+    if (context.llmOverride) return undefined;
     const chatMode = normalizeChatMode(metadata?.chatMode);
     if (chatMode === 'casual') return this.llmClient.casualModel;
     if (chatMode === 'english') return this.llmClient.englishModel;
@@ -147,7 +150,10 @@ export class AgentExecutorService {
         maxTokensOverride,
         forceToolChoice,
         modelOverride,
-        { signal: context.abortSignal },
+        {
+          signal: context.abortSignal,
+          ...(context.llmOverride ? { providerOverride: context.llmOverride } : {}),
+        },
       );
       context.abortSignal?.throwIfAborted();
       if (response.usage) {
@@ -439,7 +445,10 @@ export class AgentExecutorService {
           undefined,
           forceToolChoice,
           modelOverride,
-          { signal: context.abortSignal },
+          {
+            signal: context.abortSignal,
+            ...(context.llmOverride ? { providerOverride: context.llmOverride } : {}),
+          },
         );
         context.abortSignal?.throwIfAborted();
         assistantContent = response.content;
@@ -659,7 +668,10 @@ export class AgentExecutorService {
         modelOverride,
         undefined,
         undefined,
-        { signal: context.abortSignal },
+        {
+          signal: context.abortSignal,
+          ...(context.llmOverride ? { providerOverride: context.llmOverride } : {}),
+        },
       )) {
         context.abortSignal?.throwIfAborted();
         if (!chunk) continue;

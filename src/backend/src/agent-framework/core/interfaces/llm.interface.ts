@@ -46,6 +46,17 @@ export interface LlmResponse {
   finishReason?: string;
 }
 
+/**
+ * Per-call provider override (e.g. a parent-configured OpenAI-compatible
+ * endpoint). When set, LlmClientService tries this endpoint first and falls
+ * back to the system default if it fails.
+ */
+export interface LlmProviderOverride {
+  baseUrl: string;
+  model: string;
+  apiKey?: string;
+}
+
 /** Per-call overrides; undefined fields fall back to provider config */
 export interface LlmCallOptions {
   temperature?: number;
@@ -68,6 +79,8 @@ export interface LlmCallOptions {
   idleTimeoutMs?: number;
   /** Parent cancellation signal; combined with the per-call timeout (earliest wins). */
   signal?: AbortSignal;
+  /** Optional per-call provider override; failure falls back to the system default. */
+  providerOverride?: LlmProviderOverride;
 }
 
 /** Configuration for the LLM client */

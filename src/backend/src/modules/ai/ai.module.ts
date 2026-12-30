@@ -8,6 +8,7 @@ import { LearningModule } from '../learning/learning.module';
 import { ContentsModule } from '../contents/contents.module';
 import { RecommendModule } from '../recommend/recommend.module';
 import { ParentModule } from '../parent/parent.module';
+import { ParentLlmConfigModule } from '../parent-llm-config/parent-llm-config.module';
 import { ContentSafetyService } from '../../common/services/content-safety.service';
 import { AgentExecutor } from './agent/agent-executor';
 import { ToolRegistry } from './agent/tool-registry';
@@ -92,6 +93,7 @@ import { PlayMusicTool as FwPlayMusic } from '../../agent-framework/tools/impl/p
     ContentsModule,
     RecommendModule,
     ParentModule,
+    ParentLlmConfigModule,
     forwardRef(() => AssignmentModule),
     ReportModule,
     VoiceModule,

@@ -13,8 +13,9 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai/index';
 import type { ChatCompletion } from 'openai/resources/chat/completions';
-import type { ILlmClient, LlmMessage, LlmResponse, LlmToolDefinition, LlmConfig, LlmCallOptions } from '../core';
+import type { ILlmClient, LlmMessage, LlmResponse, LlmToolDefinition, LlmConfig, LlmCallOptions, LlmProviderOverride } from '../core';
 import { stripThinking } from '../core';
+import { sanitizeLlmError } from '../../common/llm-config';
 import { RetryStrategy } from './retry.strategy';
 
 interface ProviderEntry {
@@ -419,6 +420,24 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
     await this.awaitReady(options?.signal);
     this.logger.debug(`chatCompletion model=${modelOverride ?? this.config.model}`);
     const safeMessages = this.sanitizeToolMessageSequence(messages);
+
+    if (options?.providerOverride) {
+      try {
+        return await this.overrideChatCompletion(
+          safeMessages,
+          tools,
+          maxTokensOverride,
+          options,
+          options.providerOverride,
+        );
+      } catch (err: any) {
+        if (this.isCallerAbort(err, options)) throw err;
+        this.logger.warn(
+          `Parent LLM override failed (${options.providerOverride.baseUrl} model=${options.providerOverride.model}), falling back to system default: ${sanitizeLlmError(err, [options.providerOverride.apiKey])}`,
+        );
+      }
+    }
+
     if (this.piAiEnabled) {
       return this.piAiChatCompletion(safeMessages, tools, maxTokensOverride, modelOverride, options);
     }
@@ -445,6 +464,33 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
     const idle = options?.idleTimeoutMs ?? options?.timeoutMs ?? idleTimeoutMs ?? this.callTimeoutMs;
     this.logger.debug(`chatCompletionStream model=${modelOverride ?? this.config.model} idle=${idle}ms`);
     const safeMessages = this.sanitizeToolMessageSequence(messages);
+
+    if (options?.providerOverride) {
+      let yielded = false;
+      try {
+        for await (const chunk of this.overrideChatCompletionStream(
+          safeMessages,
+          tools,
+          idle,
+          maxTokensOverride,
+          options,
+          options.providerOverride,
+        )) {
+          yielded = true;
+          yield chunk;
+        }
+        return;
+      } catch (err: any) {
+        if (this.isCallerAbort(err, options)) throw err;
+        this.logger.warn(
+          `Parent LLM stream override failed (${options.providerOverride.baseUrl} model=${options.providerOverride.model}): ${sanitizeLlmError(err, [options.providerOverride.apiKey])}`,
+        );
+        // Once partial content reached the caller a transparent retry would
+        // duplicate output, so only fall back when nothing was emitted.
+        if (yielded) throw err;
+      }
+    }
+
     if (this.piAiEnabled) {
       yield* this.piAiChatCompletionStream(
         safeMessages,
@@ -613,6 +659,7 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
       timeoutMs: options.timeoutMs,
       idleTimeoutMs: options.idleTimeoutMs,
       signal: options.signal,
+      providerOverride: options.providerOverride,
     });
   }
 
@@ -1100,6 +1147,123 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
   }
 
   // ─────────────────────────────────────────────────────────────────
+  // Per-call provider override (parent-configured OpenAI-compatible API)
+  // ─────────────────────────────────────────────────────────────────
+
+  private isCallerAbort(error: any, options?: LlmCallOptions): boolean {
+    return Boolean(options?.signal?.aborted) || error?.name === 'AbortError';
+  }
+
+  private createOverrideClient(override: LlmProviderOverride): OpenAI {
+    return new OpenAI({
+      baseURL: override.baseUrl,
+      apiKey: override.apiKey || 'unused',
+    });
+  }
+
+  private async overrideChatCompletion(
+    messages: LlmMessage[],
+    tools: LlmToolDefinition[] | undefined,
+    maxTokensOverride: number | undefined,
+    options: LlmCallOptions | undefined,
+    override: LlmProviderOverride,
+  ): Promise<LlmResponse> {
+    const client = this.createOverrideClient(override);
+    const TIMEOUT_MS = options?.timeoutMs ?? this.callTimeoutMs;
+    const call = this.createCallSignal(
+      options?.signal,
+      TIMEOUT_MS,
+      `LLM call timed out (${TIMEOUT_MS}ms) for parent override model ${override.model}`,
+    );
+    try {
+      const response = await this.awaitWithSignal(
+        client.chat.completions.create(
+          {
+            model: override.model,
+            messages: this.toOpenAIMessages(messages),
+            tools: this.toOpenAITools(tools),
+            tool_choice: tools ? 'auto' : undefined,
+            parallel_tool_calls: false,
+            max_tokens: maxTokensOverride ?? this.config.maxTokens,
+            temperature: options?.temperature ?? this.config.temperature,
+          } as any,
+          { timeout: TIMEOUT_MS, ...(options?.signal ? { signal: call.signal } : {}) },
+        ),
+        call.signal,
+      );
+
+      const choice = response.choices[0];
+      const rawContent = choice?.message?.content ?? null;
+      const standardToolCalls = choice?.message?.tool_calls?.map((tc) => ({
+        id: tc.id,
+        type: 'function' as const,
+        function: {
+          name: (tc as any).function?.name,
+          arguments: (tc as any).function?.arguments,
+        },
+      }));
+      const recovered = this.recoverXmlToolCalls(rawContent, standardToolCalls);
+      return {
+        content: recovered.content,
+        toolCalls: recovered.toolCalls,
+        usage: response.usage
+          ? {
+              promptTokens: response.usage.prompt_tokens,
+              completionTokens: response.usage.completion_tokens,
+            }
+          : undefined,
+        finishReason: recovered.toolCalls?.length
+          ? 'tool_calls'
+          : choice?.finish_reason ?? undefined,
+      };
+    } finally {
+      call.dispose();
+    }
+  }
+
+  private async *overrideChatCompletionStream(
+    messages: LlmMessage[],
+    tools: LlmToolDefinition[] | undefined,
+    idleTimeoutMs: number,
+    maxTokensOverride: number | undefined,
+    options: LlmCallOptions | undefined,
+    override: LlmProviderOverride,
+  ): AsyncGenerator<string> {
+    options?.signal?.throwIfAborted();
+    const client = this.createOverrideClient(override);
+    const TIMEOUT_MS = idleTimeoutMs ?? this.callTimeoutMs;
+    const stream = await client.chat.completions.create(
+      {
+        model: override.model,
+        messages: this.toOpenAIMessages(messages),
+        tools: this.toOpenAITools(tools),
+        tool_choice: tools ? 'auto' : undefined,
+        max_tokens: maxTokensOverride ?? this.config.maxTokens,
+        temperature: options?.temperature ?? this.config.temperature,
+        stream: true,
+      } as any,
+      { timeout: TIMEOUT_MS, ...(options?.signal ? { signal: options.signal } : {}) },
+    );
+
+    const iterator = stream[Symbol.asyncIterator]();
+    try {
+      while (true) {
+        const { value, done } = await this.nextWithIdleTimeout(
+          iterator,
+          TIMEOUT_MS,
+          `LLM stream stalled for ${TIMEOUT_MS}ms (parent override model ${override.model})`,
+          options?.signal,
+        );
+        if (done) break;
+        const content = value.choices[0]?.delta?.content;
+        if (content) yield content;
+      }
+    } finally {
+      this.closeQuietly(iterator);
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────────
   // Legacy OpenAI SDK implementation (fallback when pi-ai unavailable)
   // ─────────────────────────────────────────────────────────────────
 
@@ -1293,6 +1457,22 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
     options?: LlmCallOptions,
   ): Promise<LlmResponse> {
     await this.awaitReady(options?.signal);
+    if (options?.providerOverride) {
+      try {
+        return await this.overrideChatCompletion(
+          messages,
+          undefined,
+          maxTokens,
+          options,
+          options.providerOverride,
+        );
+      } catch (err: any) {
+        if (this.isCallerAbort(err, options)) throw err;
+        this.logger.warn(
+          `Parent LLM override failed (${options.providerOverride.baseUrl} model=${options.providerOverride.model}), falling back to system default: ${sanitizeLlmError(err, [options.providerOverride.apiKey])}`,
+        );
+      }
+    }
     return this.retryStrategy.execute(async () => {
       if (this.piAiEnabled) {
         return this.piAiChatCompletion(messages, undefined, maxTokens, options?.model, options);

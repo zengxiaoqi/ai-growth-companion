@@ -11,7 +11,7 @@ import { AgentRegistryService } from '../../agent-framework/agents/agent-registr
 import { AgentExecutorService as FrameworkAgentExecutorService } from '../../agent-framework/agents/agent-executor.service';
 import { SkillRegistryService } from '../../agent-framework/skills/skill-registry.service';
 import { SkillExecutor } from '../../agent-framework/skills/skill-executor';
-import type { AgentContext, AgeGroupOrParent, ChatMode } from '../../agent-framework/core';
+import type { AgentContext, AgeGroupOrParent, ChatMode, LlmProviderOverride } from '../../agent-framework/core';
 import { contentAgeGroup, normalizeChatMode } from '../../agent-framework/core';
 import { GenerateCoursePackTool } from './agent/tools/generate-course-pack';
 import { GenerateActivityTool } from './agent/tools/generate-activity';
@@ -26,6 +26,7 @@ import { CareService } from '../care/care.service';
 import { careCuePrompt } from '../care/care-prompt';
 import { ConfigService } from '@nestjs/config';
 import { ParentService } from '../parent/parent.service';
+import { ParentLlmConfigService } from '../parent-llm-config/parent-llm-config.service';
 import { AbilitiesService } from '../abilities/abilities.service';
 import { resolveEnglishProfile, type EnglishProfile } from '../abilities/english-level';
 import { parseCasualToolsEnv } from '../../common/policy/casual-tools';
@@ -77,6 +78,8 @@ export class AiService {
     @Optional() private readonly parentService?: ParentService,
     @Optional() private readonly abilitiesService?: AbilitiesService,
     @Optional() private readonly generateActivityTool?: GenerateActivityTool,
+    // Appended last so existing positional unit-test construction stays aligned.
+    @Optional() private readonly parentLlmConfigService?: ParentLlmConfigService,
   ) {
     this.frameworkOrchestrator =
       agentRegistry && frameworkExecutor && skillRegistry
@@ -516,6 +519,29 @@ export class AiService {
     }
   }
 
+  /**
+   * Resolve the family's parent-configured LLM endpoint for this turn.
+   * Never fails chat: lookup/decrypt errors are logged and fall back to the
+   * system default (undefined override).
+   */
+  private async resolveParentLlmOverride(
+    parentId: number | undefined,
+    mode?: ChatMode,
+  ): Promise<LlmProviderOverride | undefined> {
+    if (parentId == null || !this.parentLlmConfigService) return undefined;
+    try {
+      const override = await this.parentLlmConfigService.resolveOverride(parentId, {
+        casual: normalizeChatMode(mode) === 'casual',
+      });
+      return override ?? undefined;
+    } catch (error: any) {
+      this.logger.warn(
+        `Failed to resolve parent LLM config for parent ${parentId}: ${error?.message ?? error}`,
+      );
+      return undefined;
+    }
+  }
+
   private buildAgentContext(params: {
     sessionId: string;
     ageGroup: AgeGroupOrParent;
@@ -527,6 +553,7 @@ export class AiService {
     mode?: ChatMode;
     casualTools?: string[];
     englishProfile?: EnglishProfile;
+    llmOverride?: LlmProviderOverride;
   }): AgentContext {
     const chatMode = normalizeChatMode(params.mode);
     return {
@@ -538,6 +565,7 @@ export class AiService {
       conversationId: params.sessionId,
       messages: [],
       depth: 0,
+      ...(params.llmOverride ? { llmOverride: params.llmOverride } : {}),
       metadata: {
         source: 'ai-module',
         actorType: params.actorType,
@@ -635,6 +663,10 @@ export class AiService {
     careTopic?: string;
     mode?: ChatMode;
   }): Promise<{ reply: string; toolCalls: any[]; wasFiltered?: boolean; gameData?: unknown; musicData?: unknown }> {
+    const llmOverride = await this.resolveParentLlmOverride(
+      params.executionContext.parentId,
+      params.mode,
+    );
     if (this.frameworkOrchestrator) {
       const casualTools =
         params.mode === 'casual'
@@ -645,6 +677,7 @@ export class AiService {
         ...params,
         casualTools,
         englishProfile,
+        llmOverride,
         actorType: params.actorType || (params.ageGroup === 'parent' ? 'parent' : 'child'),
       });
       const result = await this.frameworkOrchestrator.route(params.message, context);
@@ -657,16 +690,28 @@ export class AiService {
       };
     }
 
-    const legacy = await this.agentExecutor.execute(
-      params.sessionId,
-      params.message,
-      params.ageGroup,
-      params.displayName,
-      params.executionContext,
-      params.bookId,
-      params.bookTitle,
-      params.careTopic,
-    );
+    const legacy = llmOverride
+      ? await this.agentExecutor.execute(
+          params.sessionId,
+          params.message,
+          params.ageGroup,
+          params.displayName,
+          params.executionContext,
+          params.bookId,
+          params.bookTitle,
+          params.careTopic,
+          llmOverride,
+        )
+      : await this.agentExecutor.execute(
+          params.sessionId,
+          params.message,
+          params.ageGroup,
+          params.displayName,
+          params.executionContext,
+          params.bookId,
+          params.bookTitle,
+          params.careTopic,
+        );
     return {
       reply: legacy.reply,
       toolCalls: legacy.toolCalls,
@@ -701,6 +746,10 @@ export class AiService {
     musicData?: string;
     domain?: string;
   }> {
+    const llmOverride = await this.resolveParentLlmOverride(
+      params.executionContext.parentId,
+      params.mode,
+    );
     if (this.frameworkOrchestrator) {
       const casualTools =
         params.mode === 'casual'
@@ -711,6 +760,7 @@ export class AiService {
         ...params,
         casualTools,
         englishProfile,
+        llmOverride,
         actorType: params.actorType || (params.ageGroup === 'parent' ? 'parent' : 'child'),
       });
       for await (const event of this.frameworkOrchestrator.routeStream(params.message, context)) {
@@ -719,16 +769,29 @@ export class AiService {
       return;
     }
 
-    for await (const event of this.agentExecutor.executeStream(
-      params.sessionId,
-      params.message,
-      params.ageGroup,
-      params.displayName,
-      params.executionContext,
-      params.bookId,
-      params.bookTitle,
-      params.careTopic,
-    )) {
+    const legacyStream = llmOverride
+      ? this.agentExecutor.executeStream(
+          params.sessionId,
+          params.message,
+          params.ageGroup,
+          params.displayName,
+          params.executionContext,
+          params.bookId,
+          params.bookTitle,
+          params.careTopic,
+          llmOverride,
+        )
+      : this.agentExecutor.executeStream(
+          params.sessionId,
+          params.message,
+          params.ageGroup,
+          params.displayName,
+          params.executionContext,
+          params.bookId,
+          params.bookTitle,
+          params.careTopic,
+        );
+    for await (const event of legacyStream) {
       yield event as any;
     }
   }

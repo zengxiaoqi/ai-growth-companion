@@ -10,6 +10,7 @@
 import type { AgeGroup } from '../types';
 import type { StreamEvent } from '../types';
 import type { ToolCallInfo } from '../types';
+import type { LlmProviderOverride } from './llm.interface';
 
 /** Describes an agent's static configuration */
 export interface AgentDefinition {
@@ -64,6 +65,12 @@ export interface AgentContext {
   depth: number;
   /** Cancellation signal */
   abortSignal?: AbortSignal;
+  /**
+   * Optional family-level LLM provider override for this turn. Kept as a
+   * dedicated field (not metadata) so secret-bearing config is never
+   * serialized into logs or tool payloads.
+   */
+  llmOverride?: LlmProviderOverride;
   /** Arbitrary metadata */
   metadata: Record<string, any>;
 }

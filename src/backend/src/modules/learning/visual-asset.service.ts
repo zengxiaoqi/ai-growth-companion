@@ -1,3 +1,4 @@
+import { appendAssetMiss } from './asset-miss-log';
 import { Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
@@ -229,11 +230,6 @@ export class VisualAssetService {
   );
   private readonly generatedAssetDir = path.join(this.publicDir, '.generated', 'assets');
   private readonly vectorManifestPath = path.join(this.publicDir, 'assets', 'vector', 'manifest.json');
-  private readonly assetMissLogPath = path.resolve(
-    __dirname,
-    '../../../storage',
-    'asset-misses.jsonl',
-  );
   private localManifestCache: LocalManifest | null | undefined;
   private vectorManifestCache: VectorManifest | null | undefined;
 
@@ -248,7 +244,15 @@ export class VisualAssetService {
   ): Promise<SceneVisualAssetPlan> {
     signal?.throwIfAborted();
     const requests = this.buildAssetRequests(scene, topic);
-    const resolved = await Promise.all(requests.map((request) => this.resolveAsset(request, signal, options)));
+    const resolved = await Promise.all(requests.map(async (request) => {
+      const asset = await this.resolveAsset(request, signal, options);
+      signal?.throwIfAborted();
+      if (!asset) await this.recordAssetMiss(request.searchText || request.query, topic, false, request.role, request.kind, 'scene-providers');
+      if (asset && ['openverse', 'wikimedia', 'kenney'].includes(asset.provider)) {
+        await this.recordAssetMiss(request.searchText || request.query, topic, false, request.role, request.kind, asset.provider, 'provider-rescued');
+      }
+      return asset;
+    }));
     signal?.throwIfAborted();
     const assets = resolved.filter(Boolean) as VisualAsset[];
     const mainCharacter = assets.find((asset) => asset.kind === 'character');
@@ -578,10 +582,10 @@ export class VisualAssetService {
         if (resolved) {
           icons[node.id] = resolved.src;
           // 生成救回的 miss 仍记一笔（带 rescued 标记）：这是素材库该往哪儿扩的依据
-          if (resolved.generated) await this.recordAssetMiss(node.subject, topic, true);
+          if (resolved.generated) await this.recordAssetMiss(node.subject, topic, true, 'graph-node', 'character', resolved.layer);
           return;
         }
-        await this.recordAssetMiss(node.subject, topic, false);
+        await this.recordAssetMiss(node.subject, topic, false, 'graph-node');
       }),
     );
     return icons;
@@ -630,9 +634,9 @@ export class VisualAssetService {
         signal?.throwIfAborted();
         if (hit) {
           resolved.set(subject, hit.src);
-          if (hit.generated) await this.recordAssetMiss(subject, topic, true);
+          if (hit.generated) await this.recordAssetMiss(subject, topic, true, 'figure-subject', 'character', hit.layer);
         } else {
-          await this.recordAssetMiss(subject, topic, false);
+          await this.recordAssetMiss(subject, topic, false, 'figure-subject');
         }
       }),
     );
@@ -688,13 +692,24 @@ export class VisualAssetService {
       if (inline) return inline;
     }
     const cacheOnly = options.allowExternalAssets === false;
-    if (!this.assetGen || (!this.assetGen.isEnabled && !cacheOnly)) return null;
+    if (!this.assetGen || (!this.assetGen.isEnabled && !cacheOnly)) {
+      await this.recordAssetMiss(subject, '', false, 'prop');
+      return null;
+    }
     const styleId = options.styleId;
     const styleOpts = styleId ? { styleId } : {};
-    const generatedSvg = signal
-      ? await this.assetGen.loadSubjectSvg(subject, signal, { cacheOnly, ...styleOpts })
-      : await this.assetGen.loadSubjectSvg(subject, undefined, { cacheOnly, ...styleOpts });
+    let generatedSvg: Awaited<ReturnType<AssetGenService['loadSubjectSvg']>>;
+    try {
+      generatedSvg = signal
+        ? await this.assetGen.loadSubjectSvg(subject, signal, { cacheOnly, ...styleOpts })
+        : await this.assetGen.loadSubjectSvg(subject, undefined, { cacheOnly, ...styleOpts });
+    } catch (error) {
+      signal?.throwIfAborted();
+      await this.recordAssetMiss(subject, '', false, 'prop', 'character', 'generated-svg');
+      throw error;
+    }
     signal?.throwIfAborted();
+    await this.recordAssetMiss(subject, '', Boolean(generatedSvg), 'prop', 'character', cacheOnly ? 'generated-cache-svg' : 'generated-svg');
     return generatedSvg;
   }
 
@@ -704,7 +719,10 @@ export class VisualAssetService {
   ): Promise<{ markup: string; canvas: number; geometry?: PropGeometry } | null> {
     const key = String(id || '').trim().toLowerCase();
     const markup = PROP_BUILTIN_MARKUP[key];
-    if (!markup) return null;
+    if (!markup) {
+      await this.recordAssetMiss(key, '', false, 'builtin-prop', 'character', 'builtin');
+      return null;
+    }
     const cached = this.builtinGeometryCache.get(key);
     if (cached) return cached;
     const pending = (async () => {
@@ -756,7 +774,7 @@ export class VisualAssetService {
     budget: { left: number },
     signal?: AbortSignal,
     options: VisualAssetResolutionOptions = {},
-  ): Promise<{ src: string; generated: boolean } | null> {
+  ): Promise<{ src: string; generated: boolean; layer?: string } | null> {
     signal?.throwIfAborted();
     const base: AssetRequest = {
       kind: 'character',
@@ -786,7 +804,7 @@ export class VisualAssetService {
         : signal
           ? await this.assetGen.generateSubjectIcon(subject, { signal })
           : await this.assetGen.generateSubjectIcon(subject);
-      if (generated) return { src: generated.staticPath, generated: true };
+      if (generated) return { src: generated.staticPath, generated: true, layer: `generated-${generated.layer}` };
     } else if (this.assetGen?.isEnabled && budget.left <= 0) {
       this.logger.warn(
         `[resolveSubjectIcon] "${subject}" (topic=${topic}) generation budget exhausted — placeholder fallback`,
@@ -795,35 +813,49 @@ export class VisualAssetService {
     return null;
   }
 
-  private async recordAssetMiss(subject: string, topic: string, rescued = false): Promise<void> {
-    const verdict = await this.classifyMiss(subject);
-    const line = `${JSON.stringify({
-      at: new Date().toISOString(),
-      subject,
-      topic,
-      reason: verdict.reason,
-      ...(verdict.nearestRole ? { nearest: verdict.nearestRole } : {}),
-      ...(verdict.nearestAlias ? { nearestAlias: verdict.nearestAlias } : {}),
-      overlap: verdict.overlap,
-      rescued,
-    })}\n`;
+  private async recordAssetMiss(
+    subject: string, topic: string, rescued = false, role = 'graph-node',
+    kind: VisualAssetKind = 'character', sourceLayer = 'vector',
+    outcome = rescued ? 'generated-rescued' : 'placeholder-final',
+  ): Promise<void> {
     try {
-      await fs.mkdir(path.dirname(this.assetMissLogPath), { recursive: true });
-      await fs.appendFile(this.assetMissLogPath, line, 'utf-8');
+      const verdict = await this.classifyMiss(subject, kind, role);
+      const category = verdict.reason === 'no-match' ? 'match-missing'
+        : verdict.reason === 'degraded-candidate' ? 'degraded-candidate' : 'library-missing';
+      await appendAssetMiss({
+        category,
+        outcome,
+        role,
+        kind,
+        sourceLayer,
+        subject,
+        topic,
+        reason: verdict.reason,
+        ...(verdict.nearestRole ? { nearest: verdict.nearestRole } : {}),
+        ...(verdict.nearestAlias ? { nearestAlias: verdict.nearestAlias } : {}),
+        overlap: verdict.overlap,
+        rescued,
+      });
     } catch (error: any) {
       // 缺失记录是运营信号，不是出片依赖，写不进去不能拖垮渲染
       this.logger.debug(`[recordAssetMiss] failed to append: ${error?.message || 'unknown'}`);
     }
   }
 
-  /** 把整个矢量库的别名摊平，交给纯函数归因 */
-  private async classifyMiss(subject: string): Promise<AssetMissVerdict> {
+  /** 按用途汇集候选；图标/道具允许 character 与 overlay，背景不混入角色。 */
+  private async classifyMiss(subject: string, kind: VisualAssetKind, role: string): Promise<AssetMissVerdict> {
     const manifest = await this.loadVectorManifest();
     const aliases: Array<{ role: string; alias: string }> = [];
+    const icon = ['graph-node', 'figure-subject', 'prop'].includes(role);
     for (const asset of manifest?.assets || []) {
+      if (icon ? !['character', 'overlay'].includes(asset.kind) : asset.kind !== kind) continue;
       for (const alias of asset.aliases || asset.tags || []) {
         aliases.push({ role: asset.role, alias: String(alias) });
       }
+    }
+    const local = await this.loadLocalManifest();
+    for (const asset of local?.assets || []) {
+      if (asset.kind === kind) aliases.push({ role: asset.role, alias: asset.role });
     }
     return classifyAssetMiss(subject, aliases);
   }

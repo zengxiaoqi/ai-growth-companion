@@ -12,7 +12,9 @@
  * 也不让素材生成拖垮出片——单次调用有超时，并发有上限，逐调用有预算。
  */
 
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { assetSwitchStatus } from './asset-switch-status';
+import { appendAssetMiss } from './asset-miss-log';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { createHash } from 'crypto';
@@ -276,7 +278,7 @@ export function measureContentBox(
 }
 
 @Injectable()
-export class AssetGenService {
+export class AssetGenService implements OnApplicationBootstrap {
   private readonly logger = new Logger(AssetGenService.name);
   private readonly publicDir = resolveRemotionPublicDir();
   private readonly generatedDir = path.join(this.publicDir, '.generated', 'assets', 'generated');
@@ -287,6 +289,10 @@ export class AssetGenService {
   private readonly waitQueue: Array<() => void> = [];
 
   constructor(private readonly llmClient: LlmClientService) {}
+
+  onApplicationBootstrap(): void {
+    this.logger.log(JSON.stringify(assetSwitchStatus(this.llmClient)));
+  }
 
   get isEnabled(): boolean {
     return process.env.ASSET_GEN !== 'off' && this.llmClient.isConfigured;
@@ -316,12 +322,22 @@ export class AssetGenService {
    */
   async loadActivityImage(subject: string): Promise<{ body: Buffer; mimeType: string } | null> {
     const icon = await this.generateSubjectIcon(subject);
-    if (!icon) return null;
+    const record = (outcome: string) => appendAssetMiss({
+      category: 'generation-only', outcome, subject, role: 'activity-image', kind: 'character',
+      sourceLayer: icon ? `generated-${icon.layer}` : 'generated',
+      rescued: outcome === 'generated-rescued',
+    });
+    if (!icon) {
+      await record('placeholder-final');
+      return null;
+    }
     try {
       const body = await fs.readFile(icon.filePath);
       const mimeType = icon.staticPath.endsWith('.svg') ? 'image/svg+xml' : 'image/png';
+      await record('generated-rescued');
       return { body, mimeType };
     } catch (error: any) {
+      await record('placeholder-final');
       this.logger.warn(`[AssetGen] activity image read failed for "${subject}": ${error?.message || 'unknown'}`);
       return null;
     }

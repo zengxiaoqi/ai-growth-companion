@@ -1,0 +1,32 @@
+name: Flutter CI
+
+on:
+  push:
+    paths:
+      - 'src/frontend/**'
+      - '.github/workflows/flutter-ci.yml'
+  workflow_dispatch:
+
+jobs:
+  analyze-test-build-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: src/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - run: flutter build web --release
+      - run: bash post-build-web.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flutter-web
+          path: src/frontend/build/web
+          retention-days: 7

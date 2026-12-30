@@ -8,7 +8,6 @@
  * - Skill registry + executor
  * - Prompt provider
  * - Conversation management
- * - Content safety
  */
 
 import { Module, OnModuleInit } from '@nestjs/common';
@@ -22,7 +21,6 @@ import { AgentRegistryService } from './agents/agent-registry.service';
 import { SkillRegistryModule } from './skills/skill-registry.module';
 import { SkillRegistryService } from './skills/skill-registry.service';
 import { ConversationModule } from './conversation/conversation.module';
-import { SafetyModule } from './safety/safety.module';
 import { AgentExecutorService } from './agents/agent-executor.service';
 import { OrchestratorService } from './agents/orchestrator.service';
 import { IntentClassifierService } from './intent/intent-classifier.service';
@@ -41,7 +39,6 @@ import { RenderStillsTool } from './tools/impl/render-stills';
 import { VisualQaTool } from './tools/impl/visual-qa';
 import { LoadSkillTool } from './tools/impl/load-skill';
 import { ReadSkillResourceTool } from './tools/impl/read-skill-resource';
-import { GenerateBentoDocumentTool } from './tools/impl/generate-bento-document';
 
 // Agent definitions
 import { childCompanionDefinition } from './agents/definitions/child-companion.agent';
@@ -60,7 +57,6 @@ import { englishPracticeDefinition } from './agents/definitions/english-practice
     AgentRegistryModule,
     SkillRegistryModule,
     ConversationModule,
-    SafetyModule,
   ],
   providers: [
     {
@@ -117,7 +113,6 @@ import { englishPracticeDefinition } from './agents/definitions/english-practice
     VisualQaTool,
     LoadSkillTool,
     ReadSkillResourceTool,
-    GenerateBentoDocumentTool,
   ],
   exports: [
     OrchestratorService,
@@ -129,7 +124,6 @@ import { englishPracticeDefinition } from './agents/definitions/english-practice
     ToolRegistryModule,
     LlmModule,
     ConversationModule,
-    SafetyModule,
     PromptProviderService,
   ],
 })

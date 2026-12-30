@@ -11,7 +11,6 @@ import { INTENT_KINDS } from '../../src/agent-framework/intent/intent.types';
  * exist (a typo would silently gate every turn of that intent to nothing).
  */
 const KNOWN_REGISTERED_TOOLS = new Set([
-  'generateBentoDocument',
   'viewReport',
   'generateActivity',
   'loadSkill',

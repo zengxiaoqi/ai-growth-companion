@@ -89,7 +89,27 @@ class ApiService {
       onRequest: (options, handler) {
         return handler.next(options);
       },
-      onError: (error, handler) {
+      onError: (error, handler) async {
+        final options = error.requestOptions;
+        final retries = options.extra['_getRetries'] as int? ?? 0;
+        final transient = error.type == DioExceptionType.connectionError ||
+            error.type == DioExceptionType.connectionTimeout ||
+            error.type == DioExceptionType.receiveTimeout ||
+            error.type == DioExceptionType.sendTimeout ||
+            (error.type == DioExceptionType.unknown && error.response == null);
+        // Only retry idempotent GET transport failures, never HTTP errors or POST.
+        if (options.method.toUpperCase() == 'GET' &&
+            transient && retries < 2 &&
+            !(options.cancelToken?.isCancelled ?? false)) {
+          options.extra['_getRetries'] = retries + 1;
+          await Future<void>.delayed(Duration(milliseconds: 500 * (retries + 1)));
+          try {
+            final response = await _dio.fetch<dynamic>(options);
+            return handler.resolve(response);
+          } on DioException catch (retryError) {
+            return handler.next(retryError);
+          }
+        }
         _log.warning('API Error: ${error.message}');
         // 全局 401 处理：token 过期/无效 → 触发 auth expired 回调
         if (error.response?.statusCode == 401) {

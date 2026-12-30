@@ -187,7 +187,9 @@ export async function checkGeneratedFiles(
   const tsconfigContent = JSON.stringify({
     extends: baseTsconfig.replace(/\\/g, '/'),
     compilerOptions: {
-      rootDir: taskDir.replace(/\\/g, '/'),
+      // Generated projects may import shared renderer sources outside taskDir.
+      // noEmit does not need a restricted rootDir (which produces TS6059).
+      rootDir: path.resolve(remotionDir).replace(/\\/g, '/'),
     },
     include: ['**/*.ts', '**/*.tsx'],
     exclude: ['candidates/**', 'stills/**', 'node_modules/**'],

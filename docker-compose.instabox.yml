@@ -1,8 +1,8 @@
 services:
   backend:
     build:
-      context: ./src/backend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: src/backend/Dockerfile
     container_name: lingxi-backend
     user: root
     ports:
@@ -11,6 +11,7 @@ services:
       PORT: 3000
       NODE_ENV: production
       DB_PATH: /app/data/lingxi.db
+      POETRY_DB_PATH: /app/data/poetry.db
     env_file:
       - .env
     volumes:

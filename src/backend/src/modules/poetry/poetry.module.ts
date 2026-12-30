@@ -10,10 +10,12 @@ import { Poem } from './entities/poem.entity';
 import { Author } from './entities/author.entity';
 import { Dynasty } from './entities/dynasty.entity';
 import { PoemAnnotationRecord } from './entities/poem-annotation.entity';
+import { DataSource } from 'typeorm';
+import { initializePoetryDatabase } from './poetry-database';
 
 @Module({
   imports: [
-    // 诗词数据库连接（只读外部 SQLite）
+    // 已导入的诗词库只读使用；缺库时初始化最小内置数据。
     TypeOrmModule.forRootAsync({
       name: 'poetry',
       imports: [ConfigModule],
@@ -21,10 +23,11 @@ import { PoemAnnotationRecord } from './entities/poem-annotation.entity';
         type: 'sqlite',
         database: configService.get('POETRY_DB_PATH', 'poetry.db'),
         entities: [Poem, Author, Dynasty],
-        synchronize: false, // 只读外部数据库
+        synchronize: false, // 不对外部导入库执行 schema 同步
         logging: false,
       }),
       inject: [ConfigService],
+      dataSourceFactory: async (options) => initializePoetryDatabase(new DataSource(options)),
     }),
     // 注册实体到 poetry 连接
     TypeOrmModule.forFeature([Poem, Author, Dynasty], 'poetry'),

@@ -22,6 +22,7 @@ import { LlmClientService } from '../../agent-framework/llm/llm-client.service';
 import { extractJsonObject } from '../../agent-framework/core';
 import { stripThinking } from '../../agent-framework/core/utils/thinking-parser';
 import { resolveRemotionPublicDir } from './remotion-paths';
+import { ANIMAL_SUBJECTS, CN_ANIMAL_MAP } from './animal-subjects.config';
 import { buildPropGeometry, type PropGeometry } from './video/prop-geometry';
 import {
   DEFAULT_VISUAL_STYLE_ID,
@@ -42,6 +43,23 @@ export type GeneratedIcon = {
   visionPassed?: boolean;
   /** 生成时采用的视觉风格（缺省即默认风格） */
   styleId: VisualStyleId;
+};
+
+/** 每次整课装配独占；缓存不计费，失败阶段不重试，不能放在 singleton 字段上。 */
+export class LessonAssetBudget {
+  left = 6;
+  readonly jobs = new Map<string, Promise<GeneratedIcon | null>>();
+  readonly failures = new Map<string, string>();
+  readonly svgOnly = new Map<string, boolean>();
+}
+
+type GenerationOptions = {
+  svgOnly?: boolean;
+  signal?: AbortSignal;
+  cacheOnly?: boolean;
+  styleId?: string;
+  budget?: LessonAssetBudget;
+  onFailure?: (reason: string) => void;
 };
 
 export type SvgValidation = { ok: true } | { ok: false; reason: string };
@@ -353,12 +371,13 @@ export class AssetGenService implements OnApplicationBootstrap {
    */
   async generateSubjectIcon(
     subjectRaw: string,
-    opts: { svgOnly?: boolean; signal?: AbortSignal; cacheOnly?: boolean; styleId?: string } = {},
+    opts: GenerationOptions = {},
   ): Promise<GeneratedIcon | null> {
     opts.signal?.throwIfAborted();
     const subject = String(subjectRaw || '').trim().slice(0, 12);
     if (!subject) return null;
     if (!this.isEnabled && !opts.cacheOnly) {
+      opts.onFailure?.('generation-disabled');
       this.logger.debug(`[AssetGen] disabled (ASSET_GEN=off or LLM unconfigured), skip "${subject}"`);
       return null;
     }
@@ -369,23 +388,69 @@ export class AssetGenService implements OnApplicationBootstrap {
     opts.signal?.throwIfAborted();
     if (cached) return cached;
     // local 策略只读已有缓存：离线回归和本地渲染不做生成，缺什么就如实缺
-    if (opts.cacheOnly) return null;
+    if (opts.cacheOnly) {
+      opts.onFailure?.('cache-miss-local-policy');
+      return null;
+    }
 
     // 并发去重按模式分开：svgOnly 的任务不会产出位图，让"允许位图"的请求
     // 共用它，会在层1 失败时把本可成功的位图也一起丢掉。
     const flightKey = opts.svgOnly ? `${key}:svg` : key;
+    // 仅合并词典里明确等价的动物名，不把「蜗牛壳/白玉蜗牛」等变体近似成同一主体。
+    const budgetSubject = CN_ANIMAL_MAP[subject] || ANIMAL_SUBJECTS.find((animal) =>
+      animal.keywords.includes(subject))?.id || subject;
+    const budgetKey = this.cacheKey(budgetSubject, style.id);
+    const prior = opts.budget?.jobs.get(budgetKey);
+    let continueWithImage = false;
+    if (prior) {
+      const result = await prior;
+      opts.signal?.throwIfAborted();
+      if (opts.budget.jobs.get(budgetKey) !== prior) return this.generateSubjectIcon(subjectRaw, opts);
+      if (result && opts.svgOnly && result.layer !== 'svg') {
+        opts.onFailure?.('svg-required');
+        return null;
+      }
+      if (result) return result;
+      // 道具先请求 SVG 且失败时，普通图标仍可续跑层2；不重画 SVG、不重复占预算。
+      if (!opts.svgOnly && opts.budget.svgOnly.get(budgetKey)) {
+        opts.budget.svgOnly.set(budgetKey, false);
+        continueWithImage = true;
+      } else {
+        opts.onFailure?.(opts.budget?.failures.get(budgetKey) || 'generation-failed');
+        return null;
+      }
+    }
     const existing = this.inFlight.get(flightKey);
     if (existing) {
+      opts.budget?.jobs.set(budgetKey, existing);
+      opts.budget?.svgOnly.set(budgetKey, Boolean(opts.svgOnly));
       opts.signal?.throwIfAborted();
       const result = await existing;
       opts.signal?.throwIfAborted();
+      if (!result) opts.onFailure?.('generation-failed');
       return result;
     }
 
-    const job = this.withSlot(() => this.generate(key, subject, style, opts), opts.signal);
+    if (opts.budget && opts.budget.left <= 0 && !continueWithImage) {
+      opts.onFailure?.('budget-exhausted');
+      return null;
+    }
+    if (opts.budget && !continueWithImage) opts.budget.left -= 1;
+    let failureReason = opts.budget?.failures.get(budgetKey) || 'generation-failed';
+    const job = this.withSlot(() => this.generate(key, subject, style, {
+      ...opts, ...(continueWithImage ? { skipSvg: true } : {}),
+      onFailure: (reason) => { failureReason = reason; },
+    }), opts.signal);
+    opts.budget?.jobs.set(budgetKey, job);
+    opts.budget?.svgOnly.set(budgetKey, Boolean(opts.svgOnly));
     this.inFlight.set(flightKey, job);
     try {
-      return await job;
+      const result = await job;
+      if (!result) {
+        opts.budget?.failures.set(budgetKey, failureReason);
+        opts.onFailure?.(failureReason);
+      }
+      return result;
     } finally {
       this.inFlight.delete(flightKey);
     }
@@ -409,7 +474,7 @@ export class AssetGenService implements OnApplicationBootstrap {
   async loadSubjectSvg(
     subjectRaw: string,
     signal?: AbortSignal,
-    opts: { cacheOnly?: boolean; styleId?: string } = {},
+    opts: Pick<GenerationOptions, 'cacheOnly' | 'styleId' | 'budget' | 'onFailure'> = {},
   ): Promise<{ markup: string; canvas: number; box?: SvgContentBox; geometry?: PropGeometry } | null> {
     signal?.throwIfAborted();
     const subject = String(subjectRaw || '').trim().slice(0, 12);
@@ -419,6 +484,8 @@ export class AssetGenService implements OnApplicationBootstrap {
       signal,
       cacheOnly: opts.cacheOnly,
       styleId: opts.styleId,
+      budget: opts.budget,
+      onFailure: opts.onFailure,
     });
     signal?.throwIfAborted();
     if (!icon || icon.layer !== 'svg') return null;
@@ -426,12 +493,14 @@ export class AssetGenService implements OnApplicationBootstrap {
     try {
       raw = await fs.readFile(icon.filePath, 'utf-8');
     } catch (error: any) {
+      opts.onFailure?.('generated-svg-read-failed');
       this.logger.warn(`[AssetGen] read svg failed for "${subject}": ${error?.message || 'unknown'}`);
       return null;
     }
     // 缓存里的文件可能早于当前校验规则（STYLE_VERSION 变更前生成的），再验一次
     const validation = validateGeneratedSvg(raw);
     if (!validation.ok) {
+      opts.onFailure?.(`cached-svg-invalid: ${(validation as { reason?: string }).reason || 'invalid'}`);
       this.logger.warn(
         `[AssetGen] cached svg for "${subject}" no longer valid: ${(validation as { reason?: string }).reason || 'invalid'}`,
       );
@@ -439,6 +508,7 @@ export class AssetGenService implements OnApplicationBootstrap {
     }
     const inner = stripSvgOuter(raw);
     if (!inner) {
+      opts.onFailure?.('generated-svg-unmeasurable');
       this.logger.warn(`[AssetGen] svg for "${subject}" has no measurable viewBox`);
       return null;
     }
@@ -475,10 +545,10 @@ export class AssetGenService implements OnApplicationBootstrap {
     key: string,
     subject: string,
     style: VisualStyleSpec,
-    opts: { svgOnly?: boolean; signal?: AbortSignal } = {},
+    opts: Pick<GenerationOptions, 'svgOnly' | 'signal' | 'onFailure'> & { skipSvg?: boolean } = {},
   ): Promise<GeneratedIcon | null> {
     // 层1：LLM 现画 SVG（首画 + 最多一轮带拒绝原因的重画）
-    const drawn = await this.drawAcceptedSvg(subject, style, opts.signal);
+    const drawn = opts.skipSvg ? null : await this.drawAcceptedSvg(subject, style, opts.signal, opts.onFailure);
     opts.signal?.throwIfAborted();
     if (drawn) {
       const saved = await this.save(
@@ -492,6 +562,7 @@ export class AssetGenService implements OnApplicationBootstrap {
       );
       opts.signal?.throwIfAborted();
       if (saved) return saved;
+      opts.onFailure?.('svg-save-failed');
     }
 
     if (opts.svgOnly) {
@@ -512,10 +583,12 @@ export class AssetGenService implements OnApplicationBootstrap {
           const saved = await this.save(key, subject, 'image', image, style, verdict.passed, opts.signal);
           opts.signal?.throwIfAborted();
           if (saved) return saved;
+          opts.onFailure?.('image-save-failed');
         } else {
+          opts.onFailure?.(`image-admission-rejected: ${verdict.reason}`);
           this.logger.warn(`[AssetGen] "${subject}" layer2 image rejected by vision: ${verdict.reason}`);
         }
-      }
+      } else opts.onFailure?.('image-generation-failed');
     }
 
     this.logger.warn(`[AssetGen] "${subject}" all layers failed — caller falls back to vector/placeholder`);
@@ -539,6 +612,7 @@ export class AssetGenService implements OnApplicationBootstrap {
     subject: string,
     style: VisualStyleSpec,
     signal?: AbortSignal,
+    onFailure?: (reason: string) => void,
   ): Promise<{ svg: string; visionPassed?: boolean } | null> {
     signal?.throwIfAborted();
     let feedback: DrawFeedback | undefined;
@@ -566,6 +640,7 @@ export class AssetGenService implements OnApplicationBootstrap {
         feedback = { reason: attempt.reason || '未知原因', sample: attempt.sample };
         // 预算被吃光这类失败重画也不会变好，直接放弃，省掉一次 30s 的空转
         if (attempt.fatal) {
+          onFailure?.(`svg-draw-rejected: ${feedback.reason}`);
           this.logger.warn(
             `[AssetGen] "${subject}" layer1 give up without redraw: ${feedback.reason}`,
           );
@@ -578,7 +653,10 @@ export class AssetGenService implements OnApplicationBootstrap {
         `[AssetGen] "${subject}" layer1 round ${round}/${MAX_DRAW_ROUNDS} rejected: ${feedback.reason}` +
           (more ? ' — redrawing once with feedback' : ''),
       );
-      if (!more) return null;
+      if (!more) {
+        onFailure?.(`svg-draw-or-admission-rejected: ${feedback.reason}`);
+        return null;
+      }
     }
     return null;
   }

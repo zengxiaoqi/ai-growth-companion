@@ -1,0 +1,19 @@
+name: Probe InstaBox host
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install -g instabox
+      - name: Probe host tools
+        env:
+          INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
+        run: |
+          printf '%s' 'which flutter dart node; ls /data/ai-growth-companion/src/backend/public | head; du -sh /data/ai-growth-companion/src/backend/public; ls /data' | instabox exec yes --stdin --timeout 120 -- sh -s

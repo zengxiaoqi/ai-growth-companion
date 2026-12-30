@@ -3,7 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lingxi_companion/services/api_service.dart';
 
-class _Transport extends HttpClientAdapter {
+class _Transport implements HttpClientAdapter {
   _Transport(this.failures, {this.status});
   final int failures;
   final int? status;

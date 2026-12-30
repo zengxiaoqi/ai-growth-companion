@@ -65,6 +65,7 @@ jobs:
             "sed -i \"s|^LLM_AUTHOR_MODEL=.*|LLM_AUTHOR_MODEL=$MODEL|\" .env" \
             "sed -i \"s|^LLM_API_KEY=.*|LLM_API_KEY=$KEY|\" .env" \
             "grep -q \"^LLM_REASONING_EFFORT=\" .env && sed -i \"s|^LLM_REASONING_EFFORT=.*|LLM_REASONING_EFFORT=$EFFORT|\" .env || echo \"LLM_REASONING_EFFORT=$EFFORT\" >> .env" \
+            'grep -q "^VIDEO_QA_GATE=" .env && sed -i "s|^VIDEO_QA_GATE=.*|VIDEO_QA_GATE=warn|" .env || echo "VIDEO_QA_GATE=warn" >> .env' \
             'grep -E "^LLM_(BASE_URL|MODEL|REASONING)" .env' \
             | instabox exec yes --stdin --timeout 180 -- sh -s
 

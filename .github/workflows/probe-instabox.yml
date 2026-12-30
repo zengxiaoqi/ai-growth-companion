@@ -12,17 +12,10 @@ jobs:
         with:
           node-version: 22
       - run: npm install -g instabox
-      - name: Switch LLM model to glm-5.2
+      - name: Probe backend errors
         env:
           INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
           PROBE_SCRIPT: |
             cd /data/ai-growth-companion
-            cp .env .env.bak-20261230
-            sed -i 's/^LLM_MODEL=.*/LLM_MODEL=glm-5.2/' .env
-            sed -i 's/^LLM_MODEL_CASUAL=.*/LLM_MODEL_CASUAL=glm-5.2/' .env
-            sed -i 's/^LLM_AUTHOR_MODEL=.*/LLM_AUTHOR_MODEL=glm-5.2/' .env
-            grep -E "^LLM_(MODEL|AUTHOR)" .env
-            docker compose -f docker-compose.instabox.yml up -d backend
-            sleep 20
-            docker compose -f docker-compose.instabox.yml logs --tail=30 backend 2>&1 | grep -iE "LLM client|started|listening" | tail -5
+            docker compose -f docker-compose.instabox.yml logs --tail=1500 backend 2>&1 | grep -iE "error|failed|exception" | grep -vE "Remotion project not found|load errors" | tail -50
         run: printf '%s' "$PROBE_SCRIPT" | instabox exec yes --stdin --timeout 300 -- sh -s

@@ -105,7 +105,6 @@ export {
 
 // Tool system
 export { BaseTool } from './tools/base-tool';
-export { buildTool } from './tools/tool-builder';
 export { RegisterTool, isToolRegistered } from './tools/decorators/register-tool';
 export { ToolMeta, getToolMeta } from './tools/decorators/tool-metadata';
 export { ToolRegistryService } from './tools/tool-registry.service';
@@ -141,6 +140,3 @@ export type { ActiveSession } from './conversation/conversation.service';
 // LLM
 export { LlmClientService } from './llm/llm-client.service';
 export { RetryStrategy } from './llm/retry.strategy';
-
-// Safety
-export { ContentSafetyService } from './safety/content-safety.service';

@@ -11,6 +11,7 @@ import { AddVideoQaColumns1795270584987 } from '../../src/database/migrations/17
 import { AddContentSource1795271000000 } from '../../src/database/migrations/1795271000000-AddContentSource';
 import { AddVideoReliabilityColumns1795788000000 } from '../../src/database/migrations/1795788000000-AddVideoReliabilityColumns';
 import { CreateBrainTrainingAttempts1798500000000 } from '../../src/database/migrations/1798500000000-CreateBrainTrainingAttempts';
+import { CreateParentLlmConfig1798600000000 } from '../../src/database/migrations/1798600000000-CreateParentLlmConfig';
 
 /**
  * The baseline migration has exactly one job worth testing: after it runs, the
@@ -62,6 +63,7 @@ async function buildFromMigrations(): Promise<DataSource> {
       AddContentSource1795271000000,
       AddVideoReliabilityColumns1795788000000,
       CreateBrainTrainingAttempts1798500000000,
+      CreateParentLlmConfig1798600000000,
     ] as any[],
     migrationsRun: false,
     synchronize: false,
@@ -122,6 +124,7 @@ describe('baseline migration', () => {
       'AddContentSource1795271000000',
       'AddVideoReliabilityColumns1795788000000',
       'CreateBrainTrainingAttempts1798500000000',
+      'CreateParentLlmConfig1798600000000',
     ]);
   });
 

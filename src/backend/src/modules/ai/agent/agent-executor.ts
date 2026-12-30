@@ -17,7 +17,7 @@ import {
 } from '../../../agent-framework/core/types/age-group';
 import { stripThinking, extractThinking } from '../../../agent-framework/core';
 import { ACTIVITY_TYPES } from '../../../agent-framework/core/types/tool-metadata';
-import type { LlmMessage } from '../../../agent-framework/core';
+import type { LlmMessage, LlmProviderOverride } from '../../../agent-framework/core';
 import type { ToolCallInfo, AgeGroup } from '../ai.types';
 
 const MAX_TOOL_ITERATIONS = 8;
@@ -204,6 +204,7 @@ export class AgentExecutor {
     bookId?: number,
     bookTitle?: string,
     careTopic?: string,
+    llmOverride?: LlmProviderOverride,
   ): Promise<{ reply: string; toolCalls: ToolCallInfo[] }> {
     // Save user message
     await this.conversationService.addMessage(sessionId, 'user', userMessage);
@@ -235,7 +236,16 @@ export class AgentExecutor {
     for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS; iteration++) {
       this.logger.log(`Agent iteration ${iteration + 1}`);
 
-      const response = await this.llmClient.chatCompletion(messages, tools);
+      const response = llmOverride
+        ? await this.llmClient.chatCompletion(
+            messages,
+            tools,
+            undefined,
+            undefined,
+            undefined,
+            { providerOverride: llmOverride },
+          )
+        : await this.llmClient.chatCompletion(messages, tools);
 
       // Check for tool calls
       if (response.toolCalls && response.toolCalls.length > 0) {
@@ -361,6 +371,7 @@ export class AgentExecutor {
     bookId?: number,
     bookTitle?: string,
     careTopic?: string,
+    llmOverride?: LlmProviderOverride,
   ): AsyncGenerator<{
     type: 'thinking' | 'token' | 'done' | 'tool_start' | 'tool_result' | 'error' | 'game_data';
     content?: string;
@@ -393,7 +404,16 @@ export class AgentExecutor {
     const toolCallLog: ToolCallInfo[] = [];
 
     for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS; iteration++) {
-      const response = await this.llmClient.chatCompletion(messages, tools);
+      const response = llmOverride
+        ? await this.llmClient.chatCompletion(
+            messages,
+            tools,
+            undefined,
+            undefined,
+            undefined,
+            { providerOverride: llmOverride },
+          )
+        : await this.llmClient.chatCompletion(messages, tools);
 
       if (response.toolCalls && response.toolCalls.length > 0) {
         // Emit thinking content if present (before tool calls)
@@ -514,7 +534,16 @@ export class AgentExecutor {
           `[STREAM] Non-streaming response was empty, making follow-up call without tools`,
         );
         try {
-          const followUp = await this.llmClient.chatCompletion(messages, undefined);
+          const followUp = llmOverride
+            ? await this.llmClient.chatCompletion(
+                messages,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                { providerOverride: llmOverride },
+              )
+            : await this.llmClient.chatCompletion(messages, undefined);
           cleanContent = stripThinking(followUp.content || '');
         } catch (err: any) {
           this.logger.warn(`[STREAM] Follow-up call failed: ${err.message}`);

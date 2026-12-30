@@ -801,6 +801,8 @@ class _ParentHomeContentState extends State<ParentHomeContent> {
               '一键生成教学动画视频', nextColor(), '/parent/quickVideoGenerator'),
           _ToolEntry(Icons.security_rounded, '家长控制', '学习时长与内容限制',
               nextColor(), '/parent/parentalControls'),
+          _ToolEntry(Icons.tune_rounded, '模型接入', '配置家庭专属 AI 模型接口',
+              nextColor(), '/parent/modelAccess'),
         ],
       ),
       _ToolGroupData(

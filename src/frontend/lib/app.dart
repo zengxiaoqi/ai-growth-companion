@@ -23,6 +23,7 @@ import 'screens/parent/lesson_generator_screen.dart';
 import 'screens/parent/draft_manager_screen.dart';
 import 'screens/parent/quick_video_generator_screen.dart';
 import 'screens/parent/child_manager_screen.dart';
+import 'screens/parent/model_access_screen.dart';
 import 'screens/parent/video_download_screen.dart';
 import 'screens/reward/reward_home_screen.dart';
 import 'screens/child/emergency_call_screen.dart';
@@ -252,6 +253,11 @@ class LingxiApp extends StatelessWidget {
           case '/parent/childManager':
             return page(
               (_) => const ChildManagerScreen(),
+              slideFromRight,
+            );
+          case '/parent/modelAccess':
+            return page(
+              (_) => const ModelAccessScreen(),
               slideFromRight,
             );
 

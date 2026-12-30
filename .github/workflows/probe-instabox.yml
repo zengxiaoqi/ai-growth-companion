@@ -12,15 +12,11 @@ jobs:
         with:
           node-version: 22
       - run: npm install -g instabox
-      - name: Probe LLM errors
+      - name: Probe video render
         env:
           INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
           PROBE_SCRIPT: |
             cd /data/ai-growth-companion
-            docker compose -f docker-compose.instabox.yml logs --tail=600 backend 2>&1 | grep -iE "error|failed|403|401|404|429" | grep -vE "Remotion project|load errors|pi-ai|asset download" | tail -30
-            docker compose -f docker-compose.instabox.yml exec -T backend node -e '
-              (async()=>{for(const m of [process.env.LLM_MODEL,process.env.LLM_MODEL_CASUAL,"deepseek-flash"]){
-                const r=await fetch(process.env.LLM_BASE_URL+"/chat/completions",{method:"POST",headers:{Authorization:"Bearer "+process.env.LLM_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({model:m,messages:[{role:"user",content:"ping"}],max_tokens:5})});
-                console.log(m,"->",r.status,(await r.text()).slice(0,200));
-              }})()'
+            docker compose -f docker-compose.instabox.yml logs --tail=400 backend 2>&1 | grep -iE "remotion|render|video|chromium|error" | grep -vE "load errors|pi-ai" | tail -25
+            docker compose -f docker-compose.instabox.yml exec -T backend sh -c 'ls -la /video-remotion/node_modules/@remotion/cli/ 2>&1 | head -3; which chromium; ls /app/storage 2>/dev/null | head'
         run: printf '%s' "$PROBE_SCRIPT" | instabox exec yes --stdin --timeout 300 -- sh -s

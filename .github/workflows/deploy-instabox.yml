@@ -16,8 +16,25 @@ jobs:
   deploy:
     name: Pull and rebuild on InstaBox
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Build Flutter Web
+        working-directory: src/frontend
+        run: |
+          flutter pub get
+          flutter build web --release
+          bash post-build-web.sh
+          # canvaskit 体积大且主机已有，传输时排除，主机侧复用
+          tar -czf /tmp/flutter-web.tgz --exclude=canvaskit -C build/web .
+          ls -lh /tmp/flutter-web.tgz
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -50,3 +67,24 @@ jobs:
           done
           echo "Deployment failed after 6 attempts"
           exit 1
+
+      - name: Sync Flutter Web to host public dir
+        env:
+          INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
+        run: |
+          set -e
+          base64 -w0 /tmp/flutter-web.tgz > /tmp/flutter-web.b64
+          cat /tmp/flutter-web.b64 | instabox exec yes --stdin --timeout 600 -- sh -c '
+            set -e
+            base64 -d > /tmp/flutter-web.tgz
+            rm -rf /tmp/fw-new && mkdir -p /tmp/fw-new
+            tar -xzf /tmp/flutter-web.tgz -C /tmp/fw-new
+            PUB=/data/ai-growth-companion/src/backend/public
+            if [ -d "$PUB/canvaskit" ] && [ ! -d /tmp/fw-new/canvaskit ]; then
+              cp -a "$PUB/canvaskit" /tmp/fw-new/canvaskit
+            fi
+            rm -rf "$PUB.bak"
+            mv "$PUB" "$PUB.bak"
+            mv /tmp/fw-new "$PUB"
+            echo "Flutter Web synced: $(ls $PUB | head -5 | tr "\n" " ")"
+          '

@@ -1,6 +1,6 @@
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, Between, MoreThan } from 'typeorm';
+import { Repository, Between, MoreThan, EntityManager } from 'typeorm';
 import { BehaviorTemplate } from '../../database/entities/behavior-template.entity';
 import { PointRecord } from '../../database/entities/point-record.entity';
 import { Gift } from '../../database/entities/gift.entity';
@@ -157,15 +157,19 @@ export class RewardService {
     };
   }
 
-  async recordPoints(data: {
-    childId: number;
-    templateId?: number;
-    behaviorName: string;
-    points: number;
-    note?: string;
-    recordedBy: number;
-    recordedAt?: Date;
-  }) {
+  async recordPoints(
+    data: {
+      childId: number;
+      templateId?: number;
+      behaviorName: string;
+      points: number;
+      note?: string;
+      recordedBy: number;
+      recordedAt?: Date;
+    },
+    manager?: EntityManager,
+  ) {
+    const pointRecordRepo = manager?.getRepository(PointRecord) ?? this.pointRecordRepo;
     // 补打卡日期校验
     if (data.recordedAt) {
       const now = new Date();
@@ -186,7 +190,7 @@ export class RewardService {
     const dayEnd = new Date(dayStart);
     dayEnd.setDate(dayEnd.getDate() + 1);
 
-    const existingRecord = await this.pointRecordRepo.findOne({
+    const existingRecord = await pointRecordRepo.findOne({
       where: {
         childId: data.childId,
         behaviorName: data.behaviorName,
@@ -201,7 +205,7 @@ export class RewardService {
       return null; // 返回 null 表示重复打卡被拒绝
     }
 
-    const record = this.pointRecordRepo.create({
+    const record = pointRecordRepo.create({
       childId: data.childId,
       templateId: data.templateId || null,
       behaviorName: data.behaviorName,
@@ -210,7 +214,7 @@ export class RewardService {
       recordedBy: data.recordedBy,
       recordedAt: data.recordedAt || new Date(),
     });
-    const saved = await this.pointRecordRepo.save(record);
+    const saved = await pointRecordRepo.save(record);
     this.logger.log(
       `Points recorded: child=${data.childId}, behavior="${data.behaviorName}", points=${data.points}`,
     );

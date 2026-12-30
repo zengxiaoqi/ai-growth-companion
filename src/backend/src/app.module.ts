@@ -30,6 +30,7 @@ import { MemoryModule } from './modules/memory/memory.module';
 import { CareModule } from './modules/care/care.module';
 import { AppUpdateModule } from './modules/app-update/app-update.module';
 import { MusicModule } from './modules/music/music.module';
+import { BrainTrainingModule } from './modules/brain-training/brain-training.module';
 import { resolveSynchronize } from './database/resolve-synchronize';
 import { resolvePostgresSsl } from './database/resolve-postgres-ssl';
 
@@ -150,6 +151,7 @@ function resolveSqliteDriver(): 'better-sqlite3' | 'sqljs' {
     RecommendModule,
     ReportModule,
     GameModule,
+    BrainTrainingModule,
     VoiceModule,
     NotificationModule,
     SseModule,

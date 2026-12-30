@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { AbilityAssessment } from '../../database/entities/ability-assessment.entity';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -11,9 +11,16 @@ export class AbilitiesService {
     private assessmentRepository: Repository<AbilityAssessment>,
   ) {}
 
-  async create(userId: number, domain: string, score: number, evidence?: any) {
+  async create(
+    userId: number,
+    domain: string,
+    score: number,
+    evidence?: any,
+    manager?: EntityManager,
+  ) {
+    const repo = manager?.getRepository(AbilityAssessment) ?? this.assessmentRepository;
     const level = this.getLevel(score);
-    const assessment = this.assessmentRepository.create({
+    const assessment = repo.create({
       uuid: uuidv4(),
       userId,
       domain,
@@ -21,7 +28,7 @@ export class AbilitiesService {
       level,
       evidence: evidence || {},
     });
-    return this.assessmentRepository.save(assessment);
+    return repo.save(assessment);
   }
 
   async getByUser(userId: number) {
@@ -31,10 +38,10 @@ export class AbilitiesService {
     });
   }
 
-  async getLatestByDomain(userId: number, domain: string) {
-    return this.assessmentRepository.findOne({
+  async getLatestByDomain(userId: number, domain: string, manager?: EntityManager) {
+    return (manager?.getRepository(AbilityAssessment) ?? this.assessmentRepository).findOne({
       where: { userId, domain },
-      order: { assessedAt: 'DESC' },
+      order: { assessedAt: 'DESC', id: 'DESC' },
     });
   }
 
@@ -44,16 +51,27 @@ export class AbilitiesService {
    * The first write keeps the raw score. Used by the english-practice coach so
    * a single noisy observation cannot swing the child's level.
    */
-  async updateWithEma(userId: number, domain: string, score: number, evidence?: any) {
-    const latest = await this.getLatestByDomain(userId, domain);
+  async updateWithEma(
+    userId: number,
+    domain: string,
+    score: number,
+    evidence?: any,
+    manager?: EntityManager,
+  ) {
+    const latest = await this.getLatestByDomain(userId, domain, manager);
     const previousScore = latest?.score ?? null;
-    const newScore =
-      previousScore == null ? score : Math.round(0.7 * previousScore + 0.3 * score);
-    return this.create(userId, domain, newScore, {
-      ...(evidence || {}),
-      previousScore,
+    const newScore = previousScore == null ? score : Math.round(0.7 * previousScore + 0.3 * score);
+    return this.create(
+      userId,
+      domain,
       newScore,
-    });
+      {
+        ...(evidence || {}),
+        previousScore,
+        newScore,
+      },
+      manager,
+    );
   }
 
   private getLevel(score: number): string {

@@ -115,7 +115,7 @@ describe('AbilitiesService', () => {
       const result = await service.getLatestByDomain(1, 'math');
       expect(mockRepo.findOne).toHaveBeenCalledWith({
         where: { userId: 1, domain: 'math' },
-        order: { assessedAt: 'DESC' },
+        order: { assessedAt: 'DESC', id: 'DESC' },
       });
       expect(result).toEqual(assessment);
     });

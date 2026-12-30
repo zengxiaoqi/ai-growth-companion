@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Between, In, MoreThan, Repository } from 'typeorm';
+import { Between, EntityManager, In, MoreThan, Repository } from 'typeorm';
 import { createHash } from 'crypto';
 import { LearningPoint } from '../../database/entities/learning-point.entity';
 import { WrongQuestion } from '../../database/entities/wrong-question.entity';
@@ -12,6 +12,7 @@ export interface WrongQuestionReviewItem {
   correctAnswer?: string;
   isCorrect: boolean;
   explanation?: string;
+  metadata?: Record<string, any>;
 }
 
 @Injectable()
@@ -189,21 +190,29 @@ export class LearningArchiveService {
     });
   }
 
-  async recordWrongQuestions(params: {
-    childId: number;
-    sessionId?: string;
-    domain?: string;
-    activityType?: string;
-    reviewItems: WrongQuestionReviewItem[];
-  }): Promise<void> {
+  async recordWrongQuestions(
+    params: {
+      childId: number;
+      sessionId?: string;
+      domain?: string;
+      activityType?: string;
+      reviewItems: WrongQuestionReviewItem[];
+    },
+    manager?: EntityManager,
+  ): Promise<void> {
+    const wrongRepo = manager?.getRepository(WrongQuestion) ?? this.wrongRepo;
     const items = (params.reviewItems || []).filter((item) => !item.isCorrect && item.question);
     if (items.length === 0) return;
 
     for (const item of items) {
       const questionText = item.question.trim().slice(0, 2000);
-      const hash = createHash('sha256').update(`${params.childId}|${questionText}`).digest('hex');
+      const hash = createHash('sha256')
+        .update(
+          `${params.childId}|${questionText}${item.metadata ? `|${JSON.stringify(item.metadata.question ?? item.metadata)}` : ''}`,
+        )
+        .digest('hex');
 
-      const existing = await this.wrongRepo.findOne({
+      const existing = await wrongRepo.findOne({
         where: { childId: params.childId, questionHash: hash },
       });
 
@@ -216,11 +225,12 @@ export class LearningArchiveService {
         existing.explanation = item.explanation || existing.explanation;
         existing.status = 'new';
         existing.occurredAt = new Date();
-        await this.wrongRepo.save(existing);
+        existing.metadata = item.metadata ?? existing.metadata;
+        await wrongRepo.save(existing);
         continue;
       }
 
-      const row = this.wrongRepo.create({
+      const row = wrongRepo.create({
         childId: params.childId,
         sessionId: params.sessionId || null,
         domain: params.domain || null,
@@ -232,9 +242,9 @@ export class LearningArchiveService {
         explanation: item.explanation || null,
         status: 'new',
         occurredAt: new Date(),
-        metadata: null,
+        metadata: item.metadata ?? null,
       });
-      await this.wrongRepo.save(row);
+      await wrongRepo.save(row);
     }
   }
 

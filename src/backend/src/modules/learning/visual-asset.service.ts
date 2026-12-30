@@ -13,7 +13,7 @@ import {
 import { LESSON_NODE_ASSET_FAMILIES } from './lesson-node-assets.config';
 import type { SceneGraph } from './video/scene-graph';
 import type { FigureSpec } from './video/figure-spec';
-import { AssetGenService, stripSvgOuter, type SvgContentBox } from './asset-gen.service';
+import { AssetGenService, LessonAssetBudget, stripSvgOuter, type SvgContentBox } from './asset-gen.service';
 import { PROP_BUILTIN_CANVAS, PROP_BUILTIN_MARKUP } from './video/stage-pure/prop-builtin-markup';
 import type { PropGeometry } from './video/prop-geometry';
 
@@ -154,6 +154,7 @@ export type VisualAssetResolutionOptions = {
   allowExternalAssets?: boolean;
   /** 场景契约声明的视觉风格（生成素材时生效；缺省即默认风格） */
   styleId?: string;
+  budget?: LessonAssetBudget;
 };
 
 type ResolveSceneInput = {
@@ -173,6 +174,7 @@ type LocalManifest = {
 };
 
 type AssetRequest = {
+  topic?: string;
   kind: VisualAssetKind;
   role: string;
   query: string;
@@ -267,7 +269,7 @@ export class VisualAssetService {
       ...assets.map((asset) => asset.qualityScore),
       provider === 'svgFallback' ? 35 : 0,
     );
-    const qualityScore = requiresCharacter && !mainCharacter ? 35 : resolvedQualityScore;
+    const qualityScore = (requiresCharacter && !mainCharacter) || mainCharacter?.provider === 'svgFallback' ? 35 : resolvedQualityScore;
 
     return {
       mainCharacter,
@@ -299,10 +301,12 @@ export class VisualAssetService {
     if (animal) {
       const role = this.roleForAnimalAction(animal, action);
       requests.push({
+        topic,
         kind: 'character',
         role,
-        query: this.queryForRole(role),
+        query: animal,
         searchText: source,
+        exact: true,
         tags: [animal, role, action, 'animal'],
         minWidth: 256,
         minHeight: 200,
@@ -384,6 +388,10 @@ export class VisualAssetService {
       return local;
     }
 
+    if (request.kind === 'character' && request.tags.includes('animal')) {
+      return this.generateCharacter(request.query, request.topic || '', request.role, signal, options);
+    }
+
     if (request.kind !== 'character') {
       const vector = await this.resolveVectorAsset(request);
       if (vector) return vector;
@@ -434,6 +442,67 @@ export class VisualAssetService {
       height: 512,
       qualityScore: 96,
     };
+  }
+
+  /** 主角、交互演员与原生模板角色共用精确主体解析，不用弱相关图片冒充。 */
+  async resolveActorAsset(
+    actor: { id?: string; label?: string; assetSrc?: string }, topic: string,
+    signal?: AbortSignal, options: VisualAssetResolutionOptions = {},
+  ): Promise<VisualAsset> {
+    signal?.throwIfAborted();
+    const animal = inferAnimalFromText(actor.label || '', actor.id);
+    const subject = animal?.id || String(actor.label || actor.id || '').trim();
+    const request: AssetRequest = {
+      kind: 'character', role: 'interaction-actor', query: subject,
+      searchText: actor.label || subject, tags: [subject], exact: true,
+      minWidth: 0, minHeight: 0,
+    };
+    if (actor.assetSrc) return this.characterAsset(actor.assetSrc, request.role, 'local');
+    const local = this.resolveLocalAnimalVariant(request) ||
+      await this.resolveVectorAsset(request) ||
+      (animal ? await this.findLocalAsset({ ...request, role: animal.config.defaultRole }) : null);
+    if (local) return local;
+    return this.generateCharacter(subject, topic, request.role, signal, options);
+  }
+
+  private characterAsset(src: string, role: string, provider: VisualAsset['provider']): VisualAsset {
+    return { id: `${provider}-${role}`, kind: 'character', role, staticPath: src,
+      provider, license: provider === 'generated' ? 'generated' : 'cc0',
+      qualityScore: provider === 'svgFallback' ? 35 : 84 };
+  }
+
+  private async generateCharacter(
+    subject: string, topic: string, role: string, signal: AbortSignal | undefined,
+    options: VisualAssetResolutionOptions,
+  ): Promise<VisualAsset> {
+    let failureReason = 'generation-unavailable';
+    let generated: Awaited<ReturnType<AssetGenService['generateSubjectIcon']>> = null;
+    try {
+      if (this.assetGen) {
+        const opts = { signal, styleId: options.styleId, budget: options.budget,
+          onFailure: (reason: string) => { failureReason = reason; } };
+        // 不改总开关语义：off 时不读生成缓存；local 策略只读缓存。
+        if (this.assetGen.isEnabled) {
+          generated = await this.assetGen.generateSubjectIcon(subject, { ...opts, cacheOnly: true });
+          if (!generated && options.allowExternalAssets !== false) {
+            failureReason = 'generation-failed';
+            generated = await this.assetGen.generateSubjectIcon(subject, opts);
+          }
+        } else failureReason = 'generation-disabled';
+      }
+    } catch {
+      signal?.throwIfAborted();
+      failureReason = 'generation-error';
+    }
+    signal?.throwIfAborted();
+    await this.recordAssetMiss(subject, topic, Boolean(generated), role, 'character',
+      generated ? `generated-${generated.layer}` : 'generated',
+      generated ? 'generated-rescued' : 'placeholder-final', generated ? undefined : failureReason);
+    if (generated) return this.characterAsset(generated.staticPath, role, 'generated');
+    // 明示缺图而非无字圆圈；data URI 无需额外写盘，标签必须 XML 转义。
+    const label = subject.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><rect x="8" y="8" width="240" height="240" rx="16" fill="#fff4df" stroke="#a76b19" stroke-dasharray="8 5"/><text x="128" y="112" text-anchor="middle" font-size="22">素材缺失</text><text x="128" y="154" text-anchor="middle" font-size="18">${label}</text></svg>`;
+    return this.characterAsset(`data:image/svg+xml,${encodeURIComponent(svg)}`, role, 'svgFallback');
   }
 
   /**
@@ -579,13 +648,13 @@ export class VisualAssetService {
         }
         const resolved = await this.resolveSubjectIcon(node.subject, topic, budget, signal, options);
         signal?.throwIfAborted();
-        if (resolved) {
+        if (resolved?.src) {
           icons[node.id] = resolved.src;
           // 生成救回的 miss 仍记一笔（带 rescued 标记）：这是素材库该往哪儿扩的依据
           if (resolved.generated) await this.recordAssetMiss(node.subject, topic, true, 'graph-node', 'character', resolved.layer);
           return;
         }
-        await this.recordAssetMiss(node.subject, topic, false, 'graph-node');
+        await this.recordAssetMiss(node.subject, topic, false, 'graph-node', 'character', 'vector', 'placeholder-final', resolved?.failureReason);
       }),
     );
     return icons;
@@ -632,11 +701,11 @@ export class VisualAssetService {
         }
         const hit = await this.resolveSubjectIcon(subject, topic, budget, signal, options);
         signal?.throwIfAborted();
-        if (hit) {
+        if (hit?.src) {
           resolved.set(subject, hit.src);
           if (hit.generated) await this.recordAssetMiss(subject, topic, true, 'figure-subject', 'character', hit.layer);
         } else {
-          await this.recordAssetMiss(subject, topic, false, 'figure-subject');
+          await this.recordAssetMiss(subject, topic, false, 'figure-subject', 'character', 'vector', 'placeholder-final', hit?.failureReason);
         }
       }),
     );
@@ -693,11 +762,14 @@ export class VisualAssetService {
     }
     const cacheOnly = options.allowExternalAssets === false;
     if (!this.assetGen || (!this.assetGen.isEnabled && !cacheOnly)) {
-      await this.recordAssetMiss(subject, '', false, 'prop');
+      await this.recordAssetMiss(subject, '', false, 'prop', 'character', 'vector', 'placeholder-final', 'generation-disabled');
       return null;
     }
     const styleId = options.styleId;
-    const styleOpts = styleId ? { styleId } : {};
+    let failureReason = 'generation-failed';
+    const styleOpts = { ...(styleId ? { styleId } : {}), ...(options.budget ? {
+      budget: options.budget, onFailure: (reason: string) => { failureReason = reason; },
+    } : {}) };
     let generatedSvg: Awaited<ReturnType<AssetGenService['loadSubjectSvg']>>;
     try {
       generatedSvg = signal
@@ -705,11 +777,12 @@ export class VisualAssetService {
         : await this.assetGen.loadSubjectSvg(subject, undefined, { cacheOnly, ...styleOpts });
     } catch (error) {
       signal?.throwIfAborted();
-      await this.recordAssetMiss(subject, '', false, 'prop', 'character', 'generated-svg');
+      await this.recordAssetMiss(subject, '', false, 'prop', 'character', 'generated-svg', 'placeholder-final', 'generation-error');
       throw error;
     }
     signal?.throwIfAborted();
-    await this.recordAssetMiss(subject, '', Boolean(generatedSvg), 'prop', 'character', cacheOnly ? 'generated-cache-svg' : 'generated-svg');
+    await this.recordAssetMiss(subject, '', Boolean(generatedSvg), 'prop', 'character', cacheOnly ? 'generated-cache-svg' : 'generated-svg',
+      generatedSvg ? 'generated-rescued' : 'placeholder-final', generatedSvg ? undefined : failureReason);
     return generatedSvg;
   }
 
@@ -774,7 +847,7 @@ export class VisualAssetService {
     budget: { left: number },
     signal?: AbortSignal,
     options: VisualAssetResolutionOptions = {},
-  ): Promise<{ src: string; generated: boolean; layer?: string } | null> {
+  ): Promise<{ src: string; generated: boolean; layer?: string; failureReason?: string } | null> {
     signal?.throwIfAborted();
     const base: AssetRequest = {
       kind: 'character',
@@ -793,30 +866,43 @@ export class VisualAssetService {
 
     if (options.allowExternalAssets === false) return null;
 
-    if (this.assetGen?.isEnabled && budget.left > 0) {
-      budget.left -= 1;
+    let failureReason = 'generation-disabled';
+    if (this.assetGen?.isEnabled && (options.budget || budget.left > 0)) {
+      if (!options.budget) budget.left -= 1;
+      failureReason = 'generation-failed';
+      const shared = options.budget ? { budget: options.budget,
+        onFailure: (reason: string) => { failureReason = reason; } } : {};
       const styleId = options.styleId;
-      const generated = styleId
+      let generated: Awaited<ReturnType<AssetGenService['generateSubjectIcon']>>;
+      try {
+        generated = styleId
         ? await this.assetGen.generateSubjectIcon(subject, {
             ...(signal ? { signal } : {}),
             styleId,
+            ...shared,
           })
-        : signal
-          ? await this.assetGen.generateSubjectIcon(subject, { signal })
+        : signal || options.budget
+          ? await this.assetGen.generateSubjectIcon(subject, { ...(signal ? { signal } : {}), ...shared })
           : await this.assetGen.generateSubjectIcon(subject);
+      } catch {
+        signal?.throwIfAborted();
+        failureReason = 'generation-error';
+      }
       if (generated) return { src: generated.staticPath, generated: true, layer: `generated-${generated.layer}` };
     } else if (this.assetGen?.isEnabled && budget.left <= 0) {
       this.logger.warn(
         `[resolveSubjectIcon] "${subject}" (topic=${topic}) generation budget exhausted — placeholder fallback`,
       );
+      failureReason = 'budget-exhausted';
     }
-    return null;
+    return { src: '', generated: false, failureReason };
   }
 
   private async recordAssetMiss(
     subject: string, topic: string, rescued = false, role = 'graph-node',
     kind: VisualAssetKind = 'character', sourceLayer = 'vector',
     outcome = rescued ? 'generated-rescued' : 'placeholder-final',
+    failureReason?: string,
   ): Promise<void> {
     try {
       const verdict = await this.classifyMiss(subject, kind, role);
@@ -831,6 +917,7 @@ export class VisualAssetService {
         subject,
         topic,
         reason: verdict.reason,
+        ...(failureReason ? { failureReason } : {}),
         ...(verdict.nearestRole ? { nearest: verdict.nearestRole } : {}),
         ...(verdict.nearestAlias ? { nearestAlias: verdict.nearestAlias } : {}),
         overlap: verdict.overlap,

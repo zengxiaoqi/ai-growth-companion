@@ -131,6 +131,8 @@ export type BlenderFrameSequence = {
 };
 
 export type TeachingSlide = {
+  /** 按角色身份解析的素材；包含生成图或明确标注缺图的占位，不按位置猜主角。 */
+  characterAssets?: Record<string, string>;
   title: string;
   emoji?: string;
   subtitle?: string;

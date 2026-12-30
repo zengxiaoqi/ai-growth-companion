@@ -31,6 +31,7 @@ import {
   type VisualAsset,
   type SceneVisualAssetPlan,
 } from './visual-asset.service';
+import { LessonAssetBudget } from './asset-gen.service';
 import { normalizeSceneGraph } from './video/scene-graph';
 import { resolveSceneVenues, type SceneWorld, type SlideGeometry } from './video/scene-venue';
 import { resolveSceneMood } from './video/mood-arc';
@@ -1670,6 +1671,7 @@ export class VideoGenerationAgentService {
       const arbitration: ArbitrationResult = !authoredTemplate
         ? { template, decision: 'keep' }
         : arbitrateNativeTemplate({
+        resolvesCharacterAssets: Boolean(this.visualAssetService),
         template,
         templateParams: rawTemplateParams,
         cast: sceneCast,
@@ -1910,7 +1912,7 @@ export class VideoGenerationAgentService {
      * 老分镜没有声明，`pending` 为空，这里零调用零时延——所以这段放在
      * 装配期不会拖慢任何现有课程。
      */
-    const assetOptions = { allowExternalAssets: options.assetPolicy !== 'local' };
+    const assetOptions = { allowExternalAssets: options.assetPolicy !== 'local', budget: new LessonAssetBudget() };
     // local 策略不再整段跳过：只读已有缓存（内置几何 + 磁盘缓存），
     // 缺几何的道具在附件里标 contract-unfulfilled（方案 §6.2）。
     const propArt = await resolveLessonPropArt(
@@ -1967,8 +1969,25 @@ export class VideoGenerationAgentService {
           );
         }
         signal?.throwIfAborted();
+        const characterAssets: Record<string, string> = {};
+        // 原生模板与交互舞台按各自声明的身份取图；绝不把本幕唯一主角图贴给其他角色。
+        const cast: Array<{ id: string; label: string; assetSrc?: string }> = [...(scene.interaction?.actors || [])];
+        if (scene.template === 'language.story-scene') {
+          for (const label of scene.templateParams?.characters || []) {
+            if (typeof label === 'string' && !cast.some((actor) => actor.label === label)) {
+              cast.push({ id: '', label });
+            }
+          }
+        }
+        await Promise.all(cast.map(async (actor) => {
+          const asset = await this.visualAssetService!.resolveActorAsset(actor, topic, signal, sceneAssetOptions);
+          actor.assetSrc = asset.staticPath;
+          if (actor.id) characterAssets[actor.id] = asset.staticPath;
+          if (actor.label) characterAssets[actor.label] = asset.staticPath;
+        }));
         return {
           ...scene,
+          characterAssets,
           visualAssets: this.toSceneVisualAssets(plan),
           graphIcons,
         };
@@ -2347,6 +2366,7 @@ type SceneInteractionView = {
 };
 
 type GeneratedScene = {
+  characterAssets?: Record<string, string>;
   id: string;
   title: string;
   narration: string;
@@ -3479,8 +3499,8 @@ const PropGlyphNode: React.FC<{
  * 矢量角色：优先用素材库的动物 SVG（32x32 viewBox 的精细 path，放大不失真），
  * 用纯代码驱动动画——入场弹性、呼吸起伏、身体前倾、手臂递出/接过/挥手。
  * 交互幕要同时出现两个不同角色，characterAssetSrc 每幕只解析一个主角，
- * 所以这里按 actor.id 直接拼矢量素材路径，两个角色各自加载各自的 SVG。
- * 没有矢量素材的角色（如北极熊）回退到 emoji，保证任何 id 都能出画面。
+ * 装配层下发各自的 assetSrc（库→生成→显式占位）；旧任务没有 assetSrc 时
+ * 才保留原来的矢量/emoji 兼容路径。
  */
 const ActorFigure: React.FC<{
   actor: InteractionActorView;
@@ -3544,7 +3564,7 @@ const ActorFigure: React.FC<{
         >
           {hasVector ? (
             <Img
-              src={staticFile(actor.assetSrc || "assets/vector/animals/" + actor.id + ".svg")}
+              src={actor.assetSrc?.startsWith("data:") ? actor.assetSrc : staticFile(actor.assetSrc || "assets/vector/animals/" + actor.id + ".svg")}
               style={{ width: 288, height: 288, objectFit: "contain", transform: "scaleX(" + facing + ")" }}
             />
           ) : emoji ? (
@@ -4037,7 +4057,7 @@ const TopicVisual: React.FC<{ scene: GeneratedScene }> = ({ scene }) => {
     return (
       <div style={{ position: "relative", width: boxW, height: boxH }}>
         <Img
-          src={staticFile(scene.visualAssets.characterAssetSrc)}
+          src={scene.visualAssets.characterAssetSrc.startsWith("data:") ? scene.visualAssets.characterAssetSrc : staticFile(scene.visualAssets.characterAssetSrc)}
           style={{
             position: "absolute",
             left: (boxW - imgW) / 2 + drift,
@@ -6376,6 +6396,7 @@ const NativeTemplateStage: React.FC<{ scene: GeneratedScene; duration: number }>
       narration: scene.narration,
       durationFrames: duration,
       subtitlePages: scene.subtitlePages,
+      characterAssets: scene.characterAssets,
       whiteboard: scene.whiteboard as TeachingSlide['whiteboard'],
       ...(contract ? { contract } : {}),
       animationTemplate: {

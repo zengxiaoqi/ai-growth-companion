@@ -1,6 +1,8 @@
 import React from "react";
 import {
   AbsoluteFill,
+  Img,
+  staticFile,
   interpolate,
   spring,
   useCurrentFrame,
@@ -2388,7 +2390,16 @@ const CHARACTER_SHAPES = new Set([
   "chicken",
 ]);
 
-export const renderCharacter = (name: string, size: number) => {
+export const renderCharacter = (name: string, size: number, assetSrc?: string) => {
+  if (assetSrc) {
+    return (
+      <Img
+        src={assetSrc.startsWith("data:") ? assetSrc : staticFile(assetSrc)}
+        alt={name}
+        style={{ width: size, height: size, objectFit: "contain" }}
+      />
+    );
+  }
   // 名称解析不到形象时会退到通用小朋友轮廓；保留 label，
   // 至少让画面能看出「这是谁」，不再是无字灰圆。
   const descriptor = resolveSvgItem(name);
@@ -3103,7 +3114,7 @@ export const StorySceneScene: React.FC<AnimatedSceneProps> = ({
               userSelect: "none",
             }}
           >
-            {renderCharacter(char, characterSize)}
+            {renderCharacter(char, characterSize, data.characterAssets?.[char])}
           </div>
         );
       })}

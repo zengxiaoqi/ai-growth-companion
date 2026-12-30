@@ -37,6 +37,8 @@ export const STORY_SCENE_TEMPLATE_ID = 'language.story-scene';
 export type CastMember = { id: string; label: string };
 
 export type ArbitrationInput = {
+  /** 装配方承诺为全部角色下发图片或显式缺图占位；否则仍按内置词表核对。 */
+  resolvesCharacterAssets?: boolean;
   template: string;
   templateParams?: Record<string, any>;
   /** 本幕主角：演出动作的角色 + 旁白点名的角色，按出现顺序去重 */
@@ -287,7 +289,7 @@ function arbitrateStoryScene(input: ArbitrationInput): ArbitrationResult {
   // 只核对旁白点名的动物主角：params.characters 里的普通人名（小明/小雨）
   // 由 story-scene 画成通用小朋友，属于可接受的"人"形象，不因此整幕让位。
   const missingCast = undrawableCharacters(input.cast);
-  if (missingCast.length > 0) {
+  if (missingCast.length > 0 && !input.resolvesCharacterAssets) {
     return {
       template: YIELDED_TEMPLATE_ID,
       decision: 'yield',

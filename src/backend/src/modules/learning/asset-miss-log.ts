@@ -13,6 +13,7 @@ export async function appendAssetMiss(event: {
   sourceLayer: string;
   topic?: string;
   reason?: string;
+  failureReason?: string;
   nearest?: string;
   nearestAlias?: string;
   overlap?: number;

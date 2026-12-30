@@ -16,6 +16,9 @@ services:
       - .env
     volumes:
       - backend-data:/app/data
+      - backend-vector:/video-remotion/public/assets/vector
+      - backend-generated:/video-remotion/public/.generated
+      - backend-storage:/app/storage
       - ./src/backend/public:/app/public
     networks:
       - lingxi-network
@@ -51,6 +54,12 @@ services:
 
 volumes:
   backend-data:
+    driver: local
+  backend-vector:
+    driver: local
+  backend-generated:
+    driver: local
+  backend-storage:
     driver: local
 
 networks:

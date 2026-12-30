@@ -2,6 +2,7 @@ services:
   backend:
     image: ${BACKEND_IMAGE:-ghcr.io/zengxiaoqi/ai-growth-companion/backend:latest}
     container_name: lingxi-backend
+    user: root
     ports:
       - "3000:3000"
     environment:
@@ -14,6 +15,9 @@ services:
       - DASHSCOPE_API_KEY=${DASHSCOPE_API_KEY}
     volumes:
       - backend-data:/app/data
+      - backend-vector:/video-remotion/public/assets/vector
+      - backend-generated:/video-remotion/public/.generated
+      - backend-storage:/app/storage
     networks:
       - lingxi-network
     restart: unless-stopped
@@ -56,6 +60,12 @@ services:
 
 volumes:
   backend-data:
+    driver: local
+  backend-vector:
+    driver: local
+  backend-generated:
+    driver: local
+  backend-storage:
     driver: local
 
 networks:

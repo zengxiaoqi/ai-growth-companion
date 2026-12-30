@@ -6,11 +6,11 @@
  */
 
 import { Injectable, Logger } from '@nestjs/common';
-import { promises as fs } from 'fs';
-import * as os from 'os';
+import { constants, promises as fs } from 'fs';
 import * as path from 'path';
 import { BaseTool } from '../base-tool';
 import { RegisterTool } from '../decorators/register-tool';
+import { resolveHostToolPath } from '../host-tool-policy';
 import type { ToolMetadata, ToolResult, ToolExecutionContext } from '../../core';
 
 type ReadFileArgs = {
@@ -35,8 +35,6 @@ const MAX_TOOL_CONTENT = 2800;
 @Injectable()
 @RegisterTool()
 export class ReadFileTool extends BaseTool<ReadFileArgs> {
-  private readonly logger = new Logger(ReadFileTool.name);
-
   readonly metadata: ToolMetadata = {
     name: 'readFile',
     description: '读取指定路径的文件内容，路径必须在允许的工作目录内',
@@ -62,19 +60,30 @@ export class ReadFileTool extends BaseTool<ReadFileArgs> {
     const filePath = this.toText(args?.path);
     if (!filePath) return this.fail('path is required');
 
-    const safety = this.validatePath(filePath);
-    if (!safety.safe) return this.fail(`Path rejected: ${safety.reason}`);
-
     try {
-      const resolved = path.resolve(filePath);
-      const stat = await fs.stat(resolved);
-
-      if (stat.size > MAX_READ_SIZE) {
-        return this.fail(`File too large: ${stat.size} bytes (max ${MAX_READ_SIZE})`);
-      }
-
+      const resolved = await resolveHostToolPath(filePath);
       const encoding = (args?.encoding || 'utf-8') as BufferEncoding;
-      const content = await fs.readFile(resolved, encoding);
+      const handle = await fs.open(resolved, constants.O_RDONLY | constants.O_NOFOLLOW);
+      let content: string;
+      let stat: Awaited<ReturnType<typeof handle.stat>>;
+      try {
+        stat = await handle.stat();
+        if (!stat.isFile()) return this.fail('Path rejected: target must be a regular file');
+        if (stat.size > MAX_READ_SIZE) {
+          return this.fail(`File too large: ${stat.size} bytes (max ${MAX_READ_SIZE})`);
+        }
+        const buffer = Buffer.alloc(MAX_READ_SIZE + 1);
+        let bytesRead = 0;
+        while (bytesRead < buffer.length) {
+          const chunk = await handle.read(buffer, bytesRead, buffer.length - bytesRead, bytesRead);
+          if (chunk.bytesRead === 0) break;
+          bytesRead += chunk.bytesRead;
+        }
+        if (bytesRead > MAX_READ_SIZE) return this.fail('File too large');
+        content = buffer.subarray(0, bytesRead).toString(encoding);
+      } finally {
+        await handle.close();
+      }
       if (content.length > MAX_TOOL_CONTENT) {
         return this.ok({
           path: resolved,
@@ -97,31 +106,6 @@ export class ReadFileTool extends BaseTool<ReadFileArgs> {
       }
       return this.fail(`Read failed: ${error instanceof Error ? error.message : 'unknown'}`);
     }
-  }
-
-  private validatePath(filePath: string): { safe: boolean; reason?: string } {
-    // Path traversal check
-    const normalized = path.normalize(filePath);
-    if (normalized.includes('..')) {
-      return { safe: false, reason: 'Path traversal detected' };
-    }
-
-    // Must be under project root or temp dir
-    const resolved = path.resolve(normalized);
-    const projectRoot = process.cwd();
-    const tmpDir = os.tmpdir();
-    // 渲染任务沙箱（remotion 项目在 backend cwd 之外）：与 writeFile 同口径
-    if (resolved.includes(`${path.sep}.generated${path.sep}`)) {
-      return { safe: true };
-    }
-    if (!resolved.startsWith(projectRoot) && !resolved.startsWith(tmpDir)) {
-      return {
-        safe: false,
-        reason: 'Path must be within project directory or temp directory',
-      };
-    }
-
-    return { safe: true };
   }
 
   private toText(value: unknown, fallback = ''): string {
@@ -173,18 +157,20 @@ export class WriteFileTool extends BaseTool<WriteFileArgs> {
       );
     }
 
-    const safety = this.validatePath(filePath);
-    if (!safety.safe) return this.fail(`Path rejected: ${safety.reason}`);
-
     try {
-      const resolved = path.resolve(filePath);
+      let resolved = await resolveHostToolPath(filePath);
 
       if (args?.createDirs !== false) {
         await fs.mkdir(path.dirname(resolved), { recursive: true });
       }
 
       context.abortSignal?.throwIfAborted();
-      await fs.writeFile(resolved, content, 'utf-8');
+      resolved = await resolveHostToolPath(filePath);
+      await fs.writeFile(resolved, content, {
+        encoding: 'utf-8',
+        flag: constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW,
+        mode: 0o600,
+      });
       context.abortSignal?.throwIfAborted();
       const size = Buffer.byteLength(content, 'utf-8');
 
@@ -194,43 +180,6 @@ export class WriteFileTool extends BaseTool<WriteFileArgs> {
       if ((error as any)?.name === 'AbortError' || context.abortSignal?.aborted) throw error;
       return this.fail(`Write failed: ${error instanceof Error ? error.message : 'unknown'}`);
     }
-  }
-
-  private validatePath(filePath: string): { safe: boolean; reason?: string } {
-    const normalized = path.normalize(filePath);
-    if (normalized.includes('..')) {
-      return { safe: false, reason: 'Path traversal detected' };
-    }
-
-    const resolved = path.resolve(normalized);
-    const projectRoot = process.cwd();
-    const tmpDir = os.tmpdir();
-
-    if (resolved.startsWith(tmpDir)) {
-      return { safe: true };
-    }
-
-    if (resolved.includes(`${path.sep}.generated${path.sep}`)) {
-      return { safe: true };
-    }
-
-    const srcPattern = `${path.sep}src${path.sep}`;
-    if (resolved.includes(srcPattern) && /\.(ts|tsx|js|jsx)$/.test(resolved)) {
-      return {
-        safe: false,
-        reason:
-          'Writing source code files under src/ is not allowed — file content is passed through memory to the render pipeline',
-      };
-    }
-
-    if (!resolved.startsWith(projectRoot)) {
-      return {
-        safe: false,
-        reason: 'Path must be within project directory or temp directory',
-      };
-    }
-
-    return { safe: true };
   }
 
   private toText(value: unknown, fallback = ''): string {

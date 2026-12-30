@@ -11,6 +11,7 @@ import { InstanceWrapper } from '@nestjs/core/injector/instance-wrapper';
 import type { ITool, IToolRegistry, ToolResult, ToolExecutionContext } from '../core';
 import { TOOL_REGISTRY_METADATA } from './decorators/register-tool';
 import { requiresParentApproval } from '../../common/policy/tool-risk';
+import { HOST_TOOL_NAMES, hostToolsEnabled } from './host-tool-policy';
 
 @Injectable()
 export class ToolRegistryService implements IToolRegistry, OnModuleInit {
@@ -42,7 +43,6 @@ export class ToolRegistryService implements IToolRegistry, OnModuleInit {
 
       const tool = instance as ITool;
       this.register(tool);
-      this.logger.log(`Auto-registered tool: ${tool.metadata.name}`);
     }
 
     this.logger.log(`ToolRegistry initialized with ${this.tools.size} tools`);
@@ -88,6 +88,7 @@ export class ToolRegistryService implements IToolRegistry, OnModuleInit {
   }
 
   register(tool: ITool): void {
+    if (HOST_TOOL_NAMES.has(tool.metadata.name) && !hostToolsEnabled()) return;
     if (this.tools.has(tool.metadata.name)) {
       this.logger.warn(`Tool "${tool.metadata.name}" already registered — overwriting`);
     }

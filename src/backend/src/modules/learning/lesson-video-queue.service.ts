@@ -2361,7 +2361,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
 
     if (!this.agentRemotion?.isAvailable) {
       this.logger.warn(
-        `[generateByAgentRemotion] taskId=${task.id} skipped: agent engine unavailable (experimental: set VIDEO_AGENT_REMOTION=on and configure LLM)`,
+        `[generateByAgentRemotion] taskId=${task.id} skipped: agent engine unavailable (experimental: set VIDEO_AGENT_REMOTION=on, AI_HOST_TOOLS_ENABLED=true, authorize task root, and configure LLM)`,
       );
       return null;
     }

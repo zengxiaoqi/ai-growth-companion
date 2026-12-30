@@ -10,6 +10,7 @@ import { CreateQuestionItems1794700000000 } from '../../src/database/migrations/
 import { AddVideoQaColumns1795270584987 } from '../../src/database/migrations/1795270584987-AddVideoQaColumns';
 import { AddContentSource1795271000000 } from '../../src/database/migrations/1795271000000-AddContentSource';
 import { AddVideoReliabilityColumns1795788000000 } from '../../src/database/migrations/1795788000000-AddVideoReliabilityColumns';
+import { CreateBrainTrainingAttempts1798500000000 } from '../../src/database/migrations/1798500000000-CreateBrainTrainingAttempts';
 
 /**
  * The baseline migration has exactly one job worth testing: after it runs, the
@@ -60,6 +61,7 @@ async function buildFromMigrations(): Promise<DataSource> {
       AddVideoQaColumns1795270584987,
       AddContentSource1795271000000,
       AddVideoReliabilityColumns1795788000000,
+      CreateBrainTrainingAttempts1798500000000,
     ] as any[],
     migrationsRun: false,
     synchronize: false,
@@ -119,6 +121,7 @@ describe('baseline migration', () => {
       'AddVideoQaColumns1795270584987',
       'AddContentSource1795271000000',
       'AddVideoReliabilityColumns1795788000000',
+      'CreateBrainTrainingAttempts1798500000000',
     ]);
   });
 

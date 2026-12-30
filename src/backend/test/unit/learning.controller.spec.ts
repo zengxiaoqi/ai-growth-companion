@@ -39,6 +39,7 @@ describe('LearningController', () => {
     getTask: jest.fn(),
     getLatestTask: jest.fn(),
     readVideoBuffer: jest.fn(),
+    retryTask: jest.fn(),
   };
 
   const usersService = {
@@ -55,6 +56,7 @@ describe('LearningController', () => {
   };
 
   const quickVideoService = {
+    createContentAndEnqueue: jest.fn(),
     quickGenerate: jest.fn(),
     getTask: jest.fn(),
   };
@@ -78,6 +80,24 @@ describe('LearningController', () => {
       // assetGenService：控制器新增的第 10 个依赖，本文件不触发它的逻辑
       { generate: jest.fn() } as any,
     );
+  });
+
+  it('blocks quick submit and retry for an unrelated family', async () => {
+    usersService.findById.mockResolvedValue({ id: 3, parentId: 99 });
+    await expect(controller.quickGenerateVideo(createParentReq(1), {
+      childId: 3, topic: '形状', ageGroup: '5-6',
+    } as any)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(controller.retryQuickGenerateTask(createParentReq(1), '12', 3))
+      .rejects.toBeInstanceOf(ForbiddenException);
+    expect(quickVideoService.createContentAndEnqueue).not.toHaveBeenCalled();
+    expect(lessonVideoQueue.retryTask).not.toHaveBeenCalled();
+  });
+
+  it('retains legacy poll status with an additive standard state', async () => {
+    lessonVideoQueue.getTask.mockResolvedValue({ id: 12, status: 'processing' });
+    expect(await controller.getLessonTeachingVideoTask(createChildReq(2), '7', '12'))
+      .toMatchObject({ taskId: 12, status: 'processing', state: 'running' });
+    expect(lessonVideoQueue.getTask).toHaveBeenCalledWith(7, 12, 2);
   });
 
   // ─── Access Control ───────────────────────────────────────────────────

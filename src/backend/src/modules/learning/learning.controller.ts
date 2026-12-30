@@ -26,6 +26,7 @@ import { UsersService } from '../users/users.service';
 import { LearningArchiveService, WrongQuestionReviewItem } from './learning-archive.service';
 import { LessonContentService } from './lesson-content.service';
 import { LessonVideoQueueService } from './lesson-video-queue.service';
+import { videoTaskState } from './quick-video-task';
 import { QuickVideoService } from './quick-video.service';
 import { AssetGenService } from './asset-gen.service';
 import { LearningService } from './learning.service';
@@ -487,6 +488,7 @@ export class LearningController {
     return {
       taskId: task.id,
       status: task.status,
+      state: videoTaskState(task.status),
       stage: task.stage,
       progress: task.progress,
       attemptCount: task.attemptCount,
@@ -527,6 +529,7 @@ export class LearningController {
     return {
       taskId: task.id,
       status: task.status,
+      state: videoTaskState(task.status),
       stage: task.stage,
       progress: task.progress,
       attemptCount: task.attemptCount,
@@ -830,6 +833,7 @@ export class LearningController {
       taskId: task.id,
       contentId: task.contentId,
       status: task.status,
+      state: videoTaskState(task.status),
       stage: task.stage,
       progress: task.progress,
       qaScore: task.qaScore ?? null,
@@ -870,6 +874,7 @@ export class LearningController {
       taskId: task.id,
       contentId: task.contentId,
       status: task.status,
+      state: videoTaskState(task.status),
       stage: task.stage,
       progress: task.progress,
       errorCode: task.errorCode || null,

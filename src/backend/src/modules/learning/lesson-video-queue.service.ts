@@ -12,7 +12,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
 import * as path from 'path';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
+import type { QuickVideoContentGenerator } from './quick-video-task';
 import { Content } from '../../database/entities/content.entity';
 import {
   VideoGenerationTask,
@@ -375,6 +376,63 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  private quickVideoContentGenerator?: QuickVideoContentGenerator;
+
+  registerQuickVideoContentGenerator(generator: QuickVideoContentGenerator): void {
+    this.quickVideoContentGenerator = generator;
+  }
+
+  private async prepareQuickVideoContent(task: VideoGenerationTask): Promise<Record<string, any>> {
+    const request = task.requestPayload?.__quickGenerate;
+    if (!request) return task.requestPayload || {};
+    if (!this.quickVideoContentGenerator) {
+      throw new Error('Quick video content generator is not registered');
+    }
+    const content = await this.contentRepo.findOne({
+      where: { id: task.contentId, childId: task.childId, source: 'quick_generate' },
+    });
+    if (!content || !['generating', 'published'].includes(content.status)) {
+      throw new NotFoundException('Pending quick video content not found');
+    }
+    // Reuse the checkpoint if a second queued engine shares this content.
+    const lesson = content.status === 'published'
+      ? content.content
+      : await this.quickVideoContentGenerator(request);
+    this.throwIfAborted(task);
+    const generated = {
+      ...content,
+      content: lesson,
+      title: lesson.title || request.topic,
+      domain: lesson.domain || content.domain,
+      subtitle: lesson.summary || '',
+      status: 'published',
+    };
+    const payload = this.ensureWhiteboardPayload(
+      this.syncVideoPayloadFromWatchScene(this.buildPackPayloadFromContent(generated)),
+    );
+    const cacheKey = await this.computeCacheKey(generated, payload, task.renderEngine);
+    this.throwIfAborted(task);
+    // Publish content and checkpoint together, fenced against expired/retried attempts.
+    await this.taskRepo.manager.transaction(async (manager) => {
+      this.throwIfAborted(task);
+      const claimed = await manager.createQueryBuilder()
+        .update(VideoGenerationTask)
+        .set({ requestPayload: payload, cacheKey })
+        .where('id = :id AND childId = :childId AND attemptToken = :attemptToken AND status = :status', {
+          id: task.id, childId: task.childId, attemptToken: task.attemptToken, status: 'processing',
+        })
+        .execute();
+      if (!claimed.affected) throw new VideoAttemptSupersededError(task.id);
+      this.throwIfAborted(task);
+      await manager.update(Content, { id: content.id, childId: task.childId }, {
+        content: lesson, title: generated.title, domain: generated.domain,
+        subtitle: generated.subtitle, status: 'published',
+      });
+    });
+    Object.assign(task, { requestPayload: payload, cacheKey });
+    return payload;
+  }
+
   private async resetOrphanedProcessingTasks(): Promise<void> {
     try {
       // 单 worker 不变量：init 时本进程还没开始渲染，任何 'processing' 行都是
@@ -512,14 +570,21 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     force = false,
     renderEngine: VideoRenderEngine = 'auto',
     autoApprove = false,
+    manager?: EntityManager,
   ): Promise<VideoGenerationTask> {
-    const content = await this.contentRepo.findOne({
+    const contentRepo = manager ? manager.getRepository(Content) : this.contentRepo;
+    const taskRepo = manager ? manager.getRepository(VideoGenerationTask) : this.taskRepo;
+    const content = await contentRepo.findOne({
       where: { id: contentId },
     });
     if (!content) throw new NotFoundException('Content not found');
+    if (content.childId != null && content.childId !== childId) {
+      throw new NotFoundException('Content not found');
+    }
 
-    const payload = this.ensureWhiteboardPayload(
-      this.syncVideoPayloadFromWatchScene(this.buildPackPayloadFromContent(content)),
+    const rawPayload = this.buildPackPayloadFromContent(content);
+    const payload = rawPayload.__quickGenerate ? rawPayload : this.ensureWhiteboardPayload(
+      this.syncVideoPayloadFromWatchScene(rawPayload),
     );
     const normalizedEngine = this.normalizeRenderEngine(renderEngine);
     const cacheKey = await this.computeCacheKey(content, payload, normalizedEngine);
@@ -529,7 +594,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     this.logger.debug(
       `[enqueue] payload summary: visualStory.scenes=${Array.isArray(payload?.visualStory?.scenes) ? payload.visualStory.scenes.length : 0}, videoLesson.shots=${Array.isArray(payload?.videoLesson?.shots) ? payload.videoLesson.shots.length : 0}, watchScene.scenes=${Array.isArray(payload?.watchScene?.scenes) ? payload.watchScene.scenes.length : 0}`,
     );
-    if (!force) {
+    if (!force && !manager) {
       const reusable = await this.findReusableTask(contentId, childId, cacheKey, normalizedEngine);
       if (reusable) {
         this.logger.log(
@@ -539,7 +604,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    const task = this.taskRepo.create({
+    const task = taskRepo.create({
       uuid: randomUUID(),
       contentId,
       childId,
@@ -554,7 +619,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       // 否则默认待审批（pending_approval），需家长在 child 端审批通过。
       approvalStatus: autoApprove ? 'approved' : 'pending_approval',
     });
-    const saved = await this.taskRepo.save(task);
+    const saved = await taskRepo.save(task);
     this.logger.log(
       `Video task queued: taskId=${saved.id}, contentId=${contentId}, engine=${normalizedEngine}, cacheKey=${cacheKey.slice(0, 12)}...`,
     );
@@ -650,6 +715,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       );
     }
     const hasPersistedStoryboard = canResume && Boolean(
+      existingPayload?.__quickGenerate ||
       existingPayload?.__storyboard?.scenes?.length ||
       existingPayload?.visualStory?.scenes?.length ||
       existingPayload?.videoLesson?.shots?.length,
@@ -659,7 +725,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     });
     if (!hasPersistedStoryboard && !content) throw new NotFoundException('Content not found');
     const payload = hasPersistedStoryboard
-      ? this.ensureWhiteboardPayload(existingPayload)
+      ? existingPayload?.__quickGenerate ? existingPayload : this.ensureWhiteboardPayload(existingPayload)
       : this.ensureWhiteboardPayload(
         this.syncVideoPayloadFromWatchScene(this.buildPackPayloadFromContent(content)),
       );
@@ -866,7 +932,11 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
         `[processQueue] taskId=${task.id} payload: topic="${payload.topic || ''}", visualStory.scenes=${Array.isArray(payload?.visualStory?.scenes) ? payload.visualStory.scenes.length : 0}, videoLesson.shots=${Array.isArray(payload?.videoLesson?.shots) ? payload.videoLesson.shots.length : 0}`,
       );
       const { buffer: renderedBuffer, providerTaskId, sourceVideoUrl, audioStackApplied } =
-        await this.withTaskDeadline(this.generateVideoBuffer(task, payload), task, controller);
+        await this.withTaskDeadline((async () => {
+          const preparedPayload = await this.prepareQuickVideoContent(task);
+          this.throwIfAborted(task);
+          return this.generateVideoBuffer(task, preparedPayload);
+        })(), task, controller);
       this.throwIfAborted(task);
       // dynamic-remotion 已在自己的渲染路径里带着 cue 表跑过；其余引擎在这里补一次
       // 整片级声音栈与门禁，保证"任何引擎出的片"口径一致。
@@ -3911,6 +3981,9 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     const raw =
       typeof content.content === 'string' ? this.tryParseJson(content.content) : content.content;
     const lesson = raw && typeof raw === 'object' ? raw : {};
+    if (content.source === 'quick_generate' && lesson.__quickGenerate) {
+      return { __quickGenerate: lesson.__quickGenerate };
+    }
     const steps = Array.isArray((lesson as any).steps) ? (lesson as any).steps : [];
 
     // New format: has structured steps with modules

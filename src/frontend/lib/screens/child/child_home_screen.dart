@@ -210,6 +210,11 @@ class _ChildHomeContentState extends State<ChildHomeContent> {
   List<ChildMoreEntry> _buildMoreEntries() {
     return <ChildMoreEntry>[
       ChildMoreEntry(
+        icon: Icons.psychology_rounded,
+        label: '脑力训练',
+        onTap: () => Navigator.pushNamed(context, '/brain-training'),
+      ),
+      ChildMoreEntry(
         icon: Icons.flag_rounded,
         label: '国旗配对',
         onTap: () => _push(

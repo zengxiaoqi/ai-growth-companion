@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show kIsWeb, kReleaseMode;
 import 'package:path_provider/path_provider.dart';
 
 import '../utils/app_logger.dart';
+import '../models/brain_training.dart';
 import 'api_result.dart';
 import 'sse_adapter.dart';
 
@@ -164,6 +165,33 @@ class ApiService {
     } catch (e) {
       return ApiError<T>(e.toString(), type: ApiErrorType.unknown);
     }
+  }
+
+  // ==================== 脑力训练 API ====================
+
+  Future<BrainCatalog> getBrainTrainingThemes() async {
+    final response = await _dio.get('/brain-training/themes');
+    return BrainCatalog.fromJson(Map<String, dynamic>.from(response.data as Map));
+  }
+
+  Future<BrainAttempt> createBrainTrainingAttempt({
+    required int childId,
+    required String theme,
+    required String difficulty,
+  }) async {
+    final response = await _dio.post('/brain-training/attempts', data: {
+      'childId': childId, 'theme': theme, 'difficulty': difficulty,
+    });
+    return BrainAttempt.fromJson(Map<String, dynamic>.from(response.data as Map));
+  }
+
+  Future<BrainResult> completeBrainTrainingAttempt(
+      String attemptId, BrainCompletion completion) async {
+    final response = await _dio.post(
+      '/brain-training/attempts/${Uri.encodeComponent(attemptId)}/complete',
+      data: completion.toJson(),
+    );
+    return BrainResult.fromJson(Map<String, dynamic>.from(response.data as Map));
   }
 
   // ==================== 认证 API ====================

@@ -35,6 +35,7 @@ import 'screens/learning/lesson_scene_player.dart';
 import 'screens/learning/subject_content_list_screen.dart';
 import 'screens/poetry/poetry_home_screen.dart';
 import 'screens/child/music_screen.dart';
+import 'screens/brain_training/brain_training_screen.dart';
 import 'screens/poetry/poetry_detail_screen.dart';
 import 'screens/poetry/poetry_game_screen.dart';
 import 'screens/poetry/fill_blank_game_screen.dart';
@@ -331,6 +332,8 @@ class LingxiApp extends StatelessWidget {
             );
 
           // ── Games / interactive play → childFriendly ──
+          case '/brain-training':
+            return page((_) => const BrainTrainingScreen(), childFriendly);
           case '/learning/assignmentPlay':
             return page(
               (_) => AssignmentPlayScreen(

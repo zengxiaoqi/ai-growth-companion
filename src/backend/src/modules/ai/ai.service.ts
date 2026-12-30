@@ -13,6 +13,7 @@ import { SkillRegistryService } from '../../agent-framework/skills/skill-registr
 import { SkillExecutor } from '../../agent-framework/skills/skill-executor';
 import type { AgentContext, AgeGroupOrParent, ChatMode, LlmProviderOverride } from '../../agent-framework/core';
 import { contentAgeGroup, normalizeChatMode } from '../../agent-framework/core';
+import { classifyAge } from '../../agent-framework/core/types/age-group';
 import { GenerateCoursePackTool } from './agent/tools/generate-course-pack';
 import { GenerateActivityTool } from './agent/tools/generate-activity';
 import JSZip from 'jszip';
@@ -91,6 +92,8 @@ export class AiService {
             new IntentClassifierService(this.llmClient, this.configService),
           )
         : null;
+    const executor = this.frameworkOrchestrator ? 'framework' : 'legacy';
+    this.logger.log({ message: `[agent-runtime] executor=${executor}`, executor });
   }
 
   /** Main chat endpoint — uses Agent with function calling */
@@ -174,7 +177,7 @@ export class AiService {
     }
 
     const age = context?.age ?? user.age;
-    const ageGroup = this.normalizeAgentAgeGroup(this.agentExecutor.classifyAge(age));
+    const ageGroup = classifyAge(age);
     const childName = user.name || '小朋友';
 
     // Safety circuit breaker — first thing in the pipeline, before even the
@@ -383,7 +386,7 @@ export class AiService {
     }
 
     const age = context?.age ?? user.age;
-    const ageGroup = this.normalizeAgentAgeGroup(this.agentExecutor.classifyAge(age));
+    const ageGroup = classifyAge(age);
     const childName = user.name || '小朋友';
 
     // Safety circuit breaker — same contract as `chat()`: local, synchronous,
@@ -476,18 +479,6 @@ export class AiService {
       this.logger.error(`Agent stream failed: ${error.message}`);
       yield { type: 'error', message: 'AI暂时无法回答，请稍后再试~', sessionId: '' };
     }
-  }
-
-  /**
-   * Bridge the legacy executor's AgeGroup (which has an 'unknown' sentinel)
-   * to the framework's real age groups.
-   *
-   * This used to collapse anything above 6 back into '5-6', which made the
-   * school-age prompts unreachable from the HTTP entry point no matter what
-   * classifyAge() returned. Only a missing age keeps the historical default.
-   */
-  private normalizeAgentAgeGroup(ageGroup: AgeGroup): Exclude<AgeGroup, 'unknown'> {
-    return ageGroup === 'unknown' ? '5-6' : ageGroup;
   }
 
   /**
@@ -1333,12 +1324,12 @@ export class AiService {
     let resolvedAgeGroup = params.ageGroup;
     if (!resolvedAgeGroup && childId != null) {
       const child = await this.usersService.findById(childId);
-      const inferred = this.agentExecutor.classifyAge(child?.age);
       // A school-age child still needs a content bucket: the curriculum
       // directories only serve '3-4' / '5-6'. Leaving it undefined used to
       // drop the age hint entirely for anyone older than six.
-      if (inferred !== 'unknown') {
-        resolvedAgeGroup = contentAgeGroup(inferred);
+      // Preserve the omitted hint when age is missing (legacy 'unknown').
+      if (child?.age != null) {
+        resolvedAgeGroup = contentAgeGroup(classifyAge(child.age));
       }
     }
 

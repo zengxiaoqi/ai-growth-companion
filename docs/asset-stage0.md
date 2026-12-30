@@ -72,9 +72,9 @@
 
 miss 路径保留原有 `__dirname + ../../../storage`，所以源码与 dist 启动不同，**不要只查一个目录**。VisualAssetService 通过相对目录找 sibling Remotion public；AssetGenService 通过 `remotion-paths.ts` 优先 backend 下 symlink/project，再找 sibling。
 
-`src/backend/Dockerfile`：renderer stage `COPY src/video-remotion/ ./`，production 复制到 `/video-remotion`；只创建 `/app/data /app/public /app/storage`，没有声明 VOLUME，也没有执行 `fetch-vector-assets`。根 `.dockerignore` 排除了 `.generated`、storage，所以生成缓存不会被烘入镜像；vector 仅在构建上下文实际存在时随 COPY 带入。干净检出不能假定已有 vector manifest。
+`src/backend/Dockerfile`：renderer stage `COPY src/video-remotion/ ./`，production 复制到 `/video-remotion`；vector 若构建上下文存在则另备份到 `/opt/seed/vector`。根 `.dockerignore` 排除 `.generated`、storage，因此它们初始为空。干净检出当前没有 `src/video-remotion/public/assets/vector/`，所以镜像种子也可能为空；启动脚本只在种子存在 manifest 且目标 volume 为空时复制，不执行下载/`fetch-vector-assets`。
 
-`docker-compose.instabox.yml`：仅 `backend-data:/app/data`、`./src/backend/public:/app/public` 两个 backend mount；**没有** `/video-remotion/public/assets/vector`、`/video-remotion/public/.generated`、`/app/storage` 的 volume。后两者写容器可写层时普通 restart 尚在，但容器删除/recreate/换镜像不保证保留；`/app/public` 挂载不是 Remotion public。compose 设置 `user: root`；Dockerfile 默认 `USER node`，实际权限需按运行容器核实。
+`docker-compose.instabox.yml` 与 `docker-compose.prod.yml`：backend 分别挂载独立 named volumes `backend-vector`、`backend-generated`、`backend-storage` 到 `/video-remotion/public/assets/vector`、`/video-remotion/public/.generated`、`/app/storage`。镜像的入口以 root 初始化，空 vector volume 从 `/opt/seed/vector` 补种（不会覆盖非空 volume），递归赋权给 node 后降权执行应用。generated/storage 允许空目录起步。此策略不解决仓库/镜像没有 vector seed 的情况，需另行 provision 素材。
 
 `src/backend/scripts/fetch-vector-assets.js`：手动 `npm run assets:vector`（在 backend 执行）或 `node scripts/fetch-vector-assets.js [--force]`，输出 sibling renderer 的 `public/assets/vector`、manifest、CREDITS。仓库未发现 Dockerfile、compose、启动/build 脚本自动调用；它是显式 provision，不是服务启动任务。本阶段不运行下载、不修改挂载。
 
@@ -87,7 +87,7 @@ miss 路径保留原有 `__dirname + ../../../storage`，所以源码与 dist �
 - [ ] 在实际容器确认 vector manifest 非空、数量、版本/来源、别名和引用 SVG 文件存在且可读；确认 fetch 脚本最后执行时间、执行位置，是宿主机 provision、镜像预置还是人工容器内执行。
 - [ ] 检查生成目录、asset-manifest 的真实路径、所有者、写权限、大小、备份/留存；确认是否另有未入库 mount，明确 recreate 后恢复方式。
 - [ ] 检查 `/app/storage/asset-misses.jsonl`（源码模式另查 `src/storage`）；用已存在任务或单元测试验证，不为验证而开启生成。
-- [ ] 核实 vector、generated、miss 日志各自持久化挂载，至少评估滚动升级/recreate 的丢失风险；本阶段不擅自新增 volume。
+- [x] 仓库配置已为 vector、generated、miss 日志（`/app/storage`）分别增加 named volume；空 vector 卷仅在镜像有 manifest 种子时初始化，现有内容不覆盖。线上挂载与内容仍需按上方清单核实。
 - [ ] 聚合时同时按 category、outcome、role、sourceLayer，区分库不足、匹配约束、生成/缓存救回及最终降级；设置权限、轮转和保留期限。
 
 ## 验证

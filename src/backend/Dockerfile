@@ -27,10 +27,18 @@ COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=remotion --chown=node:node /video-remotion /video-remotion
+RUN mkdir -p /opt/seed/vector \
+    && if [ -f /video-remotion/public/assets/vector/manifest.json ]; then \
+         cp -a /video-remotion/public/assets/vector/. /opt/seed/vector/; \
+       fi
 COPY src/content /content
-RUN mkdir -p /app/data /app/public /app/storage && chown -R node:node /app/data /app/public /app/storage
+COPY src/backend/scripts/docker-entrypoint.sh /usr/local/bin/lingxi-entrypoint
+RUN chmod 755 /usr/local/bin/lingxi-entrypoint \
+    && mkdir -p /app/data /app/public /app/storage /video-remotion/public/.generated /video-remotion/public/assets/vector \
+    && chown -R node:node /app/data /app/public /app/storage /video-remotion/public/.generated /video-remotion/public/assets/vector /opt/seed
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD wget --no-verbose --tries=1 --spider http://localhost:3000/api/contents || exit 1
+ENTRYPOINT ["/usr/local/bin/lingxi-entrypoint"]
 CMD ["node", "dist/main.js"]

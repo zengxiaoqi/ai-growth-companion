@@ -113,9 +113,22 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
     });
   }
 
+  /** SenseNova 等默认开思考的模型：LLM_REASONING_EFFORT=none 时关思考（pi-ai 不透传该参数，走 OpenAI SDK）。 */
+  private get reasoningEffort(): string {
+    return this.configService.get<string>('LLM_REASONING_EFFORT', '').trim();
+  }
+  private thinkingParams(): Record<string, unknown> {
+    const effort = this.reasoningEffort;
+    if (!effort) return {};
+    return effort === 'none'
+      ? { reasoning_effort: 'none', thinking: { type: 'disabled' } }
+      : { reasoning_effort: effort };
+  }
+
   async onModuleInit() {
     // Try pi-ai first; fall back to OpenAI SDK on failure
     try {
+      if (this.reasoningEffort) throw new Error('LLM_REASONING_EFFORT set, use OpenAI SDK');
       await this.initializePiAi();
     } catch (err: any) {
       this.logger.warn(`pi-ai init failed: ${err.message}`);
@@ -1186,7 +1199,8 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
               parallel_tool_calls: false,
               max_tokens: effectiveMaxTokens,
               temperature: options?.temperature ?? this.config.temperature,
-            },
+              ...this.thinkingParams(),
+            } as any,
             { timeout: TIMEOUT_MS, ...(options?.signal ? { signal: call.signal } : {}) },
           ),
           call.signal,
@@ -1245,7 +1259,8 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
         max_tokens: maxTokensOverride ?? this.config.maxTokens,
         temperature: this.config.temperature,
         stream: true,
-      },
+        ...this.thinkingParams(),
+      } as any,
       { timeout: TIMEOUT_MS, ...(options?.signal ? { signal: options.signal } : {}) },
     );
 
@@ -1297,7 +1312,8 @@ export class LlmClientService implements ILlmClient, OnModuleInit {
               messages: this.toOpenAIMessages(messages),
               max_tokens: maxTokens,
               temperature: options?.temperature ?? this.config.temperature,
-            },
+              ...this.thinkingParams(),
+            } as any,
             { timeout: TIMEOUT_MS, ...(options?.signal ? { signal: call.signal } : {}) },
           ),
           call.signal,

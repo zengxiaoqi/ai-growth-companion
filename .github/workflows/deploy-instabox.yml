@@ -60,7 +60,8 @@ jobs:
             'sed -i "s|^LLM_MODEL_CASUAL=.*|LLM_MODEL_CASUAL=sensenova-6.8-flash-lite|" .env' \
             'sed -i "s|^LLM_AUTHOR_MODEL=.*|LLM_AUTHOR_MODEL=sensenova-6.8-flash-lite|" .env' \
             "sed -i \"s|^LLM_API_KEY=.*|LLM_API_KEY=$SENSENOVA_API_KEY|\" .env" \
-            'grep -E "^LLM_(BASE_URL|MODEL)" .env' \
+            'grep -q "^LLM_REASONING_EFFORT=" .env && sed -i "s|^LLM_REASONING_EFFORT=.*|LLM_REASONING_EFFORT=none|" .env || echo "LLM_REASONING_EFFORT=none" >> .env' \
+            'grep -E "^LLM_(BASE_URL|MODEL|REASONING)" .env' \
             | instabox exec yes --stdin --timeout 180 -- sh -s
 
       - name: Deploy to machine yes

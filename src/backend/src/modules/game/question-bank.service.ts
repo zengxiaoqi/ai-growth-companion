@@ -4,7 +4,6 @@ import { In, Repository } from 'typeorm';
 import { v4 as uuidv4 } from 'uuid';
 import { QuestionItem } from '../../database/entities/question-item.entity';
 import {
-  computeActivityQuestionHashes,
   computeQuestionHash,
   extractItemCorrectness,
   splitActivityItems,

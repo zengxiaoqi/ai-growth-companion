@@ -29,6 +29,8 @@ import {
   normalizeScenePerformance,
 } from '../../src/modules/learning/video/scene-interaction';
 import { findAnimalMentions } from '../../src/modules/learning/animal-subjects.config';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 
 const derive = (visual: string, opts: { onScreenText?: string; propIds?: string[]; narration?: string } = {}) =>
   deriveInteractionFromText({
@@ -333,7 +335,9 @@ describe('三维动作判据（中英双语）', () => {
  *   第 3、4 幕的显式字段 → 保持原来的 3D 动作，不被新加的 2D 判据抢走
  */
 describe('真实分镜（小熊玩滑梯）的路由决策', () => {
-  const storyboard = require('../fixtures/slide-storyboard.json') as {
+  const storyboard = JSON.parse(
+    readFileSync(join(__dirname, '../fixtures/slide-storyboard.json'), 'utf8'),
+  ) as {
     scenes: Array<{
       title: string;
       visualDescription: string;

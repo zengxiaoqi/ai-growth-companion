@@ -281,7 +281,7 @@ function normalizeShape(
 
   if (kind === 'arc') {
     const from = toNum(entry.from, 0, -720, 720);
-    let to = toNum(entry.to, 180, -720, 720);
+    const to = toNum(entry.to, 180, -720, 720);
     // 起止角完全相同画不出东西，直接视为非法
     if (Math.abs(to - from) < 0.5) return null;
     return {

@@ -27,9 +27,12 @@ describe('resolveSynchronize', () => {
   });
 
   it.each(['true', 'TRUE', ' 1 ', 'yes', 'ON'])(
-    'honours an explicit enable even in production (%s)',
+    'honours an explicit enable locally but never in production (%s)',
     (raw) => {
       expect(resolveSynchronize(config({ NODE_ENV: 'production', DB_SYNCHRONIZE: raw }))).toBe(
+        false,
+      );
+      expect(resolveSynchronize(config({ NODE_ENV: 'development', DB_SYNCHRONIZE: raw }))).toBe(
         true,
       );
     },

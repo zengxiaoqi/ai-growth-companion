@@ -45,7 +45,7 @@ describe('RenderWhiteboardVideoTool', () => {
     process.env.SRT_WHITEBOARD_AGENT_ENABLED = 'true';
     process.env.SRT_WHITEBOARD_SKILL_DIR = skillDir;
     process.env.SRT_WHITEBOARD_WORK_DIR = workDir;
-    delete process.env.SRT_WHITEBOARD_PYTHON;
+    process.env.SRT_WHITEBOARD_PYTHON = path.join(skillDir, '.venv', 'Scripts', 'python.exe');
     tool = new RenderWhiteboardVideoTool();
     (spawn as jest.Mock).mockImplementation((_python: string, args: string[]) => {
       const child = new EventEmitter() as any;

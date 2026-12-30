@@ -240,10 +240,10 @@ export class RemotionRenderService implements OnModuleInit {
       `[onModuleInit] static TS check found ${result.errors.length} errors, attempting auto-fix`,
     );
 
-    const { fixed, unfixed } = await autoFixErrors(result.errors, this.remotionDir);
+    const { fixed } = await autoFixErrors(result.errors, this.remotionDir);
     this.logger.log(`[onModuleInit] auto-fixed ${fixed} static TS errors`);
 
-    if (unfixed.length > 0) {
+    {
       const recheck = await checkStaticFiles(this.remotionDir);
       if (!recheck.passed) {
         this.logger.warn(
@@ -2211,17 +2211,17 @@ export class RemotionRenderService implements OnModuleInit {
         this.logger.warn(
           `[renderGeneratedComposition] taskId=${task.id} TS check found ${tsResult.errors.length} errors, auto-fixing`,
         );
-        const { fixed, unfixed } = await autoFixErrors(tsResult.errors, taskDir);
+        const { fixed } = await autoFixErrors(tsResult.errors, taskDir);
         throwIfVideoAborted(signal);
         this.logger.log(
           `[renderGeneratedComposition] taskId=${task.id} auto-fixed ${fixed} TS errors`,
         );
-        if (unfixed.length > 0) {
+        {
           const recheck = await checkGeneratedFiles(taskDir, this.remotionDir, signal);
           throwIfVideoAborted(signal);
           if (!recheck.passed) {
             throw new Error(
-              `dynamic Remotion TS check failed with ${recheck.errors.length} unfixable errors:\n${recheck.errors.map((e) => `${e.file}(${e.line},${e.col}): ${e.code}: ${e.message}`).join('\n')}`,
+              `dynamic Remotion TS check failed (taskId=${task.id}, taskDir=${taskDir}; set REMOTION_PRESERVE_FAILED_TASK_DIR=true to retain sources) with ${recheck.errors.length} errors:\n${recheck.errors.map((e) => `${e.file}(${e.line},${e.col}): ${e.code}: ${e.message}`).join('\n')}\n${recheck.rawOutput}`,
             );
           }
         }
@@ -2288,7 +2288,7 @@ export class RemotionRenderService implements OnModuleInit {
         this.logger.log(
           `[renderPreparedComposition] auto-fixed ${fixed} TS errors, ${unfixed.length} unfixed`,
         );
-        if (unfixed.length > 0) {
+        {
           const recheck = await checkGeneratedFiles(taskDir, this.remotionDir, signal);
           throwIfVideoAborted(signal);
           if (!recheck.passed) {

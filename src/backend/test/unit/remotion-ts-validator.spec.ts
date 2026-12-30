@@ -140,6 +140,7 @@ describe('RemotionTsValidator', () => {
     await waitForCompiler();
     const config = JSON.parse(await fs.readFile(join(taskDir, 'tsconfig.json'), 'utf-8'));
     expect(config.exclude).toEqual(['candidates/**', 'stills/**', 'node_modules/**']);
+    expect(config.compilerOptions.rootDir).toBe(process.cwd());
     child.emit('close', 0);
 
     await expect(resultPromise).resolves.toMatchObject({ passed: true, errors: [] });

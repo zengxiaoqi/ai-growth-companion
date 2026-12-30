@@ -1,49 +1,36 @@
-# ---- Builder stage ----
-FROM node:22-alpine AS builder
-
+# Debian/glibc supports Remotion's compositor and Chromium; Alpine/musl does not.
+FROM node:22-bookworm-slim AS builder
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-
-# Copy dependency manifests first for better cache
-COPY package.json package-lock.json* ./
-
-# Install all deps (including devDependencies for build)
+COPY src/backend/package.json src/backend/package-lock.json ./
 RUN npm ci
+COPY src/backend/ ./
+RUN npm run build && npm prune --omit=dev
 
-# Copy source and build
-COPY . .
-RUN npm run build
+FROM node:22-bookworm-slim AS remotion
+WORKDIR /video-remotion
+COPY src/video-remotion/package.json src/video-remotion/package-lock.json ./
+# tsc and React types are required by runtime generated-composition validation.
+RUN npm ci --include=dev
+COPY src/video-remotion/ ./
 
-# ---- Production stage ----
-FROM node:22-alpine AS production
-
+FROM node:22-bookworm-slim AS production
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    chromium fonts-noto-cjk fonts-noto-color-emoji wget ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+ENV NODE_ENV=production \
+    CHROME_PATH=/usr/bin/chromium \
+    POETRY_DB_PATH=/app/data/poetry.db
 WORKDIR /app
-
-# Set production environment
-ENV NODE_ENV=production
-
-# Copy dependency manifests and install production deps only
-COPY package.json package-lock.json* ./
-RUN npm ci --only=production && npm cache clean --force
-
-# Copy built output from builder
+COPY --from=builder /app/package.json ./package.json
+COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
-
-# Create non-root user
-RUN addgroup -g 1001 -S appgroup && \
-    adduser -S appuser -u 1001 -G appgroup
-
-# Create directory for SQLite database with proper permissions
-RUN mkdir -p /app/data && chown appuser:appgroup /app/data
-
-# Switch to non-root user
-USER appuser
-
-# Expose backend port
+COPY --from=remotion --chown=node:node /video-remotion /video-remotion
+COPY src/content /content
+RUN mkdir -p /app/data /app/public /app/storage && chown -R node:node /app/data /app/public /app/storage
+USER node
 EXPOSE 3000
-
-# Health check against a lightweight GET endpoint
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD wget --no-verbose --tries=1 --spider http://localhost:3000/api/contents || exit 1
-
-# Start the application
 CMD ["node", "dist/main.js"]

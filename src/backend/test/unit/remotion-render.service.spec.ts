@@ -1339,7 +1339,8 @@ describe('RemotionRenderService', () => {
     (checkGeneratedFiles as jest.Mock)
       .mockResolvedValueOnce({ passed: false, errors: [tsError], rawOutput: '' })
       .mockResolvedValueOnce({ passed: true, errors: [], rawOutput: '' });
-    (autoFixErrors as jest.Mock).mockResolvedValueOnce({ fixed: 0, unfixed: [tsError] });
+    // A claimed repair must still be verified by the compiler.
+    (autoFixErrors as jest.Mock).mockResolvedValueOnce({ fixed: 1, unfixed: [] });
     const render = jest
       .spyOn(service as any, 'runGeneratedRemotionRender')
       .mockResolvedValue(undefined);

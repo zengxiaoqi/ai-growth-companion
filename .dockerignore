@@ -1,0 +1,22 @@
+# Root context: include only backend, renderer and curriculum sources.
+**
+!src/
+!src/backend/
+!src/backend/**
+!src/video-remotion/
+!src/video-remotion/**
+!src/content/
+!src/content/**
+**/node_modules
+**/dist
+**/build
+**/.env
+**/.env.*
+**/*.db
+**/*.sqlite
+**/*.log
+**/coverage
+**/.generated
+**/out
+**/storage
+**/.cache

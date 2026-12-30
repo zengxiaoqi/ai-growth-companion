@@ -335,6 +335,9 @@ it('drives reveal and focus from beats instead of scanning narration text', () =
     };
     try {
       await Promise.all(Object.entries(files).map(([name, source]) => fs.writeFile(path.join(taskDir, name), source, 'utf8')));
+      // Generated scenes can use the renderer's existing shared components.
+      // The old task-only rootDir rejects this with TS6059 even with noEmit.
+      await fs.writeFile(path.join(taskDir, 'shared-import.ts'), "import '../../../src/Root';\n", 'utf8');
       const result = await remotionTsValidator.checkGeneratedFiles(taskDir, remotionDir);
       expect(result.errors).toEqual([]);
       expect(result.passed).toBe(true);

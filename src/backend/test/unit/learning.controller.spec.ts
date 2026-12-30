@@ -182,9 +182,9 @@ describe('LearningController', () => {
       });
 
       expect(result).toEqual(updated);
-      expect(learningService.update).toHaveBeenCalledWith(
-        10,
-        expect.objectContaining({ status: 'completed', score: 90 }),
+      expect(learningService.update).not.toHaveBeenCalled();
+      expect(learningTracker.recordActivity).toHaveBeenCalledWith(
+        expect.objectContaining({ recordId: 10, score: 90, durationSeconds: 60 }),
       );
     });
 
@@ -197,16 +197,17 @@ describe('LearningController', () => {
         achievementsAwarded: [],
       });
 
-      await controller.complete(createChildReq(2), '10', { score: 85 });
+      await controller.complete(createChildReq(2), '10', { score: 85, durationSeconds: 62 });
 
-      expect(learningTracker.recordActivity).toHaveBeenCalledWith({
+      expect(learningTracker.recordActivity).toHaveBeenCalledWith(expect.objectContaining({
         type: 'content_completion',
+        recordId: 10,
         childId: 2,
         contentId: 1,
         domain: 'language',
         score: 85,
         durationSeconds: 62,
-      });
+      }));
     });
 
     it('returns null when record not found', async () => {
@@ -245,9 +246,9 @@ describe('LearningController', () => {
         interactionData,
       });
 
-      expect(learningService.update).toHaveBeenCalledWith(
-        10,
+      expect(learningTracker.recordActivity).toHaveBeenCalledWith(
         expect.objectContaining({
+          recordId: 10,
           answers,
           interactionData,
         }),
@@ -258,6 +259,7 @@ describe('LearningController', () => {
       const updated = { ...learningRecord, status: 'completed', score: 90 };
       learningService.update.mockResolvedValue(updated);
       learningTracker.recordActivity.mockRejectedValue(new Error('Tracker down'));
+      learningService.findById.mockResolvedValueOnce(learningRecord).mockResolvedValue(updated);
 
       // Should still return the updated record
       const result = await controller.complete(createChildReq(2), '10', {
@@ -265,6 +267,21 @@ describe('LearningController', () => {
       });
 
       expect(result).toEqual(updated);
+    });
+
+    it('returns the original completed record without overwriting or tracking it again', async () => {
+      const completed = { ...learningRecord, status: 'completed', score: 85, durationSeconds: 60 };
+      learningService.findById.mockResolvedValue(completed);
+      await expect(controller.complete(createChildReq(2), '10', { score: 1, durationSeconds: 999 }))
+        .resolves.toEqual(completed);
+      expect(learningTracker.recordActivity).not.toHaveBeenCalled();
+      expect(learningService.update).not.toHaveBeenCalled();
+    });
+
+    it('propagates failure before completion so an unfinished attempt can be retried', async () => {
+      learningTracker.recordActivity.mockRejectedValue(new Error('Database unavailable'));
+      await expect(controller.complete(createChildReq(2), '10', { score: 90 }))
+        .rejects.toThrow('Database unavailable');
     });
   });
 

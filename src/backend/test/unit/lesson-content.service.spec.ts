@@ -582,6 +582,7 @@ describe('LessonContentService completeStep', () => {
   let contentRepo: any;
   let llmClient: { generate: jest.Mock };
   let learningTrackerMock: any;
+  let assignmentServiceMock: any;
 
   beforeEach(async () => {
     contentRepo = {
@@ -596,6 +597,7 @@ describe('LessonContentService completeStep', () => {
         achievementsAwarded: [],
       }),
     };
+    assignmentServiceMock = { completeWithActivity: jest.fn() };
     const module = await Test.createTestingModule({
       providers: [
         LessonContentService,
@@ -607,7 +609,7 @@ describe('LessonContentService completeStep', () => {
         { provide: GenerateCoursePackTool, useValue: {} },
         { provide: GenerateActivityTool, useValue: {} },
         { provide: AiService, useValue: {} },
-        { provide: AssignmentService, useValue: {} },
+        { provide: AssignmentService, useValue: assignmentServiceMock },
         { provide: LearningTrackerService, useValue: learningTrackerMock },
         { provide: LlmClientService, useValue: llmClient },
         {
@@ -672,6 +674,26 @@ describe('LessonContentService completeStep', () => {
     expect(learningTrackerMock.recordActivity).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'content_completion', domain: 'math' }),
     );
+  });
+
+  it('completes assignment steps through the assignment owner and preserves the response contract', async () => {
+    contentRepo.findOne.mockResolvedValue({
+      id: 7, domain: 'math', content: { steps: [{ id: 'practice', assignmentId: 42 }] },
+    });
+    assignmentServiceMock.completeWithActivity.mockResolvedValue({
+      assignment: { id: 42, status: 'completed' },
+      activity: { learningRecord: { id: 100 }, abilityUpdated: true, achievementsAwarded: ['first_homework'] },
+    });
+    const interactionData = { gameResult: { answers: [1] } };
+    const result = await service.completeStep({
+      contentId: 7, childId: 2, stepId: 'practice', score: 90, durationSeconds: 60, interactionData,
+    });
+    expect(assignmentServiceMock.completeWithActivity).toHaveBeenCalledWith(
+      42, { score: 90, resultData: interactionData },
+      { contentId: 7, childId: 2, stepId: 'practice', durationSeconds: 60 },
+    );
+    expect(learningTrackerMock.recordActivity).not.toHaveBeenCalled();
+    expect(result).toEqual({ success: true, recordId: 100, abilityUpdated: true, achievementsAwarded: ['first_homework'] });
   });
 });
 

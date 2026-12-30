@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { randomUUID } from 'crypto';
@@ -16,9 +16,10 @@ import { ensureTeachingWhiteboards } from './teaching-whiteboard';
 import { SCENE_CONTRACT_PROMPT } from './video/scene-contract-prompt';
 import { VISUAL_STYLE_IDS } from './video/visual-styles';
 import { VENUE_IDS } from './video/stage-pure/venue-ids';
+import { videoTaskState } from './quick-video-task';
 
 @Injectable()
-export class QuickVideoService {
+export class QuickVideoService implements OnModuleInit {
   private readonly logger = new Logger(QuickVideoService.name);
 
   constructor(
@@ -27,6 +28,13 @@ export class QuickVideoService {
     private readonly llmClient: LlmClientService,
     private readonly lessonVideoQueue: LessonVideoQueueService,
   ) {}
+
+  onModuleInit() {
+    // Register before port activation; the queue owns execution, deadlines and persistence.
+    this.lessonVideoQueue.registerQuickVideoContentGenerator((request) =>
+      this.generateLessonContent(request),
+    );
+  }
 
   /**
    * 根据 topic + ageGroup 生成完整课程内容
@@ -460,35 +468,54 @@ ${SCENE_CONTRACT_PROMPT}
       order: { id: 'DESC' },
     } as any);
 
-    let contentId: number;
-
-    if (existingContent && !params.force && this.hasUsableLessonContent(existingContent.content)) {
+    if (
+      existingContent &&
+      !params.force &&
+      (this.hasUsableLessonContent(existingContent.content) ||
+        (existingContent.status === 'generating' && existingContent.content?.__quickGenerate))
+    ) {
       this.logger.log(`Reusing existing quick_generate content: id=${existingContent.id}`);
-      contentId = existingContent.id;
-    } else {
+      const task = await this.lessonVideoQueue.enqueue(
+        existingContent.id,
+        params.childId,
+        false,
+        params.renderEngine || 'auto',
+        true,
+      );
+      return {
+        taskId: task.id,
+        contentId: existingContent.id,
+        status: task.status,
+        state: videoTaskState(task.status),
+      };
+    }
+
+    // Commit content intent and task together, so failed submission leaves no orphan.
+    return this.contentRepo.manager.transaction(async (manager) => {
+      const contentRepo = manager.getRepository(Content);
       if (existingContent) {
         this.logger.warn(`Regenerating invalid quick_generate content: id=${existingContent.id}`);
       }
-      // 2. AI 生成内容
-      const lessonData = await this.generateLessonContent({
+      // 2. Persist intent only. LLM generation and fact review run after task claim.
+      const request = {
         topic: params.topic,
         ageGroup: params.ageGroup,
         durationSec: params.durationSec,
         style: params.style,
-      });
+      };
 
       // 3. 创建 Content 实体
-      const content = this.contentRepo.create({
+      const content = contentRepo.create({
         uuid: randomUUID(),
-        title: lessonData.title || params.topic,
+        title: params.topic,
         topic: params.topic,
         ageRange: params.ageGroup,
-        domain: lessonData.domain || 'language',
-        subtitle: lessonData.summary || '',
+        domain: this.resolveDomain(params.topic, params.style),
+        subtitle: '',
         source: 'quick_generate',
-        // 将 AI 生成的完整数据存入 content 字段（JSON 类型）
-        content: lessonData,
-        status: 'published',
+        content: { __quickGenerate: request },
+        // Not a user-editable draft or a published lesson until fact review succeeds.
+        status: 'generating',
         contentType: 'video_lesson',
         difficulty: 1,
         durationMinutes: Math.ceil((params.durationSec || 60) / 60),
@@ -496,27 +523,28 @@ ${SCENE_CONTRACT_PROMPT}
         childId: params.childId,
       } as any);
 
-      const saved = await this.contentRepo.save(content);
-      contentId = (saved as any).id;
+      const saved = await contentRepo.save(content);
+      const contentId = (saved as any).id;
       this.logger.log(
         `Created quick_generate content: id=${contentId}, title="${(saved as any).title}"`,
       );
-    }
+      // 4. 入队视频任务（复用现有队列）
+      // 快速视频生成是家长主动发起 → autoApprove 直接放行给孩子看，无需二次审批。
+      const task = await this.lessonVideoQueue.enqueue(
+        contentId,
+        params.childId,
+        params.force || false,
+        params.renderEngine || 'auto',
+        true,
+        manager,
+      );
 
-    // 4. 入队视频任务（复用现有队列）
-    // 快速视频生成是家长主动发起 → autoApprove 直接放行给孩子看，无需二次审批。
-    const task = await this.lessonVideoQueue.enqueue(
-      contentId,
-      params.childId,
-      params.force || false,
-      params.renderEngine || 'auto',
-      true,
-    );
-
-    return {
-      taskId: task.id,
-      contentId,
-      status: task.status,
-    };
+      return {
+        taskId: task.id,
+        contentId,
+        status: task.status,
+        state: videoTaskState(task.status),
+      };
+    });
   }
 }

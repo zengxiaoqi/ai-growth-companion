@@ -42,6 +42,11 @@ describe('QuickVideoService', () => {
     };
     mockLessonVideoQueue = {
       enqueue: jest.fn().mockResolvedValue({ id: 20, status: 'pending' }),
+      registerQuickVideoContentGenerator: jest.fn(),
+    };
+    mockContentRepo.manager = {
+      getRepository: jest.fn(() => mockContentRepo),
+      transaction: jest.fn(async (work) => work(mockContentRepo.manager)),
     };
 
     service = new QuickVideoService(mockContentRepo, mockLlmClient, mockLessonVideoQueue);
@@ -406,7 +411,13 @@ describe('QuickVideoService', () => {
           contentType: 'video_lesson',
         }),
       );
-      expect(mockLessonVideoQueue.enqueue).toHaveBeenCalledWith(10, 2, false, 'auto', true);
+      expect(mockLessonVideoQueue.enqueue).toHaveBeenCalledWith(
+        10, 2, false, 'auto', true, mockContentRepo.manager,
+      );
+      expect(mockLlmClient.chatCompletion).not.toHaveBeenCalled();
+      expect(mockContentRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+        status: 'generating', content: { __quickGenerate: expect.objectContaining({ topic: '蜗牛' }) },
+      }));
     });
 
     it('reuses a valid cached lesson without calling the LLM', async () => {
@@ -439,34 +450,41 @@ describe('QuickVideoService', () => {
       });
 
       expect(result.contentId).toBe(10);
-      expect(mockLlmClient.chatCompletion).toHaveBeenCalledTimes(2);
+      expect(mockLlmClient.chatCompletion).not.toHaveBeenCalled();
       expect(mockContentRepo.save).toHaveBeenCalledTimes(1);
     });
 
-    it('does not save or enqueue when generation fails', async () => {
-      mockLlmClient.chatCompletion
-        .mockResolvedValueOnce({ content: null, finishReason: 'length' })
-        .mockResolvedValueOnce({ content: null, finishReason: 'length' });
-
-      await expect(
-        service.createContentAndEnqueue({ topic: '蜗牛', ageGroup: '5-6', childId: 2 }),
-      ).rejects.toThrow('truncated');
-
-      expect(mockContentRepo.save).not.toHaveBeenCalled();
-      expect(mockLessonVideoQueue.enqueue).not.toHaveBeenCalled();
+    it('returns a durable task without waiting for an unresolved LLM', async () => {
+      mockLlmClient.chatCompletion.mockReturnValue(new Promise(() => {}));
+      await expect(service.createContentAndEnqueue({
+        topic: '蜗牛', ageGroup: '5-6', childId: 2,
+      })).resolves.toEqual({ contentId: 10, taskId: 20, status: 'pending', state: 'pending' });
+      expect(mockLlmClient.chatCompletion).not.toHaveBeenCalled();
+      expect(mockContentRepo.manager.transaction).toHaveBeenCalledTimes(1);
     });
 
-    it('does not save or enqueue when science fact review fails', async () => {
+    it('registers the same fact-reviewed generator for background execution', async () => {
+      service.onModuleInit();
       mockLlmClient.chatCompletion
         .mockResolvedValueOnce({ content: JSON.stringify(lessonPayload('science')) })
         .mockResolvedValueOnce({ content: 'not json' });
-
+      const generate = mockLessonVideoQueue.registerQuickVideoContentGenerator.mock.calls[0][0];
       await expect(
-        service.createContentAndEnqueue({ topic: '蜗牛', ageGroup: '5-6', childId: 2 }),
+        generate({ topic: '蜗牛', ageGroup: '5-6' }),
       ).rejects.toThrow('not valid JSON');
 
       expect(mockContentRepo.save).not.toHaveBeenCalled();
       expect(mockLessonVideoQueue.enqueue).not.toHaveBeenCalled();
+    });
+
+    it('reuses pending intent without creating another content record', async () => {
+      mockContentRepo.findOne.mockResolvedValue({
+        id: 7, status: 'generating', content: { __quickGenerate: { topic: '蜗牛' } },
+      });
+      const result = await service.createContentAndEnqueue({ topic: '蜗牛', ageGroup: '5-6', childId: 2 });
+      expect(result.contentId).toBe(7);
+      expect(mockContentRepo.save).not.toHaveBeenCalled();
+      expect(mockLlmClient.chatCompletion).not.toHaveBeenCalled();
     });
   });
 });

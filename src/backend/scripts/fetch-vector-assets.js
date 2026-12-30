@@ -81,6 +81,12 @@ const CATALOG = [
   { id: 'bat', up: 'Bat', cat: 'animals', role: 'character', cn: ['蝙蝠'], en: ['bat'] },
   { id: 'dragon', up: 'Dragon', cat: 'animals', role: 'character', cn: ['龙', '恐龙'], en: ['dragon', 'dinosaur'] },
   { id: 'unicorn', up: 'Unicorn', cat: 'animals', role: 'character', cn: ['独角兽'], en: ['unicorn'] },
+  { id: 'shark', up: 'Shark', cat: 'animals', role: 'character', cn: ['鲨鱼'], en: ['shark'] },
+  { id: 'koala', up: 'Koala', cat: 'animals', role: 'character', cn: ['考拉'], en: ['koala'] },
+  { id: 'sloth', up: 'Sloth', cat: 'animals', role: 'character', cn: ['树懒'], en: ['sloth'] },
+  { id: 'polar-bear', up: 'Polar bear', cat: 'animals', role: 'character', cn: ['北极熊'], en: ['polar bear'] },
+  { id: 'jellyfish', up: 'Jellyfish', cat: 'animals', role: 'character', cn: ['水母'], en: ['jellyfish'] },
+  { id: 'eagle', up: 'Eagle', cat: 'animals', role: 'character', cn: ['老鹰', '鹰'], en: ['eagle'] },
 
   // ── 食物 / 植物 ───────────────────────────────────────
   { id: 'apple', up: 'Red apple', cat: 'food', role: 'character', cn: ['苹果'], en: ['apple'] },

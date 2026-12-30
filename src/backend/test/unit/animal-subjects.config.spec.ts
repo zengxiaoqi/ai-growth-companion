@@ -1,8 +1,38 @@
 import {
   animalVariantAssetPath,
+  CN_ANIMAL_MAP,
   findAnimalMentions,
   inferAnimalVariant,
+  VECTOR_ANIMAL_IDS,
 } from '../../src/modules/learning/animal-subjects.config';
+import * as fs from 'fs';
+import * as path from 'path';
+
+describe('animal vector asset coverage', () => {
+  // Fluent Emoji has no Flat Starfish entry; keep it out of VECTOR_ANIMAL_IDS to avoid 404s.
+  const explicitlyUncoveredAnimalIds = new Set(['starfish']);
+
+  it('covers every Chinese animal mapping or documents its missing upstream asset', () => {
+    const mappedAnimalIds = new Set(Object.values(CN_ANIMAL_MAP));
+    for (const id of mappedAnimalIds) {
+      expect(VECTOR_ANIMAL_IDS.includes(id) || explicitlyUncoveredAnimalIds.has(id)).toBe(true);
+    }
+    for (const id of explicitlyUncoveredAnimalIds) {
+      expect(mappedAnimalIds.has(id)).toBe(true);
+    }
+  });
+
+  it('keeps vector animal ids identical to the fetch script animals catalog', () => {
+    const scriptPath = path.resolve(__dirname, '../../scripts/fetch-vector-assets.js');
+    const script = fs.readFileSync(scriptPath, 'utf8');
+    const catalogBlock = script.match(/const CATALOG = \[([\s\S]*?)\n\];/);
+    expect(catalogBlock).not.toBeNull();
+    const catalogIds = [...catalogBlock![1].matchAll(/\{ id: '([^']+)', up: '[^']+', cat: 'animals'/g)]
+      .map((match) => match[1])
+      .sort();
+    expect([...VECTOR_ANIMAL_IDS].sort()).toEqual(catalogIds);
+  });
+});
 
 describe('animal subject variants', () => {
   it('recognizes Chinese snail names and keeps the child-facing label', () => {

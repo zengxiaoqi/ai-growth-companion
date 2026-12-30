@@ -12,8 +12,12 @@ jobs:
         with:
           node-version: 22
       - run: npm install -g instabox
-      - name: Probe host tools
+      - name: Probe host
         env:
           INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
-        run: |
-          printf '%s' 'cd /data/ai-growth-companion && docker compose -f docker-compose.instabox.yml logs --tail=500 backend 2>&1 | grep -iE "stream failed|llm|provider|401|402|403|429|quota|api key|unauthorized" | tail -30; docker compose -f docker-compose.instabox.yml exec -T backend sh -c 'printenv | cut -d= -f1 | sort'' | instabox exec yes --stdin --timeout 120 -- sh -s
+          PROBE_SCRIPT: |
+            cd /data/ai-growth-companion
+            docker compose -f docker-compose.instabox.yml logs --tail=800 backend 2>&1 | grep -iE "stream failed|llm|provider|401|402|403|429|quota|api.key|unauthorized|error" | tail -40
+            echo ---ENV-NAMES---
+            docker compose -f docker-compose.instabox.yml exec -T backend sh -c 'printenv | cut -d= -f1 | sort'
+        run: printf '%s' "$PROBE_SCRIPT" | instabox exec yes --stdin --timeout 180 -- sh -s

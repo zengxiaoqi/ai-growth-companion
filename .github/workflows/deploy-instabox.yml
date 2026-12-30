@@ -83,8 +83,10 @@ jobs:
             if [ -d "$PUB/canvaskit" ] && [ ! -d /tmp/fw-new/canvaskit ]; then
               cp -a "$PUB/canvaskit" /tmp/fw-new/canvaskit
             fi
-            rm -rf "$PUB.bak"
-            mv "$PUB" "$PUB.bak"
-            mv /tmp/fw-new "$PUB"
+            # 不能 mv 替换目录：Docker bind mount 指向旧 inode，容器会继续看旧内容。
+            # 把新文件拷进现有目录；若上次误替换留下了 public.bak（当前挂载的旧目录），一并拷入。
+            mkdir -p "$PUB"
+            cp -a /tmp/fw-new/. "$PUB/"
+            if [ -d "$PUB.bak" ]; then cp -a /tmp/fw-new/. "$PUB.bak/"; fi
             echo "Flutter Web synced: $(ls $PUB | head -5 | tr "\n" " ")"
           '

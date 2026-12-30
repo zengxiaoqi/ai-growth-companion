@@ -231,16 +231,20 @@ function candidateLoop(options: {
 
 describe('AgentRemotionService', () => {
   let remotionDir: string;
+  const savedHostTools = process.env.AI_HOST_TOOLS_ENABLED;
 
   beforeEach(async () => {
     remotionDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-remotion-'));
     delete process.env.VIDEO_AGENT_REMOTION;
+    delete process.env.AI_HOST_TOOLS_ENABLED;
     validateMock.mockReset();
     validateMock.mockResolvedValue({ ok: true, errors: [] });
   });
 
   afterEach(async () => {
     jest.useRealTimers();
+    if (savedHostTools === undefined) delete process.env.AI_HOST_TOOLS_ENABLED;
+    else process.env.AI_HOST_TOOLS_ENABLED = savedHostTools;
     await fs.rm(remotionDir, { recursive: true, force: true });
   });
 
@@ -840,6 +844,14 @@ describe('AgentRemotionService', () => {
   it('is unavailable when VIDEO_AGENT_REMOTION=off', () => {
     process.env.VIDEO_AGENT_REMOTION = 'off';
     expect(makeService(remotionDir, jest.fn()).service.isAvailable).toBe(false);
+  });
+
+  it('requires explicit host-tool opt-in as well as the experimental engine flag', () => {
+    process.env.VIDEO_AGENT_REMOTION = 'on';
+    const { service } = makeService(remotionDir, jest.fn());
+    expect(service.isAvailable).toBe(false);
+    process.env.AI_HOST_TOOLS_ENABLED = 'true';
+    expect(service.isAvailable).toBe(true);
   });
 
   it.each(['sourceHash', 'propsHash'] as const)('does not save a candidate when manifest %s mismatches authored files', async (field) => {

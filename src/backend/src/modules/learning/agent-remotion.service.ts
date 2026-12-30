@@ -5,6 +5,7 @@ import * as path from 'path';
 import { createHash, randomUUID } from 'crypto';
 import { AgentExecutorService } from '../../agent-framework/agents/agent-executor.service';
 import { ToolRegistryService } from '../../agent-framework/tools/tool-registry.service';
+import { hostToolsEnabled } from '../../agent-framework/tools/host-tool-policy';
 import { LlmClientService } from '../../agent-framework/llm/llm-client.service';
 import { extractJsonObject, type AgentContext, type LlmMessage } from '../../agent-framework/core';
 import { videoAuthorDefinition } from '../../agent-framework/agents/definitions/video-author.agent';
@@ -149,6 +150,7 @@ export class AgentRemotionService {
     // 实验开关：默认关闭，显式 VIDEO_AGENT_REMOTION=on 才启用（见 docs/design/ai-course-video-quality-analysis.md §5.1）
     return (
       String(process.env.VIDEO_AGENT_REMOTION || '').trim().toLowerCase() === 'on' &&
+      hostToolsEnabled() &&
       this.llmClient.isConfigured
     );
   }

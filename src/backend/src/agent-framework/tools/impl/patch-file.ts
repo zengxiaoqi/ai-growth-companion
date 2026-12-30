@@ -4,6 +4,7 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 import { BaseTool } from '../base-tool';
 import { RegisterTool } from '../decorators/register-tool';
+import { resolveHostToolPath } from '../host-tool-policy';
 import type { ToolExecutionContext, ToolMetadata, ToolResult } from '../../core';
 
 type PatchFileArgs = {
@@ -82,6 +83,8 @@ export class PatchFileTool extends BaseTool<PatchFileArgs, PatchFileResult> {
 
       const target = this.resolveTarget(args);
       if ('error' in target) return this.fail(target.error);
+      await resolveHostToolPath(target.taskDir);
+      await resolveHostToolPath(target.filePath);
       if (!Array.isArray(args?.patches) || args.patches.length === 0) {
         return this.fail('patches must be a non-empty array');
       }

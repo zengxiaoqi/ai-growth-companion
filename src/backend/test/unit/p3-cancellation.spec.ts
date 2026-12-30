@@ -250,6 +250,8 @@ describe('P3 cancellation propagation', () => {
 
   it('writeFile rejects before write when cancellation happens during directory creation', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lingxi-write-cancel-'));
+    const savedRoots = process.env.AI_HOST_TOOLS_ROOTS;
+    process.env.AI_HOST_TOOLS_ROOTS = JSON.stringify([dir]);
     const file = path.join(dir, 'nested', 'lesson.tsx');
     const parent = new AbortController();
     jest.spyOn(fs, 'mkdir').mockImplementationOnce(async () => {
@@ -265,6 +267,8 @@ describe('P3 cancellation propagation', () => {
       ).rejects.toMatchObject({ name: 'AbortError' });
       await expect(fs.access(file)).rejects.toThrow();
     } finally {
+      if (savedRoots === undefined) delete process.env.AI_HOST_TOOLS_ROOTS;
+      else process.env.AI_HOST_TOOLS_ROOTS = savedRoots;
       await fs.rm(dir, { recursive: true, force: true });
     }
   });

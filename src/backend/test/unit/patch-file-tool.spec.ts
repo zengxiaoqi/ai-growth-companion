@@ -18,9 +18,12 @@ describe('PatchFileTool', () => {
   let taskDir: string;
   let filePath: string;
   let tool: PatchFileTool;
+  let savedRoots: string | undefined;
 
   beforeEach(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'patch-file-tool-'));
+    savedRoots = process.env.AI_HOST_TOOLS_ROOTS;
+    process.env.AI_HOST_TOOLS_ROOTS = JSON.stringify([root]);
     taskDir = path.join(root, '.generated', 'remotion-tasks', 'task-1');
     filePath = path.join(taskDir, GENERATED_FILE);
     await fs.mkdir(taskDir, { recursive: true });
@@ -29,6 +32,8 @@ describe('PatchFileTool', () => {
 
   afterEach(async () => {
     jest.restoreAllMocks();
+    if (savedRoots === undefined) delete process.env.AI_HOST_TOOLS_ROOTS;
+    else process.env.AI_HOST_TOOLS_ROOTS = savedRoots;
     await fs.rm(root, { recursive: true, force: true });
   });
 

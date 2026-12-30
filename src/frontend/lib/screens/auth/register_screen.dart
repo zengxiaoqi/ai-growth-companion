@@ -60,7 +60,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       });
 
       if (result.containsKey('error')) {
-        setState(() => _error = '注册失败，请稍后重试');
+        setState(() => _error = result['error'].toString());
         return;
       }
 

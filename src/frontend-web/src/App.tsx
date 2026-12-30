@@ -39,6 +39,7 @@ const SettingsScreen = lazy(() => import('./components/SettingsScreen'));
 const AIChat = lazy(() => import('./components/AIChat'));
 const AIChatPage = lazy(() => import('./components/AIChatPage'));
 const MusicView = lazy(() => import('./components/MusicView'));
+const BrainTrainingPage = lazy(() => import('./components/BrainTrainingPage'));
 
 export type AppMode = 'selection' | 'parent' | 'student';
 
@@ -367,6 +368,7 @@ function ProtectedShell() {
     const path = location.pathname;
     return (
       path.startsWith('/parent') ||
+      path.startsWith('/student/brain-training') ||
       path.startsWith('/student/achievements') ||
       path.startsWith('/student/companion')
     );
@@ -374,7 +376,11 @@ function ProtectedShell() {
 
   const showFloatingChat = useMemo(() => {
     const path = location.pathname;
-    return !path.startsWith('/parent') && !path.startsWith('/student/companion');
+    return (
+      !path.startsWith('/parent') &&
+      !path.startsWith('/student/companion') &&
+      !path.startsWith('/student/brain-training')
+    );
   }, [location.pathname]);
 
   const childId = user?.type === 'child' ? user.id : undefined;
@@ -390,6 +396,10 @@ function ProtectedShell() {
         <Route path="/student/settings" element={<StudentSettingsRoute />} />
         <Route path="/student/companion" element={<StudentCompanionRoute />} />
         <Route path="/student/music" element={<StudentMusicRoute />} />
+        <Route
+          path="/student/brain-training"
+          element={<Suspense fallback={<PageLoader />}><BrainTrainingPage /></Suspense>}
+        />
         <Route path="/parent" element={<ParentRoute />} />
         <Route path="/parent/content/:id" element={<ParentContentRoute />} />
         <Route

@@ -27,6 +27,18 @@ describe('ApiService', () => {
     });
   });
 
+  it('uses authenticated brain-training endpoints and preserves completion data', async () => {
+    api.setToken('brain-token');
+    mockFetch.mockResolvedValue({ ok: true, json: async () => ({}) });
+    await api.getBrainTrainingThemes();
+    await api.createBrainTrainingAttempt({ childId: 7, theme: 'count', difficulty: 'beginner' });
+    const body = { answers: [{ questionIndex: 0, selectedIndex: 1, firstCorrect: false, retries: 2 }], durationSec: 42 };
+    await api.completeBrainTrainingAttempt('attempt-id', body);
+    expect(mockFetch.mock.calls.map(([url]) => url)).toEqual(['/api/brain-training/themes', '/api/brain-training/attempts', '/api/brain-training/attempts/attempt-id/complete']);
+    expect(mockFetch.mock.calls[1][1]).toEqual(expect.objectContaining({ method: 'POST', body: JSON.stringify({ childId: 7, theme: 'count', difficulty: 'beginner' }), headers: expect.objectContaining({ Authorization: 'Bearer brain-token' }) }));
+    expect(mockFetch.mock.calls[2][1]).toEqual(expect.objectContaining({ method: 'POST', body: JSON.stringify(body) }));
+  });
+
   describe('login', () => {
     it('calls /auth/login and stores token', async () => {
       const mockResponse = {

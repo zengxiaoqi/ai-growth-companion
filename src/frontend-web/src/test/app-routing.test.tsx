@@ -84,6 +84,10 @@ vi.mock('../components/parent', () => ({
   default: () => <div data-testid="parent-dashboard">parent-dashboard</div>,
 }));
 
+vi.mock('../components/BrainTrainingPage', () => ({
+  default: () => <div data-testid="brain-training">脑力训练</div>,
+}));
+
 describe('App routing regression', () => {
   beforeEach(() => {
     mockAuthState.isAuthenticated = false;
@@ -120,5 +124,20 @@ describe('App routing regression', () => {
     render(<App />);
 
     expect(await screen.findByTestId('content-detail')).toHaveTextContent('content-42');
+  });
+
+  it('supports the protected brain-training route without floating overlays', async () => {
+    mockAuthState.isAuthenticated = true;
+    mockAuthState.user = { id: 7, type: 'child', name: 'Kid' };
+    window.history.pushState({}, '', '/student/brain-training');
+    render(<App />);
+    expect(await screen.findByTestId('brain-training')).toBeInTheDocument();
+    expect(screen.queryByTestId('floating-ai-chat')).not.toBeInTheDocument();
+  });
+
+  it('redirects unauthenticated brain-training visits to login', async () => {
+    window.history.pushState({}, '', '/student/brain-training');
+    render(<App />);
+    expect(await screen.findByTestId('login-screen')).toBeInTheDocument();
   });
 });

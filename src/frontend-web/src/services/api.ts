@@ -1,3 +1,4 @@
+import type { BrainAttempt, BrainCompletion, BrainResult, BrainThemes } from '@/types/brain-training';
 import type {
   LoginRequest,
   RegisterRequest,
@@ -67,6 +68,13 @@ const API_BASE_URL = (() => {
   // This works both locally and through Cloudflare Tunnel
   return '/api';
 })();
+
+export class ApiError extends Error {
+  constructor(message: string, public readonly status: number) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
 
 class ApiService {
   private token: string | null = null;
@@ -141,13 +149,34 @@ class ApiService {
       if (response.status === 401 && this.token && !isAuthEndpoint) {
         this.setToken(null);
         this.onUnauthorized?.();
-        throw new Error('登录已过期，请重新登录');
+        throw new ApiError('登录已过期，请重新登录', 401);
       }
       const error = await response.json().catch(() => ({ message: 'Request failed' }));
-      throw new Error(error.message || `HTTP error! status: ${response.status}`);
+      throw new ApiError(error.message || `HTTP error! status: ${response.status}`, response.status);
     }
 
     return response.json();
+  }
+
+  getBrainTrainingThemes(): Promise<BrainThemes> {
+    return this.request('/brain-training/themes');
+  }
+
+  createBrainTrainingAttempt(data: {
+    childId: number;
+    theme: string;
+    difficulty: string;
+  }): Promise<BrainAttempt> {
+    return this.request('/brain-training/attempts', { method: 'POST', body: JSON.stringify(data) });
+  }
+
+  completeBrainTrainingAttempt(
+    id: string,
+    data: BrainCompletion,
+  ): Promise<BrainResult> {
+    return this.request(`/brain-training/attempts/${encodeURIComponent(id)}/complete`, {
+      method: 'POST', body: JSON.stringify(data),
+    });
   }
 
   // Auth

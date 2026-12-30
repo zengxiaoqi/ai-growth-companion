@@ -693,6 +693,17 @@ export default function StudentDashboard({
         />
 
         <DiscoveryCards onOpenCompanion={onOpenCompanion} density={density} />
+        <button
+          onClick={() => navigate('/student/brain-training')}
+          className="panel-card-strong mb-8 flex min-h-28 w-full items-center gap-5 bg-tertiary-container p-6 text-left text-on-tertiary-container transition-tactile active:scale-[0.98]"
+        >
+          <span aria-hidden="true" className="text-5xl">🧩</span>
+          <span className="flex-1">
+            <span className="block text-2xl font-black">脑力训练</span>
+            <span className="mt-1 block font-bold">动动脑，摘星星 · 5–6 岁</span>
+          </span>
+          <ChevronRight aria-hidden="true" className="h-7 w-7" />
+        </button>
 
         <BigSubjectGrid
           onPick={handlePickSubject}

@@ -43,6 +43,26 @@ jobs:
       - name: Install InstaBox CLI
         run: npm install -g instabox
 
+      - name: Sync SenseNova LLM config to host
+        env:
+          INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
+          SENSENOVA_API_KEY: ${{ secrets.SENSENOVA_API_KEY }}
+        run: |
+          if [ -z "$SENSENOVA_API_KEY" ]; then
+            echo "SENSENOVA_API_KEY secret not set, keep current LLM config"
+            exit 0
+          fi
+          printf '%s\n' \
+            'cd /data/ai-growth-companion' \
+            'cp .env .env.bak-sensenova' \
+            'sed -i "s|^LLM_BASE_URL=.*|LLM_BASE_URL=https://token.sensenova.cn/v1|" .env' \
+            'sed -i "s|^LLM_MODEL=.*|LLM_MODEL=sensenova-6.8-flash|" .env' \
+            'sed -i "s|^LLM_MODEL_CASUAL=.*|LLM_MODEL_CASUAL=sensenova-6.8-flash-lite|" .env' \
+            'sed -i "s|^LLM_AUTHOR_MODEL=.*|LLM_AUTHOR_MODEL=sensenova-6.8-flash|" .env' \
+            "sed -i \"s|^LLM_API_KEY=.*|LLM_API_KEY=$SENSENOVA_API_KEY|\" .env" \
+            'grep -E "^LLM_(BASE_URL|MODEL)" .env' \
+            | instabox exec yes --stdin --timeout 180 -- sh -s
+
       - name: Deploy to machine yes
         env:
           INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}

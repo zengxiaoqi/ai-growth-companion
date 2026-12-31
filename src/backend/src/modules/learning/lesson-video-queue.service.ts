@@ -4345,6 +4345,8 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
       payload,
       // 源图路径不变但文件内容改变时，也必须重新出片。
       whiteboardAssetHashes,
+      // 通用页改为按主体解析图片，不能复用旧的序号图标成片。
+      slideItemVersion: 2,
       // 渲染器版本进 key：同一份分镜换了渲染语法（2D → 3D 舞台）必须重新出片
       rendererVersion: hasWhiteboard
         ? `${RENDERER_SCHEMA_VERSION}+${WHITEBOARD_RENDERER_VERSION}+${ART_WHITEBOARD_RENDERER_VERSION}+${TEACHING_WHITEBOARD_RENDERER_VERSION}`

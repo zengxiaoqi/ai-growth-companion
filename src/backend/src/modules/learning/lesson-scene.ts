@@ -289,7 +289,7 @@ function sanitizeCharacters(value: any): SceneCharacter[] | undefined {
   const characters = value
     .map((entry: any, index: number) => ({
       id: toText(entry?.id, `character-${index + 1}`),
-      label: toText(entry?.label || entry?.name),
+      label: toText(typeof entry === 'string' ? entry : entry?.label || entry?.name),
       pose: toText(entry?.pose) || undefined,
       mood: toText(entry?.mood) || undefined,
       color: toText(entry?.color) || undefined,
@@ -303,7 +303,7 @@ function sanitizeItems(value: any): SceneItem[] | undefined {
   const items = value
     .map((entry: any, index: number) => ({
       id: toText(entry?.id, `item-${index + 1}`),
-      label: toText(entry?.label || entry?.name),
+      label: toText(typeof entry === 'string' ? entry : entry?.label || entry?.name),
       kind: toText(entry?.kind) || undefined,
       state: toText(entry?.state) || undefined,
       color: toText(entry?.color) || undefined,

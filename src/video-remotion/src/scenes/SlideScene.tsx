@@ -15,6 +15,16 @@ import { BackgroundBubbles } from "../components/BackgroundBubbles";
 import { SubtitleBar, SUBTITLE_BAR_HEIGHT } from "../components/SubtitleBar";
 import { AnimatedSceneRouter } from "./animated/AnimatedSceneRouter";
 import type { TeachingSlide } from "../data/topic-video";
+import { puppetPose, isStarfish } from "./puppet-motion";
+
+const StarfishPuppet: React.FC<{size:number;angles:number[]}> = ({size,angles}) => (
+  <svg width={size} height={size} viewBox="0 0 200 200" style={{filter:"drop-shadow(0 18px 14px rgba(20,40,60,0.35))"}}>
+    {angles.map((a,k)=>(<g key={k} transform={`rotate(${k*72+a} 100 100)`}><path d="M100 100 L86 42 Q100 18 114 42 Z" fill="#ff9f43" stroke="#e67e22" strokeWidth="4" strokeLinejoin="round"/><circle cx="100" cy="52" r="5" fill="#ffe0b2"/><circle cx="100" cy="72" r="4" fill="#ffe0b2"/></g>))}
+    <circle cx="100" cy="100" r="34" fill="#ffb35c" stroke="#e67e22" strokeWidth="4"/>
+    <circle cx="88" cy="94" r="5" fill="#333"/><circle cx="112" cy="94" r="5" fill="#333"/>
+    <path d="M88 108 Q100 118 112 108" fill="none" stroke="#333" strokeWidth="4" strokeLinecap="round"/>
+    <circle cx="76" cy="106" r="6" fill="#ff8fa3" opacity="0.7"/><circle cx="124" cy="106" r="6" fill="#ff8fa3" opacity="0.7"/>
+  </svg>);
 
 type SlideSceneProps = {
   data: TeachingSlide;
@@ -49,17 +59,13 @@ const SubjectLayout: React.FC<{ data: TeachingSlide }> = ({ data }) => {
       <div style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, ${cellWidth}px)`,
         marginTop: 16, rowGap: 10 }}>
         {items.map(({ label, assetSrc, emoji }, i) => {
-          const tSec = frame / fps;
-          const dir = i % 2 === 0 ? 1 : -1;
-          const patrolX = Math.sin(tSec * 0.9 + i * 1.7) * Math.min(90, cellWidth * 0.16) * dir;
-          const bobY = Math.sin(tSec * 2.1 + i * 1.3) * 18;
-          const sway = Math.sin(tSec * 1.4 + i) * 4 * dir;
-          const breathe = 1 + Math.sin(tSec * 2.4 + i * 0.9) * 0.035;
+          const pose = puppetPose(frame / fps, i, cellWidth);
           const enter = spring({ frame, fps, delay: i * 4, config: SPRING_CONFIGS.gentle });
           return (
           <div key={i} style={{ display: "flex", flexDirection: "column", alignItems: "center",
-            transform: `translate(${patrolX}px, ${bobY}px) rotate(${sway}deg) scale(${enter * breathe})` }}>
-            {assetSrc ? (
+            transform: `translate(${pose.walkX}px, ${pose.walkY}px) rotate(${pose.bodyTilt}deg) scale(${enter * pose.squash}, ${enter / pose.squash})` }}>
+            <div style={{ transform: `scaleX(${pose.facing})` }}>
+            {isStarfish(label) ? <StarfishPuppet size={size} angles={pose.limbAngles} /> : assetSrc ? (
               <Img src={assetSrc.startsWith("data:") ? assetSrc : staticFile(assetSrc)} alt={label}
                 style={{ width: size, height: size, objectFit: "contain",
                   filter: "drop-shadow(0 18px 14px rgba(20,40,60,0.35))" }} />
@@ -68,6 +74,7 @@ const SubjectLayout: React.FC<{ data: TeachingSlide }> = ({ data }) => {
                 {emoji || "素材缺失"}
               </div>
             )}
+            </div>
             <div style={{ fontSize: Math.max(16, Math.min(32, cellWidth / label.length)),
               fontWeight: 700, color: PALETTE.dark, overflowWrap: "anywhere" }}>{label}</div>
           </div>
@@ -401,6 +408,7 @@ export const SlideScene: React.FC<SlideSceneProps> = ({ data }) => {
               objectFit: data.backgroundAssetSrc.startsWith("data:") ? "contain" : "cover" }} />
         ) : null}
         <AnimatedSceneRouter data={data} />
+        {hasSubjects(data) && <div style={{position:"absolute",inset:0,zIndex:4,pointerEvents:"none"}}><SubjectLayout data={data} /></div>}
         <OverlayAssets sources={data.overlayAssetSrc} />
         {!hasOwnSubtitles && <SubtitleBar narration={data.narration} accentColor={data.accentColor} />}
       </>

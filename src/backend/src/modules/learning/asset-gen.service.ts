@@ -54,6 +54,7 @@ export class LessonAssetBudget {
 }
 
 type GenerationOptions = {
+  assetKind?: 'character' | 'background' | 'overlay';
   svgOnly?: boolean;
   signal?: AbortSignal;
   cacheOnly?: boolean;
@@ -61,6 +62,8 @@ type GenerationOptions = {
   budget?: LessonAssetBudget;
   onFailure?: (reason: string) => void;
 };
+
+type GenerationStyle = VisualStyleSpec & { assetKind?: GenerationOptions['assetKind'] };
 
 export type SvgValidation = { ok: true } | { ok: false; reason: string };
 
@@ -324,13 +327,22 @@ export class AssetGenService implements OnApplicationBootstrap {
    * 缓存键：默认风格沿用改造前的公式（旧缓存继续命中）；非默认风格额外
    * 带上风格 id 与版本——换风格必须换素材，改某个风格规格只让该风格失效。
    */
-  cacheKey(subject: string, styleId?: string): string {
+  cacheKey(
+    subject: string,
+    styleId?: string,
+    assetKind: GenerationOptions['assetKind'] = 'character',
+  ): string {
     const style = resolveVisualStyle(styleId);
     const seed =
       style.id === DEFAULT_VISUAL_STYLE_ID
         ? `subject-icon:${STYLE_VERSION}:${subject}`
         : `subject-icon:${STYLE_VERSION}:${style.id}@${style.version}:${subject}`;
-    return createHash('sha1').update(seed).digest('hex').slice(0, 16);
+    // 同名的「角色图标」和「场景背景/装饰」是三种不同的画法（构图、透明背景、
+    // 提示词都不同），必须各占一个缓存槽。缺省 kind 沿用旧公式，旧图标缓存继续命中。
+    return createHash('sha1')
+      .update(assetKind === 'character' ? seed : `${assetKind}-v1:${seed}`)
+      .digest('hex')
+      .slice(0, 16);
   }
 
   /**
@@ -374,7 +386,10 @@ export class AssetGenService implements OnApplicationBootstrap {
     opts: GenerationOptions = {},
   ): Promise<GeneratedIcon | null> {
     opts.signal?.throwIfAborted();
-    const subject = String(subjectRaw || '').trim().slice(0, 12);
+    // 命名环境素材不能因截断前缀而把两个不同名称合并成同一张图。
+    const subject = opts.assetKind && opts.assetKind !== 'character'
+      ? String(subjectRaw || '').trim()
+      : String(subjectRaw || '').trim().slice(0, 12);
     if (!subject) return null;
     if (!this.isEnabled && !opts.cacheOnly) {
       opts.onFailure?.('generation-disabled');
@@ -382,8 +397,8 @@ export class AssetGenService implements OnApplicationBootstrap {
       return null;
     }
 
-    const style = resolveVisualStyle(opts.styleId);
-    const key = this.cacheKey(subject, style.id);
+    const style: GenerationStyle = { ...resolveVisualStyle(opts.styleId), assetKind: opts.assetKind };
+    const key = this.cacheKey(subject, style.id, opts.assetKind);
     const cached = await this.readCache(key, subject, style, opts.svgOnly, opts.signal);
     opts.signal?.throwIfAborted();
     if (cached) return cached;
@@ -397,9 +412,10 @@ export class AssetGenService implements OnApplicationBootstrap {
     // 共用它，会在层1 失败时把本可成功的位图也一起丢掉。
     const flightKey = opts.svgOnly ? `${key}:svg` : key;
     // 仅合并词典里明确等价的动物名，不把「蜗牛壳/白玉蜗牛」等变体近似成同一主体。
-    const budgetSubject = CN_ANIMAL_MAP[subject] || ANIMAL_SUBJECTS.find((animal) =>
+    // 环境素材不参与动物同义词归并：背景「河畔」与动物 `river` 是两件东西。
+    const budgetSubject = opts.assetKind && opts.assetKind !== 'character' ? subject : CN_ANIMAL_MAP[subject] || ANIMAL_SUBJECTS.find((animal) =>
       animal.keywords.includes(subject))?.id || subject;
-    const budgetKey = this.cacheKey(budgetSubject, style.id);
+    const budgetKey = this.cacheKey(budgetSubject, style.id, opts.assetKind);
     const prior = opts.budget?.jobs.get(budgetKey);
     let continueWithImage = false;
     if (prior) {
@@ -544,7 +560,7 @@ export class AssetGenService implements OnApplicationBootstrap {
   private async generate(
     key: string,
     subject: string,
-    style: VisualStyleSpec,
+    style: GenerationStyle,
     opts: Pick<GenerationOptions, 'svgOnly' | 'signal' | 'onFailure'> & { skipSvg?: boolean } = {},
   ): Promise<GeneratedIcon | null> {
     // 层1：LLM 现画 SVG（首画 + 最多一轮带拒绝原因的重画）
@@ -610,7 +626,7 @@ export class AssetGenService implements OnApplicationBootstrap {
    */
   private async drawAcceptedSvg(
     subject: string,
-    style: VisualStyleSpec,
+    style: GenerationStyle,
     signal?: AbortSignal,
     onFailure?: (reason: string) => void,
   ): Promise<{ svg: string; visionPassed?: boolean } | null> {
@@ -664,18 +680,18 @@ export class AssetGenService implements OnApplicationBootstrap {
   /** 单次绘制：组装提示词 → 调模型 → 抽 SVG → 结构校验。不碰缓存与落盘。 */
   private async drawSvgOnce(
     subject: string,
-    style: VisualStyleSpec,
+    style: GenerationStyle,
     feedback?: DrawFeedback,
     signal?: AbortSignal,
   ): Promise<DrawAttempt> {
     signal?.throwIfAborted();
     const prompt = [
-      style.svgIntro(subject),
+      style.assetKind === 'background' ? `为「${subject}」画一幅完整的儿童视频场景背景，不是单独的主体图标。` : style.svgIntro(subject),
       '要求：',
       `- 只输出一个 <svg>，viewBox="0 0 ${ICON_CANVAS} ${ICON_CANVAS}"，不要输出任何其他文字`,
       `- ${style.svgStyleLine}`,
-      `- 主体居中、占画面 60%~85%，一眼能认出是「${subject}」`,
-      '- 背景透明（不要画背景矩形）',
+      style.assetKind === 'background' ? `- 场景铺满画布，一眼能认出是「${subject}」，中间留出演员空间` : `- 主体居中、占画面 60%~85%，一眼能认出是「${subject}」`,
+      style.assetKind === 'background' ? '- 绘制不透明的完整环境底色，不要透明背景' : '- 背景透明（不要画背景矩形）',
       '- 禁止：文字/字母/数字、渐变、滤镜、阴影、外部引用（image/use/href）、脚本、动画',
       '- 元素总数 ≤ 40，只用 path/circle/ellipse/rect/line/polygon/polyline/g',
       ...(feedback ? ['', this.describeFeedback(feedback)] : []),
@@ -782,7 +798,7 @@ export class AssetGenService implements OnApplicationBootstrap {
 
   private async generateImage(
     subject: string,
-    style: VisualStyleSpec,
+    style: GenerationStyle,
     signal?: AbortSignal,
   ): Promise<Buffer | null> {
     signal?.throwIfAborted();
@@ -794,11 +810,11 @@ export class AssetGenService implements OnApplicationBootstrap {
     // 其他兼容接口保持白底提示词，IMAGE_GEN_TRANSPARENT=off 可强制关闭透明。
     const isGptImage = /^gpt-image/i.test(model);
     const transparent =
-      isGptImage && String(process.env.IMAGE_GEN_TRANSPARENT ?? 'on').toLowerCase() !== 'off';
+      style.assetKind !== 'background' && isGptImage && String(process.env.IMAGE_GEN_TRANSPARENT ?? 'on').toLowerCase() !== 'off';
     const prompt =
-      `${style.imageIntro(subject)} ` +
-      `${style.imageStyleLine} ` +
-      (transparent ? 'with a fully transparent background. ' : 'on a pure white background. ') +
+      (style.assetKind === 'background' ? `Full scene background of ${subject} for a preschool video. ` : `${style.imageIntro(subject)} `) +
+      `${style.assetKind === 'background' ? style.imageStyleLine.replace('single centered subject', 'full environment, clear central space for actors') : style.imageStyleLine} ` +
+      (style.assetKind === 'background' ? 'Opaque scenery filling the entire canvas. ' : transparent ? 'with a fully transparent background. ' : 'on a pure white background. ') +
       'No text, no letters, no numbers, no watermark, no border.';
     const controller = new AbortController();
     const onAbort = () => controller.abort(signal?.reason);
@@ -925,7 +941,7 @@ export class AssetGenService implements OnApplicationBootstrap {
     subject: string,
     layer: 'svg' | 'image',
     data: Buffer,
-    style: VisualStyleSpec,
+    style: GenerationStyle,
     visionPassed?: boolean,
     signal?: AbortSignal,
   ): Promise<GeneratedIcon | null> {
@@ -940,7 +956,7 @@ export class AssetGenService implements OnApplicationBootstrap {
       signal?.throwIfAborted();
       await this.appendManifest({
         id: `generated-${key}`,
-        kind: 'character',
+        kind: style.assetKind || 'character',
         role: 'generated-icon',
         staticPath,
         provider: 'generated',

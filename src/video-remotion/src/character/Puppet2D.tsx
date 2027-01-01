@@ -195,6 +195,7 @@ export type Puppet2DScene = {
    * 这一幕自己拟合——两条路径的画面不可能一样，但旧任务不会因此崩掉。
    */
   world?: unknown;
+  backgroundAssetSrc?: string;
   /**
    * 这一幕用到的那件**世界装置**（目前只有滑梯）。
    * 不是"道具"：滑梯在场地里本来就在，这一幕要拍的是"角色与它互动"，
@@ -1631,7 +1632,7 @@ export const Puppet2D: React.FC<{ scene: Puppet2DScene; frame: number }> = ({ sc
     <div style={{ position: 'absolute', inset: 0 }}>
       {/* 场地：天、地、围栏、树、长椅、沙坑、摩天轮，以及整座滑梯（含爬梯）。
           它用与角色同一个相机投影，所以放大缩小时"熊和滑梯的比例"不会变。 */}
-      {world && worldCamera ? <WorldLayer world={world} camera={worldCamera} frame={frame} /> : null}
+      {!scene.backgroundAssetSrc && world && worldCamera ? <WorldLayer world={world} camera={worldCamera} frame={frame} /> : null}
       <svg
         width={1920}
         height={1080}

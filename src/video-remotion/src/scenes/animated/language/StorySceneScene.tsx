@@ -2832,6 +2832,11 @@ export const StorySceneScene: React.FC<AnimatedSceneProps> = ({
       }}
     >
       {/* Sky gradient background */}
+      {data.backgroundAssetSrc ? (
+        <Img src={data.backgroundAssetSrc.startsWith("data:") ? data.backgroundAssetSrc : staticFile(data.backgroundAssetSrc)}
+          style={{ position: "absolute", inset: 0, width: "100%", height: "100%",
+            objectFit: data.backgroundAssetSrc.startsWith("data:") ? "contain" : "cover" }} />
+      ) : <>
       <SkyGradientSvg
         width={width}
         height={height}
@@ -2918,6 +2923,7 @@ export const StorySceneScene: React.FC<AnimatedSceneProps> = ({
         />
       )}
 
+      </>}
       {/* Scene items with staggered entrance */}
       {items.map((item, i) => {
         const requestedSize = params.itemSizes?.[i] ?? params.itemSize ?? 56;

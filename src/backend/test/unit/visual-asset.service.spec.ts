@@ -223,7 +223,7 @@ describe('VisualAssetService', () => {
     });
 
     const service = new VisualAssetService();
-    const asset = await (service as any).resolveAsset({
+    const asset = await (service as any).resolveWikimediaAsset({
       kind: 'background',
       role: 'test-wiki-fail',
       query: 'test wiki failure',

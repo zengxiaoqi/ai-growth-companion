@@ -57,7 +57,11 @@ describe('stage 1 animal protagonists and actors', () => {
     }));
     visual = new VisualAssetService(gen);
     jest.spyOn(visual as any, 'loadVectorManifest').mockResolvedValue({ assets: [] });
-    jest.spyOn(visual as any, 'loadLocalManifest').mockResolvedValue({ assets: [] });
+    // 本组只制造角色 miss；默认环境在真实本地库里已有，不能让背景抢角色预算。
+    jest.spyOn(visual as any, 'loadLocalManifest').mockResolvedValue({ assets: [
+      { kind: 'background', role: 'forest-day', staticPath: 'forest.svg', provider: 'local',
+        license: 'cc0', width: 1920, height: 1080 },
+    ] });
     jest.spyOn(visual as any, 'resolveOpenverseAsset').mockResolvedValue(null);
     jest.spyOn(visual as any, 'resolveWikimediaAsset').mockResolvedValue(null);
     jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined as any);

@@ -16,6 +16,8 @@ export type SceneTimelineActionType =
   'enter' | 'move' | 'highlight' | 'state_change' | 'particle' | 'caption' | 'pause';
 
 export interface SceneBackground {
+  /** 具体环境名称，不能归一化为 day/night 后丢失。 */
+  name?: string;
   type: 'day' | 'night' | 'indoor' | 'seasonal' | 'abstract';
   themeColor?: string;
   accentColor?: string;
@@ -64,6 +66,7 @@ export interface SceneStep {
 }
 
 export interface SceneVisual {
+  overlays?: Array<{ name: string }>;
   background?: SceneBackground;
   characters?: SceneCharacter[];
   items?: SceneItem[];
@@ -272,12 +275,18 @@ function sanitizeObserve(raw: any): ExperimentObserve | undefined {
 }
 
 function sanitizeBackground(raw: any): SceneBackground | undefined {
+  if (typeof raw === 'string' && toText(raw)) return { type: 'abstract', name: toText(raw) };
   if (!raw || typeof raw !== 'object') return undefined;
+  const name = toText(raw.name || raw.label) || undefined;
   const type = toText(raw.type, 'abstract') as SceneBackground['type'];
-  if (!['day', 'night', 'indoor', 'seasonal', 'abstract'].includes(type)) return undefined;
+  // 名字才是「在哪儿」的事实：时段/场地归类不认识，也不能把名字一起丢掉。
+  if (!['day', 'night', 'indoor', 'seasonal', 'abstract'].includes(type)) {
+    return name ? { type: 'abstract', name } : undefined;
+  }
   const season = toText(raw.season) as SceneBackground['season'];
   return {
     type,
+    name,
     themeColor: toText(raw.themeColor) || undefined,
     accentColor: toText(raw.accentColor) || undefined,
     season: ['spring', 'summer', 'autumn', 'winter'].includes(season) ? season : undefined,
@@ -367,6 +376,9 @@ function sanitizeVisual(raw: any): SceneVisual | undefined {
   const authoredTemplate = extractExplicitTemplateHint(raw);
   const visual: SceneVisual = {
     background: sanitizeBackground(raw.background),
+    overlays: Array.isArray(raw.overlays) ? raw.overlays.map((entry: any) => ({
+      name: toText(typeof entry === 'string' ? entry : entry?.name || entry?.label),
+    })).filter((entry: { name: string }) => entry.name) : undefined,
     characters: sanitizeCharacters(raw.characters),
     items: sanitizeItems(raw.items),
     steps: sanitizeSteps(raw.steps),
@@ -400,6 +412,7 @@ function sanitizeVisual(raw: any): SceneVisual | undefined {
     visual.templateId ||
     visual.setting ||
     visual.props?.length ||
+    visual.overlays?.length ||
     visual.track ||
     visual.templateReason ||
     visual.styleId
@@ -1370,7 +1383,8 @@ export function buildWatchTemplateHint(
   const characterLabels = performanceCharacters(scene);
   const inferredItems = storyItems(scene, source);
   const visual: SceneVisual = {
-    background: authored?.background || inferWatchBackground(source),
+    background: sanitizeBackground(scene?.background) || authored?.background || inferWatchBackground(source),
+    overlays: sanitizeVisual({ overlays: scene?.overlays })?.overlays || authored?.overlays,
     caption: toText(scene?.onScreenText || scene?.caption || authored?.caption) || undefined,
     steps: authored?.steps,
     characters:

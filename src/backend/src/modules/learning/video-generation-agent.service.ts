@@ -28,6 +28,7 @@ import type { VideoStoryboard } from '../../agent-framework/tools/impl/generate-
 import { videoGeneratorDefinition } from '../../agent-framework/agents/definitions/video-generator.agent';
 import {
   VisualAssetService,
+  sceneEnvironmentInput,
   type VisualAsset,
   type SceneVisualAssetPlan,
 } from './visual-asset.service';
@@ -949,10 +950,17 @@ export class VideoGenerationAgentService {
        * 中途被静默丢掉（方案 §3.1 #5）。
        */
       const payloadScene = alignedPackScenes[index];
+      const rawProps = scene?.props ?? scene?.visual?.props ?? payloadScene?.props ?? payloadScene?.visual?.props;
+      const environment = sceneEnvironmentInput({
+        background: scene?.background ?? scene?.visual?.background ?? payloadScene?.background ?? payloadScene?.visual?.background,
+        overlays: scene?.overlays ?? scene?.visual?.overlays ?? payloadScene?.overlays ?? payloadScene?.visual?.overlays,
+        props: rawProps,
+      });
       const contractSource = {
         setting: scene?.setting ?? payloadScene?.setting ?? payloadScene?.visual?.setting,
         styleId: scene?.styleId ?? payloadScene?.styleId ?? payloadScene?.visual?.styleId,
-        props: scene?.props ?? payloadScene?.props ?? payloadScene?.visual?.props,
+        props: Array.isArray(rawProps) ? rawProps.filter(
+          (prop: any) => !['overlay', 'decoration'].includes(prop?.kind)) : rawProps,
         track: scene?.track ?? payloadScene?.track ?? payloadScene?.visual?.track,
         animationTemplate:
           scene?.animationTemplate ??
@@ -1812,6 +1820,7 @@ export class VideoGenerationAgentService {
         onScreenText,
         visualDescription,
         assetKey,
+        ...environment,
         assetTags: tags,
         ...(snailShellStudy ? { snailShellStudy } : {}),
         props,
@@ -2444,6 +2453,7 @@ type GeneratedScene = {
    * plain=极简纯色。全都套森林背景是早期"只服务动物课"留下的坏习惯。
    */
   backgroundStyle?: 'environment' | 'neutral' | 'plain';
+  background?: unknown;
   generatedVisual: string;
   durationFrames: number;
   accentColor: string;
@@ -2474,6 +2484,7 @@ type GeneratedScene = {
     qualityScore?: number;
     hasCharacterAsset?: boolean;
     characterProvider?: string;
+    backgroundProvider?: string;
     characterLicense?: string;
   };
   sceneGraph?: { relation: string; caption?: string; nodes: GraphNodeView[] };
@@ -2571,6 +2582,15 @@ const RainOverlay: React.FC<{ frame: number }> = ({ frame }) => (
   </AbsoluteFill>
 );
 
+const SceneOverlays: React.FC<{ scene: GeneratedScene }> = ({ scene }) => <>
+  {scene.visualAssets?.overlayAssetSrc?.map((src, index, all) => (
+    <Img key={src + index} src={src.startsWith("data:") ? src : staticFile(src)}
+      style={{ position: "absolute", left: (index + 0.5) * 100 / all.length + "%",
+        bottom: 150, width: Math.min(300, 1500 / all.length), height: 230,
+        objectFit: "contain", transform: "translateX(-50%)", pointerEvents: "none" }} />
+  ))}
+</>;
+
 const SceneBackground: React.FC<{ scene: GeneratedScene }> = ({ scene }) => {
   const frame = useLocalFrame();
   const style = scene.backgroundStyle || "environment";
@@ -2605,6 +2625,15 @@ const SceneBackground: React.FC<{ scene: GeneratedScene }> = ({ scene }) => {
   const treeDrift = interpolate(travel, [0, 1], [34, -34]);
   const cloudDrift = interpolate(travel, [0, 1], [-58, 58]);
   const breeze = Math.sin(frame / 26) * 5;
+
+  // 已解析的背景（包括带原名的缺图占位）就是事实源，不再叠画无关树林。
+  const backgroundSrc = scene.visualAssets?.backgroundAssetSrc;
+  if (backgroundSrc) return (
+    <AbsoluteFill style={{ backgroundColor: "#fff4df" }}>
+      <Img src={backgroundSrc.startsWith("data:") ? backgroundSrc : staticFile(backgroundSrc)}
+        style={{ width: "100%", height: "100%", objectFit: backgroundSrc.startsWith("data:") ? "contain" : "cover" }} />
+    </AbsoluteFill>
+  );
 
   /**
    * 中性背景：抽象内容不发生在任何"地方"，所以不放树、不放太阳、不放地平线。
@@ -3844,6 +3873,7 @@ function estimateSpeechBubbleRect(text: string, side: "left" | "right") {
  * 构图，背景要是也跟着推近，就只剩一堵围栏了。
  */
 const SceneBackdrop: React.FC<{ scene: GeneratedScene; frame: number }> = ({ scene, frame }) => {
+  if (scene.background || scene.visualAssets?.backgroundProvider === "generated" || scene.visualAssets?.backgroundProvider === "svgFallback") return <SceneBackground scene={scene} />;
   if ((scene.backgroundStyle || "environment") !== "environment") return null;
   const rain = /下雨|雨滴|雨水|雨声|\brain(?:ing|y)?\b/i.test(
     (scene.narration || "") + " " + (scene.visualDescription || ""),
@@ -4071,22 +4101,6 @@ const TopicVisual: React.FC<{ scene: GeneratedScene }> = ({ scene }) => {
               : "drop-shadow(0 22px 24px rgba(23, 50, 20, 0.28))",
           }}
         />
-        {!isVector && scene.visualAssets.overlayAssetSrc?.map((src, index) => (
-          <Img
-            key={src + index}
-            src={staticFile(src)}
-            style={{
-              position: "absolute",
-              left: 42,
-              bottom: 14 + index * 18,
-              width: 500,
-              height: 120,
-              objectFit: "contain",
-              opacity: scene.action === "swim" ? 0.84 : 0.36,
-              transform: "translateX(" + interpolate(Math.sin(frame / 8 + index), [-1, 1], [-18, 18]) + "px)",
-            }}
-          />
-        ))}
         {scene.action === "roar" ? (
           <svg width="560" height="370" viewBox="0 0 560 370" style={{ position: "absolute", inset: 0 }}>
             <g fill="none" stroke="#ffb703" strokeWidth="8" strokeLinecap="round" opacity="0.75">
@@ -6397,6 +6411,7 @@ const NativeTemplateStage: React.FC<{ scene: GeneratedScene; duration: number }>
       durationFrames: duration,
       subtitlePages: scene.subtitlePages,
       characterAssets: scene.characterAssets,
+      backgroundAssetSrc: scene.visualAssets?.backgroundAssetSrc,
       whiteboard: scene.whiteboard as TeachingSlide['whiteboard'],
       ...(contract ? { contract } : {}),
       animationTemplate: {
@@ -6433,7 +6448,7 @@ const PropStage: React.FC<{
   // 时段优先于场地外观：WorldLayer 画的是白天配方，夜/傍晚幕叠上去会自相矛盾。
   // 这种幕只用 SceneLayer 已按时段渲染的 SceneBackground。
   const tod = scene.setting?.timeOfDay;
-  const showWorld = world && (!tod || tod === "day");
+  const showWorld = world && !scene.background && scene.visualAssets?.backgroundProvider !== "generated" && scene.visualAssets?.backgroundProvider !== "svgFallback" && (!tod || tod === "day");
   const boxes = props.map(propBounds);
   const bounds = unionAll(boxes);
   // 唯一一件立在地面的道具就是这一屏的教学主体，拉到特写；成组或承载在
@@ -7056,6 +7071,7 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
             // 场地随"这一幕的数据"一起传：它是场景的一部分（这一幕发生在哪个
             // 世界的哪个位置），不是渲染器的全局配置。
             world: scene.world,
+            backgroundAssetSrc: scene.background || scene.visualAssets?.backgroundProvider === "generated" || scene.visualAssets?.backgroundProvider === "svgFallback" ? scene.visualAssets?.backgroundAssetSrc : undefined,
             // 标签是否是旁白子串，决定它按不按"被讲解物"给可见性下限——
             // 判定在渲染层做，装配层只把旁白原样交过去。
             narration: scene.narration || "",
@@ -7238,6 +7254,7 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
       ) : null}
       {/* 标题胶囊必须画在舞台链之后：道具舞台的世界层是不透明整屏，
           画在前面会被它整块盖住，孩子就看不到这一屏该看什么。 */}
+      <SceneOverlays scene={scene} />
       {!hasNativeTemplateStage ? (
       <div
         style={{

@@ -159,7 +159,29 @@ export type VisualAssetResolutionOptions = {
   budget?: LessonAssetBudget;
 };
 
-type ResolveSceneInput = {
+export type SceneEnvironmentInput = {
+  background?: string | { name?: string; label?: string };
+  overlays?: Array<string | { name?: string; label?: string }>;
+};
+
+/** 两条装配链共用声明入口；普通交互道具仍由 prop-art 链负责。 */
+export function sceneEnvironmentInput(scene: any): SceneEnvironmentInput {
+  const props = scene?.props ?? scene?.visual?.props;
+  const rawBackground = scene?.background ?? scene?.visual?.background;
+  const background = typeof rawBackground === 'string' ? rawBackground.trim()
+    : String(rawBackground?.name || rawBackground?.label || '').trim();
+  const overlays = scene?.overlays ?? scene?.visual?.overlays;
+  return {
+    background: background || undefined,
+    overlays: [
+      ...(Array.isArray(overlays) ? overlays : []),
+      ...(Array.isArray(props) ? props.filter((prop) =>
+        ['overlay', 'decoration'].includes(prop?.kind)) : []),
+    ],
+  };
+}
+
+type ResolveSceneInput = SceneEnvironmentInput & {
   id?: string;
   title?: string;
   narration?: string;
@@ -191,6 +213,8 @@ type AssetRequest = {
    * 同时禁止长别名做子串匹配，避免「水蒸气」被匹配成「水」。
    */
   exact?: boolean;
+  /** 场景显式声明的环境名：精确命中或生成/明示占位；未声明的默认档位走旧解析。 */
+  declared?: boolean;
 };
 
 type VectorManifestAsset = {
@@ -221,6 +245,27 @@ type AnimalSubject = string;
 
 /** 单次场景解析（一张关系图/一份画板）里允许的素材生成次数上限 */
 const MAX_GEN_PER_CALL = 6;
+
+/**
+ * 明确缺图占位：写清「素材缺失」和素材原名，而不是无字圆圈，也不拿无关图片顶替。
+ *
+ * 背景是整块画面（16:9），按图标的比例画一张小卡片会被 `object-fit: contain`
+ * 缩成中间一个小方块；所以占位画布跟着用途走，字在成片里仍然可读。
+ * data URI 无需写盘；标签必须 XML 转义。
+ */
+export function environmentPlaceholder(kind: VisualAssetKind, displayName: string): string {
+  const label = String(displayName || '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const [width, height] = kind === 'background' ? [1280, 720] : [256, 256];
+  const boxSize = kind === 'background' ? 40 : 18;
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}">` +
+    `<rect x="${boxSize / 2}" y="${boxSize / 2}" width="${width - boxSize}" height="${height - boxSize}" rx="16" ` +
+    'fill="#fff4df" stroke="#a76b19" stroke-width="3" stroke-dasharray="12 7"/>' +
+    `<text x="${width / 2}" y="${height / 2 - 12}" text-anchor="middle" font-size="${kind === 'background' ? 40 : 22}">素材缺失</text>` +
+    `<text x="${width / 2}" y="${height / 2 + 44}" text-anchor="middle" font-size="${kind === 'background' ? 32 : 18}">${label}</text>` +
+    '</svg>';
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
 
 @Injectable()
 export class VisualAssetService {
@@ -328,6 +373,18 @@ export class VisualAssetService {
       });
     }
 
+    requests.push(...this.buildEnvironmentRequests(scene, topic, true));
+    return requests;
+  }
+
+  /** 只读取显式名称；不把颜色、时段或旁白猜成具体场景/装饰。 */
+  private buildEnvironmentRequests(
+    scene: ResolveSceneInput, topic: string, includeDefaults = false,
+  ): AssetRequest[] {
+    const nameOf = (value: SceneEnvironmentInput['background']) =>
+      (typeof value === 'string' ? value : value?.name || value?.label || '').trim();
+    const habitat = scene.habitat || 'forest';
+    const action = scene.action || 'explore';
     const backgroundRole =
       habitat === 'river' || action === 'swim'
         ? 'river'
@@ -336,21 +393,34 @@ export class VisualAssetService {
           : habitat === 'grassland'
             ? 'grassland'
             : 'forest-day';
-    requests.push({
+    const backgroundName = nameOf(scene.background);
+    const requests: AssetRequest[] = [];
+    if (backgroundName || includeDefaults) requests.push({
+      topic,
       kind: 'background',
-      role: backgroundRole,
-      query: this.queryForRole(backgroundRole),
-      tags: [backgroundRole, 'forest', 'nature', habitat],
+      role: backgroundName || backgroundRole,
+      // 声明了具体名字就按名字找；只有默认档位才用它的既有查询词（英文场景描述）。
+      query: backgroundName || this.queryForRole(backgroundRole),
+      exact: Boolean(backgroundName),
+      declared: Boolean(backgroundName),
+      tags: backgroundName ? [] : [backgroundRole, 'forest', 'nature', habitat],
       minWidth: 1280,
       minHeight: 720,
     });
 
-    if (action === 'swim') {
+    const declaredOverlays = (scene.overlays || []).map(nameOf).filter(Boolean);
+    const overlays = declaredOverlays.length ? declaredOverlays
+      : includeDefaults && action === 'swim' ? ['water-splash'] : [];
+    for (const name of new Set(overlays)) {
+      const declared = declaredOverlays.includes(name);
       requests.push({
+        topic,
         kind: 'overlay',
-        role: 'water-splash',
-        query: 'water splash transparent cc0',
-        tags: ['water', 'splash', 'overlay'],
+        role: name,
+        query: declared ? name : 'water splash transparent cc0',
+        exact: declared,
+        declared,
+        tags: declared ? [] : ['water', 'splash', 'overlay'],
         minWidth: 256,
         minHeight: 128,
       });
@@ -359,12 +429,31 @@ export class VisualAssetService {
     return requests;
   }
 
+  async resolveSceneEnvironment(
+    scene: SceneEnvironmentInput, topic: string, signal?: AbortSignal,
+    options: VisualAssetResolutionOptions = {},
+  ): Promise<Pick<SceneVisualAssetPlan, 'background' | 'overlays'>> {
+    const assets = await Promise.all(this.buildEnvironmentRequests(scene, topic).map(
+      (request) => this.resolveAsset(request, signal, options),
+    ));
+    return { background: assets.find((asset) => asset?.kind === 'background') || undefined,
+      overlays: assets.filter((asset): asset is VisualAsset => asset?.kind === 'overlay') };
+  }
+
   private async resolveAsset(
     request: AssetRequest,
     signal?: AbortSignal,
     options: VisualAssetResolutionOptions = {},
   ): Promise<VisualAsset | null> {
     signal?.throwIfAborted();
+    if (request.kind !== 'character' && request.declared) {
+      const exact = { ...request, exact: true };
+      const local = await this.findLocalAsset(exact, true) ||
+        await this.resolveVectorAsset(exact) || await this.resolveKenneyAsset(exact);
+      if (local) return local;
+      return this.generateNamedAsset(request.query, request.topic || '', request.role,
+        signal, options, request.query, request.kind);
+    }
     // 明确的外观变体先于模糊别名匹配：白玉蜗牛、条纹蜗牛、缩壳状态都必须
     // 命中各自的本课 SVG，不能因为都含 "snail" 又退回同一张 generic 素材。
     if (request.kind === 'character') {
@@ -382,6 +471,13 @@ export class VisualAssetService {
       if (request.role === 'vector-subject') return null;
     }
 
+    // 未声明的默认环境档位保持旧顺序：矢量库 → 本地 → 外部 → kenney，
+    // 找不到就返回 null 让渲染器用代码背景，不生成、不占位、不烧预算。
+    if (request.kind !== 'character') {
+      const vector = await this.resolveVectorAsset(request);
+      if (vector) return vector;
+    }
+
     const local = await this.findLocalAsset(request);
     if (local) {
       this.logger.log(
@@ -392,11 +488,6 @@ export class VisualAssetService {
 
     if (request.kind === 'character' && request.tags.includes('animal')) {
       return this.generateCharacter(request.query, request.topic || '', request.role, signal, options);
-    }
-
-    if (request.kind !== 'character') {
-      const vector = await this.resolveVectorAsset(request);
-      if (vector) return vector;
     }
 
     if (options.allowExternalAssets === false) {
@@ -498,11 +589,19 @@ export class VisualAssetService {
     subject: string, topic: string, role: string, signal: AbortSignal | undefined,
     options: VisualAssetResolutionOptions, displayName = subject,
   ): Promise<VisualAsset> {
+    return this.generateNamedAsset(subject, topic, role, signal, options, displayName, 'character');
+  }
+
+  private async generateNamedAsset(
+    subject: string, topic: string, role: string, signal: AbortSignal | undefined,
+    options: VisualAssetResolutionOptions, displayName: string, kind: VisualAssetKind,
+  ): Promise<VisualAsset> {
     let failureReason = 'generation-unavailable';
     let generated: Awaited<ReturnType<AssetGenService['generateSubjectIcon']>> = null;
     try {
       if (this.assetGen) {
         const opts = { signal, styleId: options.styleId, budget: options.budget,
+          ...(kind !== 'character' ? { assetKind: kind, svgOnly: kind === 'overlay' } : {}),
           onFailure: (reason: string) => { failureReason = reason; } };
         // 不改总开关语义：off 时不读生成缓存；local 策略只读缓存。
         if (this.assetGen.isEnabled) {
@@ -518,14 +617,11 @@ export class VisualAssetService {
       failureReason = 'generation-error';
     }
     signal?.throwIfAborted();
-    await this.recordAssetMiss(subject, topic, Boolean(generated), role, 'character',
+    await this.recordAssetMiss(subject, topic, Boolean(generated), role, kind,
       generated ? `generated-${generated.layer}` : 'generated',
       generated ? 'generated-rescued' : 'placeholder-final', generated ? undefined : failureReason);
-    if (generated) return this.characterAsset(generated.staticPath, role, 'generated');
-    // 明示缺图而非无字圆圈；data URI 无需额外写盘，标签必须 XML 转义。
-    const label = displayName.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><rect x="8" y="8" width="240" height="240" rx="16" fill="#fff4df" stroke="#a76b19" stroke-dasharray="8 5"/><text x="128" y="112" text-anchor="middle" font-size="22">素材缺失</text><text x="128" y="154" text-anchor="middle" font-size="18">${label}</text></svg>`;
-    return this.characterAsset(`data:image/svg+xml,${encodeURIComponent(svg)}`, role, 'svgFallback');
+    if (generated) return { ...this.characterAsset(generated.staticPath, role, 'generated'), kind };
+    return { ...this.characterAsset(environmentPlaceholder(kind, displayName), role, 'svgFallback'), kind };
   }
 
   /**

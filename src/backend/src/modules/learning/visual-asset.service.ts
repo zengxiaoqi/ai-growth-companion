@@ -13,6 +13,7 @@ import {
   inferAnimalVariant,
 } from './animal-subjects.config';
 import { LESSON_NODE_ASSET_FAMILIES } from './lesson-node-assets.config';
+import { declaredEnvironmentOf } from './video/environment-declaration';
 import type { SceneGraph } from './video/scene-graph';
 import type { FigureSpec } from './video/figure-spec';
 import { AssetGenService, LessonAssetBudget, stripSvgOuter, type SvgContentBox } from './asset-gen.service';
@@ -171,24 +172,25 @@ export type SceneEnvironmentInput = {
   overlays?: Array<string | { name?: string; label?: string }>;
 };
 
-/** 两条装配链共用声明入口；普通交互道具仍由 prop-art 链负责。 */
+/**
+ * 两条装配链共用声明入口；普通交互道具仍由 prop-art 链负责。
+ *
+ * 声明怎么读只有一处实现（`declaredEnvironmentOf`）：读法与"声明是否已定下环境"
+ * 的判定必须在同一边，否则素材链和场地解析会各读一套，又回到"声明传了一半"。
+ */
 export function sceneEnvironmentInput(scene: any): SceneEnvironmentInput {
-  const props = scene?.props ?? scene?.visual?.props;
+  const declared = declaredEnvironmentOf(scene);
   const rawBackground = scene?.background ?? scene?.visual?.background;
-  const declared = typeof rawBackground === 'string' ? rawBackground.trim()
-    : String(rawBackground?.name || rawBackground?.label || '').trim();
-  const overlays = scene?.overlays ?? scene?.visual?.overlays;
+  // 显式声明优先（#165）；没有声明时从幕文本读具体地点（#168）——
+  // 老分镜和没写 background 的模型输出同样不能退回默认公园。
+  // abstract 是「不发生在任何地方」的显式声明，连地点词都不该把它拉回某个场景。
+  const background = declared.background || (rawBackground?.type === 'abstract'
+    ? undefined
+    : scenePlaceNameFromScene(scene));
   return {
-    background: declared || (rawBackground?.type === 'abstract'
-      // 「这一幕不发生在任何地方」是显式声明，连地点词都不该把它拉回某个场景。
-      ? undefined
-      : scenePlaceNameFromScene(scene)),
+    ...(background ? { background } : {}),
     ...(typeof rawBackground?.type === 'string' ? { backgroundType: rawBackground.type } : {}),
-    overlays: [
-      ...(Array.isArray(overlays) ? overlays : []),
-      ...(Array.isArray(props) ? props.filter((prop) =>
-        ['overlay', 'decoration'].includes(prop?.kind)) : []),
-    ],
+    overlays: declared.overlays,
   };
 }
 
@@ -439,13 +441,16 @@ export class VisualAssetService {
     const habitat = scene.habitat || 'forest';
     const action = scene.action || 'explore';
     const roleForHabitat = (value: string) =>
-      value === 'river' || action === 'swim'
-        ? 'river'
-        : value === 'night'
-          ? 'forest-night'
-          : value === 'grassland'
-            ? 'grassland'
-            : 'forest-day';
+      // 海边/水下是独立一档：它既不是森林白天的空地，也不是河岸的草坡。
+      value === 'sea'
+        ? 'sea'
+        : value === 'river' || action === 'swim'
+          ? 'river'
+          : value === 'night'
+            ? 'forest-night'
+            : value === 'grassland'
+              ? 'grassland'
+              : 'forest-day';
     const backgroundRole = roleForHabitat(habitat);
     const backgroundName = nameOf(scene.background);
     const place = backgroundName ? findScenePlaceRule(backgroundName) : undefined;
@@ -1520,6 +1525,7 @@ export class VisualAssetService {
       'forest-night': 'night forest',
       grassland: 'grassland meadow',
       river: 'forest river',
+      sea: 'sandy beach by the sea',
       'water-splash': 'water splash',
     };
     if (queries[role]) return queries[role];

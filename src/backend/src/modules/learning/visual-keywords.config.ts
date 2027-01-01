@@ -38,6 +38,19 @@ export const ACTION_KEYWORDS: KeywordMapping[] = [
 
 export const HABITAT_KEYWORDS: KeywordMapping[] = [
   { value: 'night', keywords: ['夜', '晚上', 'night'] },
+  /**
+   * 海边/水下一类。以前这张表里只有"河"，于是讲海星的课无论旁白说多少遍
+   * "海边沙滩"，环境都落到默认的森林/草地——"旁白说沙滩、画面是公园"。
+   * 词表补成"水"这一整类，映射到渲染层唯一的水配方（见 scene-venue 的
+   * HABITAT_TO_VENUE），不进代码任何主题分支。
+   */
+  {
+    value: 'sea',
+    keywords: [
+      '海', '沙滩', '海滩', '海边', '海洋', '海底', '海水', '浪花', '珊瑚',
+      'sea', 'beach', 'ocean', 'coast', 'shore', 'seaside', 'underwater',
+    ],
+  },
   {
     value: 'river',
     keywords: ['河', '溪', '水', '游泳', 'river', 'swim'],

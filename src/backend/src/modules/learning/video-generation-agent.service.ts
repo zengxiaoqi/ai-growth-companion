@@ -100,7 +100,9 @@ import {
   matchKeyword,
 } from './visual-keywords.config';
 import { checkTemplateFit } from './video/native-template-fit';
-import { drawableCharacter, undrawableItems } from './video/render-drawability';
+import { drawableCharacter, drawableItem, undrawableItems } from './video/render-drawability';
+import { splitStageSubjects, type StageSubjectPlacement } from './video/stage-subjects';
+import { declaredEnvironmentOf } from './video/environment-declaration';
 import {
   auditSceneContract,
   declaredSemanticsOf,
@@ -872,11 +874,17 @@ export class VideoGenerationAgentService {
         // 声明优先：分镜写了场地就照用，keyword 只负责没写的幕
         const declaredVenue =
           typeof rawSetting === 'string' ? undefined : rawSetting?.venue;
+        // 环境声明（background 自由字符串）同样是事实：声明了海边沙滩，
+        // 场地就按声明映射，旁白关键词不许改判成公园。
+        const declaredEnvironment =
+          declaredEnvironmentOf(scene).background ||
+          declaredEnvironmentOf(payloadScene).background;
         return {
           text: this.sceneVenueText(scene),
           usesSlide: this.sceneUsesSlide(scene),
           ...(isTimeOfDay(tod) ? { timeOfDay: tod } : {}),
           ...(typeof declaredVenue === 'string' ? { declaredVenue } : {}),
+          ...(declaredEnvironment ? { declaredEnvironment } : {}),
         };
       }),
       lessonHint,
@@ -1811,6 +1819,20 @@ export class VideoGenerationAgentService {
               })
               .slice(0, 2)
           : [];
+      /**
+       * 可画的命名主体不许降级成右下角小药丸：海星/贝壳这类没骨架的主体
+       * 以主体尺寸站到表演者两侧（stage-subjects.ts 的通用规则）；
+       * 只有画不出来的人名才保留角落名条。
+       */
+      const stageSplit = splitStageSubjects({
+        cast: bystanders,
+        drawnIds: stagePerformerIds,
+        guestIds: [...guestIds],
+        depictable: (member) =>
+          drawableCharacter(member) || drawableItem(member.label),
+      });
+      const stageSubjects = stageSplit.subjects;
+      const remainingBystanders = stageSplit.bystanders;
 
       return {
         id: `scene-${index + 1}`,
@@ -1825,11 +1847,15 @@ export class VideoGenerationAgentService {
         ...(snailShellStudy ? { snailShellStudy } : {}),
         props,
         interaction:
-          interactionForRender && (bystanders.length || guests.length)
+          interactionForRender &&
+          (remainingBystanders.length || guests.length || stageSubjects.length)
             ? {
                 ...interactionForRender,
                 ...(guests.length ? { guests } : {}),
-                ...(bystanders.length ? { bystanders } : {}),
+                ...(stageSubjects.length ? { stageSubjects } : {}),
+                ...(remainingBystanders.length
+                  ? { bystanders: remainingBystanders }
+                  : {}),
               }
             : interactionForRender,
         action,
@@ -1981,6 +2007,13 @@ export class VideoGenerationAgentService {
         const characterAssets: Record<string, string> = {};
         // 原生模板与交互舞台按各自声明的身份取图；绝不把本幕唯一主角图贴给其他角色。
         const cast: Array<{ id: string; label: string; assetSrc?: string }> = [...(scene.interaction?.actors || [])];
+        // 舞台主体（没骨架的命名主体）与演员走同一条素材链：
+        // 库命中 → AssetGen 生成 → 带原名显式占位，绝不只剩 emoji 小图标。
+        for (const subject of (scene.interaction as any)?.stageSubjects || []) {
+          if (!cast.some((actor) => actor.label === subject.label)) {
+            cast.push(subject as { id: string; label: string; assetSrc?: string });
+          }
+        }
         if (scene.template === 'language.story-scene') {
           for (const label of scene.templateParams?.characters || []) {
             if (typeof label === 'string' && !cast.some((actor) => actor.label === label)) {
@@ -2360,6 +2393,11 @@ type SceneInteractionView = {
    */
   bystanders?: Array<{ id?: string; label: string }>;
   /**
+   * 舞台主体：可画但没骨架的命名主体，按主体尺寸摆在表演者两侧
+   * （布局由 stage-subjects.ts 算好，渲染层只消费）。
+   */
+  stageSubjects?: Array<StageSubjectPlacement & { assetSrc?: string }>;
+  /**
    * 动作动词声明的承载道具。place 只是分镜的摆放提示，hold/handover/lift
    * 才是"这一秒拿在手里"的语义来源；渲染层按它画手持，不再等 place:"hand"。
    */
@@ -2604,12 +2642,19 @@ const SceneBackground: React.FC<{ scene: GeneratedScene }> = ({ scene }) => {
   const rain = /下雨|雨滴|雨水|雨声|\brain(?:ing|y)?\b/i.test(
     (scene.narration || "") + " " + (scene.visualDescription || ""),
   );
-  const river = habitat === "river" || (scene.assetTags || []).includes("river");
+  const sea = habitat === "sea";
+  const river = sea || habitat === "river" || (scene.assetTags || []).includes("river");
   const meadow = habitat === "grassland";
   const sky = rain ? "#678399" : dusk ? "#e58a63" : night ? "#13233f" : meadow ? "#bfeaff" : "#a7e8ff";
   // 夜晚/傍晚/雨天 的地面要跟着暗下去，否则白天草地直接铺在夜空下面
   const groundGrass = night ? "#2c4636" : dusk ? "#5d7a4d" : rain ? "#527860" : meadow ? "#8ed47a" : "#69b66d";
-  const ground = river
+  const ground = sea
+    ? night
+      ? "#4a4232"
+      : dusk
+        ? "#c99a6b"
+        : "#f2d492"
+    : river
     ? night
       ? "#1d3f56"
       : dusk
@@ -6655,6 +6700,17 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
       ? scene.interaction.bystanders.slice(0, 2)
       : [];
   /**
+   * 舞台主体：可画的命名主体按主体尺寸站在表演者两侧。
+   * 以前它们和画不出来的人名一起挤在右下角小药丸里（30px 图标），
+   * 讲海星的课画面主体却只有小男孩——主体被呈现层降级成了角落提示。
+   */
+  const stageSubjects =
+    ((use3d && !!action3d) || !!vectorPerformance || !!puppet) &&
+    scene.interaction &&
+    Array.isArray(scene.interaction.stageSubjects)
+      ? scene.interaction.stageSubjects.slice(0, 2)
+      : [];
+  /**
    * 配角：声明演员表里没被动作舞台渲染的角色，站到动作旁边。
    * 欢呼类旁白让配角一起拍手——"小熊在旁边拍手欢呼"不能只剩一只熊。
    */
@@ -7212,7 +7268,38 @@ const SceneLayer: React.FC<{ scene: GeneratedScene; index: number; isLast: boole
           </div>
         </>
       )}
-      {/* 旁观者：动作舞台只演参与者，旁白里的其他主角站在右下角，不参与动作 */}
+      {/* 舞台主体：命名主体以主体尺寸与表演者并列，带原名名牌 */}
+      {stageSubjects.map((subject) => (
+        <div
+          key={(subject.id || "") + subject.label}
+          style={{
+            position: "absolute",
+            left: subject.x - 160,
+            top: subject.top,
+            width: 320,
+            height: 404,
+            zIndex: 3,
+          }}
+        >
+          <ActorFigure
+            actor={{
+              id: subject.id || "",
+              label: subject.label,
+              role: "subject",
+              assetSrc:
+                subject.assetSrc ||
+                (subject.id ? scene.characterAssets?.[subject.id] : undefined) ||
+                scene.characterAssets?.[subject.label],
+            }}
+            frame={stageFrame}
+            facing={subject.position === "right" ? -1 : 1}
+            gesture="idle"
+            accent={accent}
+            sizeScale={subject.scale}
+          />
+        </div>
+      ))}
+      {/* 旁观者：画不出来的人名才保留右下角名条，不参与动作 */}
       {bystanders.length > 0 ? (
         <div
           style={{

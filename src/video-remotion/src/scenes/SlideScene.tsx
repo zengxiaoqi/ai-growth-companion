@@ -15,15 +15,26 @@ import { BackgroundBubbles } from "../components/BackgroundBubbles";
 import { SubtitleBar, SUBTITLE_BAR_HEIGHT } from "../components/SubtitleBar";
 import { AnimatedSceneRouter } from "./animated/AnimatedSceneRouter";
 import type { TeachingSlide } from "../data/topic-video";
-import { puppetPose, isStarfish } from "./puppet-motion";
+import { puppetPose, isStarfish, isShell } from "./puppet-motion";
 
 export const StarfishPuppet: React.FC<{size:number;angles:number[]}> = ({size,angles}) => (
   <svg width={size} height={size} viewBox="0 0 200 200" style={{filter:"drop-shadow(0 18px 14px rgba(20,40,60,0.35))"}}>
-    {angles.map((a,k)=>(<g key={k} transform={`rotate(${k*72+a} 100 100)`}><path d="M100 100 L86 42 Q100 18 114 42 Z" fill="#ff9f43" stroke="#e67e22" strokeWidth="4" strokeLinejoin="round"/><circle cx="100" cy="52" r="5" fill="#ffe0b2"/><circle cx="100" cy="72" r="4" fill="#ffe0b2"/></g>))}
-    <circle cx="100" cy="100" r="34" fill="#ffb35c" stroke="#e67e22" strokeWidth="4"/>
-    <circle cx="88" cy="94" r="5" fill="#333"/><circle cx="112" cy="94" r="5" fill="#333"/>
-    <path d="M88 108 Q100 118 112 108" fill="none" stroke="#333" strokeWidth="4" strokeLinecap="round"/>
-    <circle cx="76" cy="106" r="6" fill="#ff8fa3" opacity="0.7"/><circle cx="124" cy="106" r="6" fill="#ff8fa3" opacity="0.7"/>
+    {angles.map((a,k)=>(<g key={k} transform={`rotate(${k*72+a*0.55} 100 100)`}><path d="M100 112 L72 52 Q100 2 128 52 Z" fill="#ff8c42" stroke="#e56b1f" strokeWidth="5" strokeLinejoin="round"/><circle cx="100" cy="46" r="6" fill="#ffd9a8"/><circle cx="100" cy="70" r="5" fill="#ffd9a8"/></g>))}
+    <circle cx="100" cy="100" r="30" fill="#ff8c42"/>
+    <circle cx="89" cy="96" r="5" fill="#333"/><circle cx="111" cy="96" r="5" fill="#333"/>
+    <path d="M89 109 Q100 118 111 109" fill="none" stroke="#333" strokeWidth="4" strokeLinecap="round"/>
+  </svg>);
+
+export const ShellPuppet: React.FC<{size:number;angles:number[]}> = ({size,angles}) => (
+  <svg width={size} height={size} viewBox="0 0 200 200" style={{filter:"drop-shadow(0 18px 14px rgba(20,40,60,0.35))"}}>
+    <g transform={`rotate(${angles[0]*0.25} 100 165)`}>
+      <path d="M100 168 L28 108 Q12 62 52 38 Q72 14 100 24 Q128 14 148 38 Q188 62 172 108 Z" fill="#ffb6c9" stroke="#d96c8a" strokeWidth="5" strokeLinejoin="round"/>
+      {[38,62,84,100,116,138,162].map((x,k)=>(<path key={k} d={`M100 164 L${x} ${k===3?28:44}`} stroke="#e58aa5" strokeWidth="5" strokeLinecap="round" fill="none"/>))}
+      <path d="M40 112 Q100 82 160 112" fill="none" stroke="#fff0f4" strokeWidth="7" strokeLinecap="round"/>
+      <rect x="78" y="158" width="44" height="18" rx="8" fill="#d96c8a"/>
+      <circle cx="88" cy="122" r="5" fill="#333"/><circle cx="112" cy="122" r="5" fill="#333"/>
+      <path d="M89 134 Q100 142 111 134" fill="none" stroke="#333" strokeWidth="4" strokeLinecap="round"/>
+    </g>
   </svg>);
 
 type SlideSceneProps = {
@@ -65,7 +76,7 @@ const SubjectLayout: React.FC<{ data: TeachingSlide }> = ({ data }) => {
           <div key={i} style={{ display: "flex", flexDirection: "column", alignItems: "center",
             transform: `translate(${pose.walkX}px, ${pose.walkY}px) rotate(${pose.bodyTilt}deg) scale(${enter * pose.squash}, ${enter / pose.squash})` }}>
             <div style={{ transform: `scaleX(${pose.facing})` }}>
-            {isStarfish(label) ? <StarfishPuppet size={size} angles={pose.limbAngles} /> : assetSrc ? (
+            {isStarfish(label) ? <StarfishPuppet size={size} angles={pose.limbAngles} /> : isShell(label) ? <ShellPuppet size={size} angles={pose.limbAngles} /> : assetSrc ? (
               <Img src={assetSrc.startsWith("data:") ? assetSrc : staticFile(assetSrc)} alt={label}
                 style={{ width: size, height: size, objectFit: "contain",
                   filter: "drop-shadow(0 18px 14px rgba(20,40,60,0.35))" }} />

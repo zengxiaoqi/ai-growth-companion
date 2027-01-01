@@ -19,3 +19,4 @@ export function puppetPose(tSec: number, index: number, cellWidth: number): Pupp
   };
 }
 export const isStarfish = (label: string) => /海星|starfish/i.test(label);
+export const isShell = (label: string) => /贝壳|扇贝|shell/i.test(label);

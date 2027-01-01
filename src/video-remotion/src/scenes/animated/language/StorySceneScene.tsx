@@ -18,8 +18,8 @@ import { builtinPropGlyph } from "../../../character/prop-art";
 import { PropGlyph } from "../../../character/prop-glyph";
 import { builtinPropIdFor } from "../../../stage/art-manifest";
 import type { TeachingSlide } from "../../../data/topic-video";
-import { puppetPose, isStarfish } from "../../puppet-motion";
-import { StarfishPuppet } from "../../SlideScene";
+import { puppetPose, isStarfish, isShell } from "../../puppet-motion";
+import { StarfishPuppet, ShellPuppet } from "../../SlideScene";
 
 type AnimatedSceneProps = {
   data: TeachingSlide;
@@ -2982,7 +2982,7 @@ export const StorySceneScene: React.FC<AnimatedSceneProps> = ({
               userSelect: "none",
             }}
           >
-            {isStarfish(item) ? <StarfishPuppet size={itemSize} angles={pose.limbAngles} /> : renderItem(
+            {isStarfish(item) ? <StarfishPuppet size={itemSize} angles={pose.limbAngles} /> : isShell(item) ? <ShellPuppet size={itemSize} angles={pose.limbAngles} /> : renderItem(
               item,
               itemSize,
               highlightedPart,
@@ -3124,7 +3124,7 @@ export const StorySceneScene: React.FC<AnimatedSceneProps> = ({
               userSelect: "none",
             }}
           >
-            {isStarfish(char) ? <StarfishPuppet size={characterSize} angles={pose.limbAngles} /> : renderCharacter(char, characterSize, data.characterAssets?.[char])}
+            {isStarfish(char) ? <StarfishPuppet size={characterSize} angles={pose.limbAngles} /> : isShell(char) ? <ShellPuppet size={characterSize} angles={pose.limbAngles} /> : renderCharacter(char, characterSize, data.characterAssets?.[char])}
           </div>
         );
       })}

@@ -1,8 +1,11 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Optional } from '@nestjs/common';
 import { workerSnapshot } from '../../common/instance-guard';
+import { LlmClientService } from '../../agent-framework/llm/llm-client.service';
+import { assetSwitchStatus } from '../learning/asset-switch-status';
 
 @Controller('health')
 export class HealthController {
+  constructor(@Optional() private readonly llmClient?: LlmClientService) {}
   @Get()
   async check() {
     const uptime = process.uptime();
@@ -25,6 +28,14 @@ export class HealthController {
        * active=false 说明这个进程没有端口归属（不该存在），
        * lockHolder.pid ≠ pid 说明锁被别人持有。
        */
+      /**
+       * 素材生成开关状态（仅 on/off/configured，不含模型名/地址/凭据）。
+       * 以前只在启动日志里有一行，线上生成全占位时无从远程判断是开关、
+       * vision 还是文生图配置问题；放这里一次 curl 就能定位到层。
+       */
+      assets: this.llmClient
+        ? assetSwitchStatus(this.llmClient)
+        : { event: 'asset-switch-status', assetGen: 'unknown' },
       videoWorker: {
         pid: worker.pid,
         port: worker.port,

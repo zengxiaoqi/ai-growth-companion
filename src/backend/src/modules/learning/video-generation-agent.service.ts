@@ -3633,9 +3633,20 @@ const ActorFigure: React.FC<{
         : gesture === "wave"
           ? interpolate(Math.sin(frame / 5), [-1, 1], [-40, 32])
           : 0;
+  const isStar = actor.id === "starfish" || /海星/.test(actor.label);
+  const walkX = Math.sin(frame / 38) * 70;
+  const limb = [0,1,2,3,4].map((k) => Math.sin(frame / 5 + k * 1.256) * 16);
   return (
-    <div style={{ position: "absolute", display: "flex", flexDirection: "column", alignItems: "center", transform: "scale(" + scale + ")" }}>
-      <div style={{ position: "relative", transform: "translateY(" + bob + "px) rotate(" + lean * facing + "deg)" }}>
+    <div style={{ position: "absolute", display: "flex", flexDirection: "column", alignItems: "center", transform: "translateX(" + walkX + "px) scale(" + scale + ")" }}>
+      <div style={{ position: "relative", transform: "translateY(" + (bob - Math.abs(Math.sin(frame / 6)) * 14) + "px) rotate(" + (lean + Math.sin(frame / 6) * 4) * facing + "deg)" }}>
+        {isStar ? (
+          <svg width="360" height="360" viewBox="0 0 200 200" style={{ filter: "drop-shadow(0 22px 18px rgba(0,0,0,0.25))" }}>
+            {limb.map((a, k) => (<g key={k} transform={"rotate(" + (k * 72 + a) + " 100 100)"}><path d="M100 100 L86 42 Q100 18 114 42 Z" fill="#ff9f43" stroke="#e67e22" strokeWidth="4" strokeLinejoin="round" /><circle cx="100" cy="52" r="5" fill="#ffe0b2" /></g>))}
+            <circle cx="100" cy="100" r="34" fill="#ffb35c" stroke="#e67e22" strokeWidth="4" />
+            <circle cx="88" cy="94" r="5" fill="#333" /><circle cx="112" cy="94" r="5" fill="#333" />
+            <path d="M88 108 Q100 118 112 108" fill="none" stroke="#333" strokeWidth="4" strokeLinecap="round" />
+          </svg>
+        ) : (<>
         <div
           style={{
             width: 320,
@@ -3686,6 +3697,7 @@ const ActorFigure: React.FC<{
             </span>
           )}
         </div>
+        </>)}
         {gesture !== "idle" && hasHumanoidArms ? (
           <div
             style={{

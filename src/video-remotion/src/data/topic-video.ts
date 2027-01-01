@@ -77,7 +77,8 @@ export type ResolvedWhiteboardConfig = {
 export type SubtitlePageCue = { tokens: string[]; starts: number[] };
 
 export type SlideItem = {
-  emoji: string;
+  emoji?: string;
+  assetSrc?: string;
   label: string;
 };
 

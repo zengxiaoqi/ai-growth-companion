@@ -26,7 +26,8 @@ export type AnimationTemplateData = {
 };
 
 export type SlideItem = {
-  emoji: string;
+  emoji?: string;
+  assetSrc?: string;
   label: string;
 };
 

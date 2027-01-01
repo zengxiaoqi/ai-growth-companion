@@ -1,6 +1,8 @@
 import React from "react";
 import {
   AbsoluteFill,
+  Img,
+  staticFile,
   interpolate,
   spring,
   useCurrentFrame,
@@ -25,6 +27,49 @@ type SlideSceneProps = {
 // ─────────────────────────────────────────────────────────────────
 const CONTENT_OFFSET_Y = -(SUBTITLE_BAR_HEIGHT / 2);
 
+// Named subjects share a stage across hero, grid and list pages. Keep the
+// subtitle area clear and reserve two rows only when there are over four items.
+const SubjectLayout: React.FC<{ data: TeachingSlide }> = ({ data }) => {
+  const frame = useCurrentFrame();
+  const { width, height, fps } = useVideoConfig();
+  const items = data.items || [];
+  const rows = items.length > 4 ? 2 : 1;
+  const cols = Math.ceil(items.length / rows);
+  const cellWidth = Math.floor(width * 0.9 / cols);
+  const size = Math.floor(Math.min(cellWidth * 0.93, height * 0.49,
+    (height - SUBTITLE_BAR_HEIGHT - 160) / rows - 55));
+  return (
+    <AbsoluteFill style={{ alignItems: "center", justifyContent: "center",
+      paddingBottom: SUBTITLE_BAR_HEIGHT, fontFamily: FONT_FAMILY, textAlign: "center" }}>
+      <div style={{ color: data.accentColor, fontWeight: 900, fontSize: 44,
+        maxWidth: "92%", lineHeight: 1.15 }}>{data.title}</div>
+      {data.subtitle && data.subtitle !== data.title && (
+        <div style={{ fontSize: 24, maxWidth: "90%", color: PALETTE.dark }}>{data.subtitle}</div>
+      )}
+      <div style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, ${cellWidth}px)`,
+        marginTop: 16, rowGap: 10 }}>
+        {items.map(({ label, assetSrc, emoji }, i) => (
+          <div key={i} style={{ display: "flex", flexDirection: "column", alignItems: "center",
+            transform: `scale(${spring({ frame, fps, delay: i * 4, config: SPRING_CONFIGS.gentle })})` }}>
+            {assetSrc ? (
+              <Img src={assetSrc.startsWith("data:") ? assetSrc : staticFile(assetSrc)} alt={label}
+                style={{ width: size, height: size, objectFit: "contain" }} />
+            ) : (
+              <div style={{ lineHeight: `${size}px`, fontSize: emoji ? size * 0.45 : 24 }}>
+                {emoji || "素材缺失"}
+              </div>
+            )}
+            <div style={{ fontSize: Math.max(16, Math.min(32, cellWidth / label.length)),
+              fontWeight: 700, color: PALETTE.dark, overflowWrap: "anywhere" }}>{label}</div>
+          </div>
+        ))}
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+const hasSubjects = (data: TeachingSlide) => data.items?.some(item => item.assetSrc || !item.emoji);
+
 export const HeroLayout: React.FC<{ data: TeachingSlide }> = ({ data }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -42,6 +87,8 @@ export const HeroLayout: React.FC<{ data: TeachingSlide }> = ({ data }) => {
 
   const itemsEntrance = spring({ frame, fps, config: SPRING_CONFIGS.gentle, delay: 35 });
   const itemsOpacity = interpolate(itemsEntrance, [0, 1], [0, 1], { extrapolateRight: "clamp" });
+
+  if (hasSubjects(data)) return <SubjectLayout data={data} />;
 
   return (
     <AbsoluteFill
@@ -159,6 +206,8 @@ const GridLayout: React.FC<{ data: TeachingSlide }> = ({ data }) => {
   const cols = Math.min(items.length, 4);
   const itemSize = items.length <= 4 ? 80 : 64;
 
+  if (hasSubjects(data)) return <SubjectLayout data={data} />;
+
   return (
     <AbsoluteFill
       style={{
@@ -240,6 +289,8 @@ const ListLayout: React.FC<{ data: TeachingSlide }> = ({ data }) => {
   const titleOpacity = interpolate(titleEntrance, [0, 1], [0, 1], { extrapolateRight: "clamp" });
 
   const items = data.items || [];
+
+  if (hasSubjects(data)) return <SubjectLayout data={data} />;
 
   return (
     <AbsoluteFill

@@ -6,6 +6,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { GenerateVideoDataTool, TeachingVideoData } from '../ai/agent/tools/generate-video-data';
 import { normalizeVoiceRole, resolveVoiceForRole } from './video/voice-roles';
+import { VisualAssetService } from './visual-asset.service';
+import { LessonAssetBudget } from './asset-gen.service';
 import { VoiceService } from '../voice/voice.service';
 import { buildWatchTemplateHint, deriveWatchSceneDocument } from './lesson-scene';
 import { buildSubtitleCues, type SubtitlePageCue, type WordBoundary } from './subtitle-timing';
@@ -47,6 +49,7 @@ export type ResolvedComposition = {
 type ResolveCompositionInput = string | Record<string, any>;
 type OriginalTeachingSlide = TeachingVideoData['slides'][number];
 type TeachingSlide = OriginalTeachingSlide & {
+  subjectStyleId?: string;
   durationFrames?: number;
   durationSec?: number;
   narrationSrc?: string;
@@ -82,6 +85,7 @@ type LessonVideoPayload = {
   topic: string;
   title: string;
   summary: string;
+  assetPolicy?: 'local' | 'full';
   ageGroup?: string;
   domain?: string;
   watchScene?: Record<string, any> | null;
@@ -126,7 +130,6 @@ const _ACCENT_PALETTE = [
 ] as const;
 
 const EMOJI_PALETTE = ['✨', '📘', '🌟', '🎈', '🧠', '🎨', '🔍', '🎵'] as const;
-const ANIMAL_EMOJI_PALETTE = ['🐒', '🐰', '🐻', '🐼', '🐧', '🦁', '🐸', '🦋'] as const;
 const _ANIMAL_ITEM_EMOJI = ['🍎', '🍌', '🌿', '🌳', '🐾', '🥕', '🥕', '🐟'] as const;
 const SEASON_EMOJI = ['🌸', '☀️', '🍂', '❄️'] as const;
 const SEASON_BG = ['#F0FFF4', '#FFF8E1', '#FFF3E0', '#E8F4FF'] as const;
@@ -214,6 +217,7 @@ export class RemotionRenderService implements OnModuleInit {
   constructor(
     private readonly generateVideoDataTool: GenerateVideoDataTool,
     private readonly voiceService: VoiceService,
+    private readonly visualAssets: VisualAssetService = new VisualAssetService(),
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -540,6 +544,7 @@ export class RemotionRenderService implements OnModuleInit {
         `[resolveComposition] using lesson video source: topic="${payload.topic}", slides=${videoData.slides?.length || 0}, ageGroup=${payload.ageGroup || 'unknown'}`,
       );
       const enrichedData = await this.generateNarrationAudioFiles(videoData);
+      await this.resolveSlideSubjects(enrichedData, payload);
       this.logger.log(
         `[resolveComposition] narration audio generated for ${enrichedData.slides?.filter((s: any) => s.narrationSrc).length || 0}/${enrichedData.slides?.length || 0} slides`,
       );
@@ -618,6 +623,7 @@ export class RemotionRenderService implements OnModuleInit {
       slides,
     };
     const enriched = await this.generateNarrationAudioFiles(videoData);
+    await this.resolveSlideSubjects(enriched, payload);
     this.logger.log(
       `[resolveBlenderLesson] topic="${payload.topic}", scenes=${scenes.length}, blenderScenes=${plan.blenderScenes.length}`,
     );
@@ -687,6 +693,7 @@ export class RemotionRenderService implements OnModuleInit {
     }
 
     return {
+      assetPolicy: input?.assetPolicy === 'local' ? 'local' : 'full',
       topic: this.toText(input?.topic, '课程'),
       title: this.toText(input?.title),
       summary: this.toText(input?.summary),
@@ -1301,23 +1308,6 @@ export class RemotionRenderService implements OnModuleInit {
   ): TeachingSlide {
     const domainTheme = DOMAIN_THEMES[domain] || DOMAIN_THEMES.language;
     const theme = this.resolveSceneTheme(scene, index);
-    const visualLabels = [
-      ...(Array.isArray(scene?.visual?.items)
-        ? scene.visual.items.map((item: any) => this.toText(item?.label)).filter(Boolean)
-        : []),
-      ...(Array.isArray(scene?.visual?.characters)
-        ? scene.visual.characters.map((item: any) => this.toText(item?.label)).filter(Boolean)
-        : []),
-    ];
-
-    const mergedItems = this.mergeItems(
-      theme.items || [],
-      this.createItems(
-        visualLabels.slice(0, 8),
-        this.isAnimalContext(visualLabels) ? ANIMAL_EMOJI_PALETTE : EMOJI_PALETTE,
-      ),
-    );
-
     const headline = this.toText(
       scene?.onScreenText,
       this.toText(scene?.title, `知识点${index + 1}`),
@@ -1328,26 +1318,29 @@ export class RemotionRenderService implements OnModuleInit {
         ? this.toText(scene?.visual?.caption)
         : this.toText(scene?.title, this.toText(scene?.visual?.caption)));
 
-    const animationTemplate = this.arbitrateTopicTemplate(
-      this.resolveSceneAnimationTemplate(scene, domain),
-      scene,
-    );
+    const template = this.resolveSceneAnimationTemplate(scene, domain);
+    const animationTemplate = this.arbitrateTopicTemplate(template, scene);
 
     // Build visual scene descriptor from scene data
     const bgType = this.toText(scene?.visual?.background?.type);
     const validBgTypes = ['day', 'night', 'indoor', 'spring', 'summer', 'autumn', 'winter'];
-    const sceneCharacters = Array.isArray(scene?.visual?.characters)
-      ? scene.visual.characters
-          .map((c: any) => this.toText(c?.label || c))
-          .filter(Boolean)
-          .slice(0, 8)
-      : [];
-    const sceneVisualItems = Array.isArray(scene?.visual?.items)
-      ? scene.visual.items
-          .map((i: any) => this.toText(i?.label || i))
-          .filter(Boolean)
-          .slice(0, 12)
-      : [];
+    const labels = (entries: unknown) => Array.isArray(entries)
+      ? entries.map((entry) => this.toText(entry)).filter(Boolean) : [];
+    const sceneCharacters = labels(scene?.visual?.characters).slice(0, 8);
+    const sceneVisualItems = labels(scene?.visual?.items).slice(0, 12);
+    const named = [...sceneVisualItems, ...sceneCharacters];
+    // 故事模板让位时也要保留仅在模板参数、道具或旁白中声明的主体。
+    if (!animationTemplate && template?.id === 'language.story-scene') {
+      named.push(...labels(template.params.items), ...labels(scene.props || scene.visual?.props));
+      if (!sceneCharacters.length) named.push(...labels(template.params.characters));
+      for (const actor of findAnimalMentions(`${this.toText(scene.narration)} ${headline}`)) {
+        if (!named.includes(actor.id)) named.push(actor.label);
+      }
+    }
+    const subjects = named.map((label) => ({ label }));
+    const mergedItems = animationTemplate
+      ? this.mergeItems(theme.items || [], subjects)
+      : this.mergeItems(subjects, theme.items || []);
     const visual = {
       bgType: validBgTypes.includes(bgType) ? bgType : undefined,
       caption: this.toText(scene?.onScreenText || scene?.visual?.caption) || undefined,
@@ -1361,6 +1354,7 @@ export class RemotionRenderService implements OnModuleInit {
 
     return {
       title: headline.slice(0, 24),
+      subjectStyleId: this.toText(scene.styleId || scene.visual?.styleId) || undefined,
       emoji: theme.emoji || EMOJI_PALETTE[index % EMOJI_PALETTE.length],
       subtitle: subtitle.slice(0, 60) || undefined,
       bgColor:
@@ -1710,50 +1704,20 @@ export class RemotionRenderService implements OnModuleInit {
     };
   }
 
-  private isAnimalContext(labels: string[]): boolean {
-    const animalKeywords = [
-      '猴子',
-      '兔',
-      '熊',
-      '猫',
-      '狗',
-      '熊猫',
-      '企鹅',
-      '大象',
-      '狮子',
-      '长颈鹿',
-      '青蛙',
-      '蝴蝶',
-      '蜜蜂',
-      '蛇',
-      '乌龟',
-      '猫头鹰',
-      '马',
-      '牛',
-      '猪',
-      '鸡',
-      '动物',
-      'monkey',
-      'rabbit',
-      'bear',
-      'panda',
-      'penguin',
-      'elephant',
-      'lion',
-      'giraffe',
-      'frog',
-      'butterfly',
-      'bee',
-      'snake',
-      'turtle',
-      'owl',
-      'horse',
-      'cow',
-      'pig',
-      'chicken',
-      'animal',
-    ];
-    return labels.some((l) => animalKeywords.some((k) => l.toLowerCase().includes(k)));
+  /** 仲裁和整课裁剪后才解析通用页，避免为原生模板和被裁掉的幕消耗预算。 */
+  private async resolveSlideSubjects(data: TeachingVideoData, payload: LessonVideoPayload) {
+    const budget = new LessonAssetBudget();
+    await Promise.all(data.slides.map(async (slide: TeachingSlide) => {
+      if (slide.renderSource === 'blender-3d' || slide.animationTemplate || !slide.items) return;
+      const options = {
+        budget, styleId: slide.subjectStyleId, allowExternalAssets: payload.assetPolicy !== 'local',
+      };
+      await Promise.all(slide.items.map(async (item) => {
+        if (item.emoji || item.assetSrc) return;
+        const asset = await this.visualAssets.resolveSlideSubject(item.label, payload.topic, options);
+        item.assetSrc = asset.staticPath;
+      }));
+    }));
   }
 
   private buildFallbackSlide(topic: string, domain?: string): TeachingSlide {

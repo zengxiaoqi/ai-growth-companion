@@ -6,6 +6,8 @@ import * as path from 'path';
 import {
   type AnimalSubjectConfig,
   ANIMAL_SUBJECTS,
+  CN_ANIMAL_MAP,
+  getOrCreateAnimalConfig,
   animalVariantAssetPath,
   inferAnimalFromText,
   inferAnimalVariant,
@@ -465,6 +467,27 @@ export class VisualAssetService {
     return this.generateCharacter(subject, topic, request.role, signal, options);
   }
 
+  /** 通用页传的是完整名称，不能用旁白子串识别（如“兔子玩偶”）。 */
+  async resolveSlideSubject(
+    label: string, topic: string, options: VisualAssetResolutionOptions,
+  ): Promise<VisualAsset> {
+    const key = label.toLowerCase();
+    const animalId = Object.prototype.hasOwnProperty.call(CN_ANIMAL_MAP, key) ? CN_ANIMAL_MAP[key]
+      : ANIMAL_SUBJECTS.find((animal) => animal.keywords.includes(key))?.id ||
+        Object.values(CN_ANIMAL_MAP).find((id) => id === key);
+    const request: AssetRequest = {
+      kind: 'character', role: 'slide-item', query: label, tags: [], exact: true,
+      minWidth: 0, minHeight: 0,
+    };
+    const local = await this.resolveVectorAsset(request) ||
+      await this.resolveVectorAsset({ ...request, kind: 'overlay' }) ||
+      (animalId && await this.resolveVectorAsset({ ...request, query: animalId })) ||
+      await this.findLocalAsset({ ...request,
+        role: animalId ? getOrCreateAnimalConfig(animalId).defaultRole : label,
+      }, true);
+    return local || this.generateCharacter(animalId || label, topic, request.role, undefined, options, label);
+  }
+
   private characterAsset(src: string, role: string, provider: VisualAsset['provider']): VisualAsset {
     return { id: `${provider}-${role}`, kind: 'character', role, staticPath: src,
       provider, license: provider === 'generated' ? 'generated' : 'cc0',
@@ -473,7 +496,7 @@ export class VisualAssetService {
 
   private async generateCharacter(
     subject: string, topic: string, role: string, signal: AbortSignal | undefined,
-    options: VisualAssetResolutionOptions,
+    options: VisualAssetResolutionOptions, displayName = subject,
   ): Promise<VisualAsset> {
     let failureReason = 'generation-unavailable';
     let generated: Awaited<ReturnType<AssetGenService['generateSubjectIcon']>> = null;
@@ -500,7 +523,7 @@ export class VisualAssetService {
       generated ? 'generated-rescued' : 'placeholder-final', generated ? undefined : failureReason);
     if (generated) return this.characterAsset(generated.staticPath, role, 'generated');
     // 明示缺图而非无字圆圈；data URI 无需额外写盘，标签必须 XML 转义。
-    const label = subject.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+    const label = displayName.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><rect x="8" y="8" width="240" height="240" rx="16" fill="#fff4df" stroke="#a76b19" stroke-dasharray="8 5"/><text x="128" y="112" text-anchor="middle" font-size="22">素材缺失</text><text x="128" y="154" text-anchor="middle" font-size="18">${label}</text></svg>`;
     return this.characterAsset(`data:image/svg+xml,${encodeURIComponent(svg)}`, role, 'svgFallback');
   }
@@ -518,7 +541,7 @@ export class VisualAssetService {
     return animalVariantAssetPath(animal.id, variant);
   }
 
-  private async findLocalAsset(request: AssetRequest): Promise<VisualAsset | null> {
+  private async findLocalAsset(request: AssetRequest, exactRole = false): Promise<VisualAsset | null> {
     const manifest = await this.loadLocalManifest();
     const assets = manifest?.assets || [];
 
@@ -538,7 +561,7 @@ export class VisualAssetService {
     }
 
     const animalPrefix = request.role.split('-')[0];
-    if (animalPrefix && animalPrefix !== request.role) {
+    if (!exactRole && animalPrefix && animalPrefix !== request.role) {
       const prefixMatch = assets.find(
         (asset) => matchCriteria(asset) && asset.role.startsWith(animalPrefix + '-'),
       );

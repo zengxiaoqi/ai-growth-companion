@@ -2,32 +2,36 @@ import { promises as fs, readFileSync } from 'fs';
 import { join } from 'path';
 import { transpileModule, JsxEmit, ModuleKind } from 'typescript';
 import { AssetGenService, LessonAssetBudget } from '../../src/modules/learning/asset-gen.service';
+import { RemotionRenderService } from '../../src/modules/learning/remotion-render.service';
 import { VisualAssetService } from '../../src/modules/learning/visual-asset.service';
 import { VideoGenerationAgentService } from '../../src/modules/learning/video-generation-agent.service';
 
-/** 执行真实 story-scene 组件；只替换 React 元素工厂及 Remotion 的帧/静态路径运行时。 */
-function renderStory(data: any): any {
+/** 执行真实 story-scene / SlideScene 组件；只替换 React 元素工厂及 Remotion 的帧/静态路径运行时。 */
+function renderScene(data: any, generic = false): any {
   const source = readFileSync(join(__dirname,
-    '../../../video-remotion/src/scenes/animated/language/StorySceneScene.tsx'), 'utf8');
+    generic ? '../../../video-remotion/src/scenes/SlideScene.tsx' :
+      '../../../video-remotion/src/scenes/animated/language/StorySceneScene.tsx'), 'utf8');
   const js = transpileModule(source, { compilerOptions: {
     jsx: JsxEmit.React, module: ModuleKind.CommonJS, esModuleInterop: true,
   } }).outputText;
   const exports: any = {};
-  const createElement = (type: any, props: any, ...children: any[]) => ({ type, props, children });
+  const createElement = (type: any, props: any, ...children: any[]) =>
+    generic && typeof type === 'function' ? type(props) : { type, props, children };
   const runtime = (name: string) => {
     if (name === 'react') return { createElement };
     if (name === 'remotion') return {
       Img: 'Img', AbsoluteFill: 'AbsoluteFill', staticFile: (src: string) => `/static/${src}`,
-      useCurrentFrame: () => 60, useVideoConfig: () => ({ fps: 30 }),
+      useCurrentFrame: () => 60, useVideoConfig: () => ({ fps: 30, width: 1280, height: 720 }),
       interpolate: () => 1, spring: () => 1,
     };
     return {
-      SPRING_CONFIGS: {}, PALETTE: {}, FONT_SIZES: {}, FONT_FAMILY: 'sans-serif',
+      SUBTITLE_BAR_HEIGHT: 100, SPRING_CONFIGS: {}, PALETTE: {}, FONT_SIZES: {}, FONT_FAMILY: 'sans-serif',
       staggerDelay: () => 0, resolveSvgItem: () => ({ shape: 'generic', label: '' }),
       builtinPropIdFor: () => undefined,
     };
   };
   new Function('require', 'exports', js)(runtime, exports);
+  if (generic) return exports.SlideScene({ data, index: 0 });
   return exports.StorySceneScene({ data, width: 1920, height: 1080 });
 }
 
@@ -80,6 +84,68 @@ describe('stage 1 animal protagonists and actors', () => {
     })),
   });
 
+  const quickScene = {
+    title: '海星', narration: '小熊发现海星和贝壳。', onScreenText: '海星',
+    animationTemplate: { id: 'dynamic.story-scene' },
+    performance: { actors: [{ id: 'bear', label: '小熊' }] },
+    props: [{ name: '海星' }, { name: '贝壳' }],
+  };
+  const topicSlides = async (payload: Record<string, unknown>) => {
+    const renderer = new RemotionRenderService({} as any, {} as any, visual);
+    jest.spyOn(renderer as any, 'generateNarrationAudioFiles').mockImplementation(async data => data);
+    const result = await renderer.resolveComposition({ topic: '海星', ...payload });
+    expect(result.compositionId).toBe('TopicVideo');
+    return result.inputProps.slides;
+  };
+
+  it('draws quick-video props and actors on the generic page after story arbitration yields', async () => {
+    (visual as any).loadVectorManifest.mockResolvedValue({ assets: [
+      { kind: 'character', role: 'bear', aliases: ['bear'], staticPath: 'bear.svg' },
+    ] });
+    const slides = await topicSlides({ visualStory: { scenes: [quickScene, quickScene] } });
+    for (const slide of slides) {
+      expect(slide.animationTemplate).toBeUndefined();
+      expect(slide.layout).toBe('hero');
+      expect(JSON.stringify(slide)).not.toMatch(/🐒|🐰/);
+      expect(slide.items.map((item: any) => item.label)).toEqual(['海星', '贝壳', '小熊']);
+      const tree = renderScene(slide, true);
+      expect(imageSources(tree)).toEqual(['/static/.generated/assets/generated/starfish.svg',
+        '/static/.generated/assets/generated/贝壳.svg', '/static/bear.svg']);
+      expect(JSON.stringify(tree)).toMatch(/"alt":"海星","style":\{"width":3\d\d/);
+    }
+    expect(generate).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows the original subject name when generation fails on the quick-video path', async () => {
+    generate.mockRejectedValue(new Error('offline'));
+    const [slide] = await topicSlides({ visualStory: { scenes: [quickScene] } });
+    const sources = imageSources(renderScene(slide, true));
+    expect(sources).toHaveLength(3);
+    ['海星', '贝壳', '小熊'].forEach((label, index) => {
+      expect(decodeURIComponent(sources[index])).toContain('素材缺失');
+      expect(decodeURIComponent(sources[index])).toContain(label);
+    });
+  });
+
+  it('consumes cached images and named placeholders on grid/list without local-policy generation', async () => {
+    (gen as any).readCache.mockImplementation(async (...args: any[]) =>
+      args.includes('starfish') ? { staticPath: 'cached.svg', layer: 'svg' } : null);
+    const slides = await topicSlides({ assetPolicy: 'local', watchScene: { scenes: [
+      { title: '观察', visual: { items: ['贝壳', '海星'], characters: ['小熊'] } },
+      { title: '比较', visual: { items: ['兔子玩偶'] } },
+    ] } });
+    expect(slides.map((slide: any) => slide.layout)).toEqual(['grid', 'list']);
+    expect(JSON.stringify(slides)).not.toMatch(/🐒|🐰/);
+    const [shell, star, bear, toy] = slides.flatMap((slide: any) => imageSources(renderScene(slide, true)));
+    expect(star).toBe('/static/cached.svg');
+    for (const [src, label] of [[shell, '贝壳'], [bear, '小熊'], [toy, '兔子玩偶']]) {
+      expect(src).toMatch(/^data:image/);
+      expect(decodeURIComponent(src)).toContain('素材缺失');
+      expect(decodeURIComponent(src)).toContain(label);
+    }
+    expect(generate).not.toHaveBeenCalled();
+  });
+
   it('rescues a real-library-missing starfish and actually draws it in the native template', async () => {
     const mainResolve = jest.spyOn(visual, 'resolveSceneVisualAssets');
     const actorResolve = jest.spyOn(visual, 'resolveActorAsset');
@@ -90,7 +156,7 @@ describe('stage 1 animal protagonists and actors', () => {
         staticPath: '.generated/assets/generated/starfish.svg' });
       expect(scene.template).toBe('language.story-scene');
       expect(scene.characterAssets['海星']).toBe(scene.visualAssets.characterAssetSrc);
-      const tree = renderStory({ title: scene.title, characterAssets: scene.characterAssets,
+      const tree = renderScene({ title: scene.title, characterAssets: scene.characterAssets,
         animationTemplate: { id: scene.template, params: scene.templateParams } });
       expect(imageSources(tree)).toContain('/static/.generated/assets/generated/starfish.svg');
     }
@@ -188,7 +254,7 @@ describe('stage 1 animal protagonists and actors', () => {
     expect(plan.mainCharacter?.provider).toBe('svgFallback');
     expect(decodeURIComponent(plan.mainCharacter!.staticPath)).toContain('素材缺失');
     const actor = await visual.resolveActorAsset({ id: 'starfish', label: '海星' }, '海洋', undefined, options);
-    const tree = renderStory({ title: '海星', characterAssets: { 海星: actor.staticPath },
+    const tree = renderScene({ title: '海星', characterAssets: { 海星: actor.staticPath },
       animationTemplate: { params: { characters: ['海星'] } } });
     expect(imageSources(tree)).toContain(actor.staticPath);
     expect(generate).toHaveBeenCalledTimes(1);

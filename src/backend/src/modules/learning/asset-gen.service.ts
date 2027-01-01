@@ -899,17 +899,24 @@ export class AssetGenService implements OnApplicationBootstrap {
       signal?.throwIfAborted();
       const parsed = extractJsonObject<{ pass?: boolean; reason?: string }>(response.content ?? '');
       if (!parsed || typeof parsed.pass !== 'boolean') {
-        return {
-          pass: false,
-          passed: false,
-          reason: `vision returned no JSON verdict (finish=${response.finishReason || '?'})`,
-        };
+        // 拿不到判定 ≠ 判定不通过：vision 模型未开通/额度满/输出截断时，
+        // 若按不通过处理，整条生成链会 100% 退化成占位，而未配置 vision 时
+        // 本来就只走结构校验——坏掉的验收通道不该比没有验收更严。
+        this.logger.warn(
+          `[AssetGen] vision returned no verdict for "${subject}" (finish=${response.finishReason || '?'}) — structural validation only`,
+        );
+        return { pass: true, reason: 'vision verdict unavailable — structural validation only' };
       }
       return { pass: parsed.pass, passed: parsed.pass, reason: String(parsed.reason || '').slice(0, 200) };
     } catch (error: any) {
       signal?.throwIfAborted();
-      // 验收通道自己挂了不等于素材合格——按不通过处理，落下一层/回退
-      return { pass: false, passed: false, reason: `vision call failed: ${error?.message || 'unknown'}` };
+      // 验收通道挂了（模型未开通 404、额度 429、超时）不等于素材不合格：
+      // 降级为与未配置 vision 相同的结构校验，visionPassed 留空以便事后区分。
+      // 明确的 pass=false 判定仍然拒绝，不受此降级影响。
+      this.logger.warn(
+        `[AssetGen] vision call failed for "${subject}": ${error?.message || 'unknown'} — structural validation only`,
+      );
+      return { pass: true, reason: 'vision call failed — structural validation only' };
     }
   }
 

@@ -252,6 +252,34 @@ describe('AssetGenService.generateSubjectIcon', () => {
     expect(llm.chatCompletion).toHaveBeenCalledTimes(4);
   });
 
+  it('vision 通道故障（模型未开通/额度）→ 降级结构校验，不整链占位', async () => {
+    const llm = makeLlm({
+      visionModel: 'vision-test',
+      chatCompletion: jest
+        .fn()
+        .mockResolvedValueOnce({ content: VALID_SVG })
+        .mockRejectedValueOnce(new Error('404 model not found')),
+    });
+    const service = new AssetGenService(llm);
+    const result = await service.generateSubjectIcon('小蝌蚪');
+    expect(result).not.toBeNull();
+    expect(result!.visionPassed).toBeUndefined();
+  });
+
+  it('vision 无 JSON 判定 → 同样降级结构校验', async () => {
+    const llm = makeLlm({
+      visionModel: 'vision-test',
+      chatCompletion: jest
+        .fn()
+        .mockResolvedValueOnce({ content: VALID_SVG })
+        .mockResolvedValueOnce({ content: '', finishReason: 'length' }),
+    });
+    const service = new AssetGenService(llm);
+    const result = await service.generateSubjectIcon('小蝌蚪');
+    expect(result).not.toBeNull();
+    expect(result!.visionPassed).toBeUndefined();
+  });
+
   it('vision 通过 → visionPassed=true 进 manifest', async () => {
     const llm = makeLlm({
       visionModel: 'vision-test',

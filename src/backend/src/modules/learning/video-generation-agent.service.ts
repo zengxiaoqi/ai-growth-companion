@@ -3645,14 +3645,11 @@ const ActorFigure: React.FC<{
             <path d="M100 168 L28 108 Q12 62 52 38 Q72 14 100 24 Q128 14 148 38 Q188 62 172 108 Z" fill="#ffb6c9" stroke="#d96c8a" strokeWidth="5" strokeLinejoin="round" />
             {[38,62,84,100,116,138,162].map((x,k)=>(<path key={k} d={"M100 164 L"+x+" "+(k===3?28:44)} stroke="#e58aa5" strokeWidth="5" strokeLinecap="round" fill="none" />))}
             <rect x="78" y="158" width="44" height="18" rx="8" fill="#d96c8a" />
-            <circle cx="88" cy="122" r="5" fill="#333" /><circle cx="112" cy="122" r="5" fill="#333" />
-            <path d="M89 134 Q100 142 111 134" fill="none" stroke="#333" strokeWidth="4" strokeLinecap="round" />
           </svg>
         ) : isStar ? (
           <svg width="360" height="360" viewBox="0 0 200 200" style={{ filter: "drop-shadow(0 22px 18px rgba(0,0,0,0.25))" }}>
             {limb.map((a, k) => (<g key={k} transform={"rotate(" + (k * 72 + a) + " 100 100)"}><path d="M100 112 L72 52 Q100 2 128 52 Z" fill="#ff8c42" stroke="#e56b1f" strokeWidth="5" strokeLinejoin="round" /><circle cx="100" cy="46" r="6" fill="#ffd9a8" /><circle cx="100" cy="70" r="5" fill="#ffd9a8" /></g>))}
             <circle cx="100" cy="100" r="30" fill="#ff8c42" />
-            <circle cx="88" cy="94" r="5" fill="#333" /><circle cx="112" cy="94" r="5" fill="#333" />
             <path d="M88 108 Q100 118 112 108" fill="none" stroke="#333" strokeWidth="4" strokeLinecap="round" />
           </svg>
         ) : (<>

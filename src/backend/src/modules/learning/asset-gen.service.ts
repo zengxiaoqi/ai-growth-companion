@@ -693,6 +693,7 @@ export class AssetGenService implements OnApplicationBootstrap {
       style.assetKind === 'background' ? `- 场景铺满画布，一眼能认出是「${subject}」，中间留出演员空间` : `- 主体居中、占画面 60%~85%，一眼能认出是「${subject}」`,
       style.assetKind === 'background' ? '- 绘制不透明的完整环境底色，不要透明背景' : '- 背景透明（不要画背景矩形）',
       '- 禁止：文字/字母/数字、渐变、滤镜、阴影、外部引用（image/use/href）、脚本、动画',
+      '- 造型规范：靠轮廓和标志性结构一眼可辨（如海星五条粗腕、贝壳扇形放射纹）；禁止给无脸主体贴笑脸/眼睛/嘴巴/腮红，禁止无关图案、徽章、圆圈底座',
       '- 元素总数 ≤ 40，只用 path/circle/ellipse/rect/line/polygon/polyline/g',
       ...(feedback ? ['', this.describeFeedback(feedback)] : []),
     ].join('\n');
@@ -815,7 +816,7 @@ export class AssetGenService implements OnApplicationBootstrap {
       (style.assetKind === 'background' ? `Full scene background of ${subject} for a preschool video. ` : `${style.imageIntro(subject)} `) +
       `${style.assetKind === 'background' ? style.imageStyleLine.replace('single centered subject', 'full environment, clear central space for actors') : style.imageStyleLine} ` +
       (style.assetKind === 'background' ? 'Opaque scenery filling the entire canvas. ' : transparent ? 'with a fully transparent background. ' : 'on a pure white background. ') +
-      'No text, no letters, no numbers, no watermark, no border.';
+      'No text, no letters, no numbers, no watermark, no border. Recognizable silhouette with defining structure; no smiley face, eyes, mouth or blush pasted on subjects that have no face; no unrelated patterns, badges or circular backing.';
     const controller = new AbortController();
     const onAbort = () => controller.abort(signal?.reason);
     if (signal?.aborted) onAbort();

@@ -6,7 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { GenerateVideoDataTool, TeachingVideoData } from '../ai/agent/tools/generate-video-data';
 import { normalizeVoiceRole, resolveVoiceForRole } from './video/voice-roles';
-import { VisualAssetService } from './visual-asset.service';
+import { VisualAssetService, sceneEnvironmentInput, type SceneEnvironmentInput } from './visual-asset.service';
 import { LessonAssetBudget } from './asset-gen.service';
 import { VoiceService } from '../voice/voice.service';
 import { buildWatchTemplateHint, deriveWatchSceneDocument } from './lesson-scene';
@@ -49,6 +49,9 @@ export type ResolvedComposition = {
 type ResolveCompositionInput = string | Record<string, any>;
 type OriginalTeachingSlide = TeachingVideoData['slides'][number];
 type TeachingSlide = OriginalTeachingSlide & {
+  backgroundAssetSrc?: string;
+  overlayAssetSrc?: string[];
+  environment?: SceneEnvironmentInput;
   subjectStyleId?: string;
   durationFrames?: number;
   durationSec?: number;
@@ -1354,6 +1357,7 @@ export class RemotionRenderService implements OnModuleInit {
 
     return {
       title: headline.slice(0, 24),
+      environment: sceneEnvironmentInput(scene),
       subjectStyleId: this.toText(scene.styleId || scene.visual?.styleId) || undefined,
       emoji: theme.emoji || EMOJI_PALETTE[index % EMOJI_PALETTE.length],
       subtitle: subtitle.slice(0, 60) || undefined,
@@ -1708,10 +1712,16 @@ export class RemotionRenderService implements OnModuleInit {
   private async resolveSlideSubjects(data: TeachingVideoData, payload: LessonVideoPayload) {
     const budget = new LessonAssetBudget();
     await Promise.all(data.slides.map(async (slide: TeachingSlide) => {
-      if (slide.renderSource === 'blender-3d' || slide.animationTemplate || !slide.items) return;
+      if (slide.renderSource === 'blender-3d') return;
       const options = {
         budget, styleId: slide.subjectStyleId, allowExternalAssets: payload.assetPolicy !== 'local',
       };
+      if (slide.environment) {
+        const environment = await this.visualAssets.resolveSceneEnvironment(slide.environment, payload.topic, undefined, options);
+        slide.backgroundAssetSrc = environment.background?.staticPath;
+        slide.overlayAssetSrc = environment.overlays.map((asset) => asset.staticPath);
+      }
+      if (slide.animationTemplate || !slide.items) return;
       await Promise.all(slide.items.map(async (item) => {
         if (item.emoji || item.assetSrc) return;
         const asset = await this.visualAssets.resolveSlideSubject(item.label, payload.topic, options);

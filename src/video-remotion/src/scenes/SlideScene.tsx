@@ -363,6 +363,15 @@ const ListLayout: React.FC<{ data: TeachingSlide }> = ({ data }) => {
   );
 };
 
+const OverlayAssets: React.FC<{ sources?: string[] }> = ({ sources }) => <>
+  {sources?.map((src, index, all) => (
+    <Img key={src + index} src={src.startsWith("data:") ? src : staticFile(src)}
+      style={{ position: "absolute", left: (index + 0.5) * 100 / all.length + "%",
+        bottom: SUBTITLE_BAR_HEIGHT + 10, width: `${Math.min(22, 90 / all.length)}%`, height: "24%",
+        objectFit: "contain", transform: "translateX(-50%)", pointerEvents: "none", zIndex: 5 }} />
+  ))}
+</>;
+
 export const SlideScene: React.FC<SlideSceneProps> = ({ data }) => {
   const frame = useCurrentFrame();
   const { width, height } = useVideoConfig();
@@ -376,7 +385,13 @@ export const SlideScene: React.FC<SlideSceneProps> = ({ data }) => {
       data.animationTemplate.id === "science.whiteboard-process";
     return (
       <>
+        {data.backgroundAssetSrc ? (
+          <Img src={data.backgroundAssetSrc.startsWith("data:") ? data.backgroundAssetSrc : staticFile(data.backgroundAssetSrc)}
+            style={{ position: "absolute", inset: 0, width: "100%", height: "100%",
+              objectFit: data.backgroundAssetSrc.startsWith("data:") ? "contain" : "cover" }} />
+        ) : null}
         <AnimatedSceneRouter data={data} />
+        <OverlayAssets sources={data.overlayAssetSrc} />
         {!hasOwnSubtitles && <SubtitleBar narration={data.narration} accentColor={data.accentColor} />}
       </>
     );
@@ -392,12 +407,17 @@ export const SlideScene: React.FC<SlideSceneProps> = ({ data }) => {
         overflow: "hidden",
       }}
     >
-      <BackgroundBubbles width={width} height={height} />
+      {data.backgroundAssetSrc ? (
+        <Img src={data.backgroundAssetSrc.startsWith("data:") ? data.backgroundAssetSrc : staticFile(data.backgroundAssetSrc)}
+          style={{ position: "absolute", inset: 0, width: "100%", height: "100%",
+            objectFit: data.backgroundAssetSrc.startsWith("data:") ? "contain" : "cover" }} />
+      ) : <BackgroundBubbles width={width} height={height} />}
 
       <div style={{ position: "relative", zIndex: 1, width: "100%", height: "100%" }}>
         {data.layout === "hero" && <HeroLayout data={data} />}
         {data.layout === "grid" && <GridLayout data={data} />}
         {data.layout === "list" && <ListLayout data={data} />}
+        <OverlayAssets sources={data.overlayAssetSrc} />
 
         {/* Subtitle bar: narration text synced with audio */}
         <SubtitleBar narration={data.narration} accentColor={data.accentColor} />

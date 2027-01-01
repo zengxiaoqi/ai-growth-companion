@@ -48,12 +48,21 @@ const SubjectLayout: React.FC<{ data: TeachingSlide }> = ({ data }) => {
       )}
       <div style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, ${cellWidth}px)`,
         marginTop: 16, rowGap: 10 }}>
-        {items.map(({ label, assetSrc, emoji }, i) => (
+        {items.map(({ label, assetSrc, emoji }, i) => {
+          const tSec = frame / fps;
+          const dir = i % 2 === 0 ? 1 : -1;
+          const patrolX = Math.sin(tSec * 0.9 + i * 1.7) * Math.min(90, cellWidth * 0.16) * dir;
+          const bobY = Math.sin(tSec * 2.1 + i * 1.3) * 18;
+          const sway = Math.sin(tSec * 1.4 + i) * 4 * dir;
+          const breathe = 1 + Math.sin(tSec * 2.4 + i * 0.9) * 0.035;
+          const enter = spring({ frame, fps, delay: i * 4, config: SPRING_CONFIGS.gentle });
+          return (
           <div key={i} style={{ display: "flex", flexDirection: "column", alignItems: "center",
-            transform: `scale(${spring({ frame, fps, delay: i * 4, config: SPRING_CONFIGS.gentle })})` }}>
+            transform: `translate(${patrolX}px, ${bobY}px) rotate(${sway}deg) scale(${enter * breathe})` }}>
             {assetSrc ? (
               <Img src={assetSrc.startsWith("data:") ? assetSrc : staticFile(assetSrc)} alt={label}
-                style={{ width: size, height: size, objectFit: "contain" }} />
+                style={{ width: size, height: size, objectFit: "contain",
+                  filter: "drop-shadow(0 18px 14px rgba(20,40,60,0.35))" }} />
             ) : (
               <div style={{ lineHeight: `${size}px`, fontSize: emoji ? size * 0.45 : 24 }}>
                 {emoji || "素材缺失"}
@@ -62,7 +71,8 @@ const SubjectLayout: React.FC<{ data: TeachingSlide }> = ({ data }) => {
             <div style={{ fontSize: Math.max(16, Math.min(32, cellWidth / label.length)),
               fontWeight: 700, color: PALETTE.dark, overflowWrap: "anywhere" }}>{label}</div>
           </div>
-        ))}
+          );
+        })}
       </div>
     </AbsoluteFill>
   );
@@ -397,7 +407,11 @@ export const SlideScene: React.FC<SlideSceneProps> = ({ data }) => {
     );
   }
 
-  const bgOpacity = interpolate(frame, [0, 15], [0, 1], { extrapolateRight: "clamp" });
+  const { durationInFrames } = useVideoConfig();
+  const bgOpacity = interpolate(frame, [0, 15, Math.max(16, durationInFrames - 12), durationInFrames],
+    [0, 1, 1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  const camScale = interpolate(frame, [0, durationInFrames], [1.02, 1.12], { extrapolateRight: "clamp" });
+  const camX = interpolate(frame, [0, durationInFrames], [-18, 18], { extrapolateRight: "clamp" });
 
   return (
     <AbsoluteFill

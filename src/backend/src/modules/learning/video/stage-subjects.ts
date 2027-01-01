@@ -51,7 +51,7 @@ export const STAGE_SUBJECT_SLOTS: ReadonlyArray<{
   /** 槽位中心 x（画面坐标） */
   x: number;
 }> = [
-  { position: 'right', x: 1480 },
+  { position: 'right', x: 1360 },
   { position: 'left', x: 440 },
 ];
 

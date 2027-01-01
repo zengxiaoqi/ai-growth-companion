@@ -116,6 +116,8 @@ export const CN_ANIMAL_MAP: Record<string, string> = {
   海星: 'starfish',
   贝壳: 'shell',
   扇贝: 'shell',
+  小贝: 'shell',
+  蛤蜊: 'shell',
   水母: 'jellyfish',
   孔雀: 'peacock',
   鹦鹉: 'parrot',

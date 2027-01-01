@@ -388,7 +388,6 @@ export class VisualAssetService {
     } ${(scene.assetTags || []).join(' ')}`;
     const animal = this.inferAnimalSubject(source, scene.assetKey);
     const action = scene.action || 'explore';
-    const habitat = scene.habitat || 'forest';
     const requests: AssetRequest[] = [];
 
     if (animal) {

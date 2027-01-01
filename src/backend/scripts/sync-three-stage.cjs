@@ -96,6 +96,7 @@ const SOURCES = [
   ['scenes/animated/social/EmotionFacesScene.tsx', path.join(remotionSrc, 'scenes', 'animated', 'social', 'EmotionFacesScene.tsx')],
   ['scenes/animated/social/DailyRoutineScene.tsx', path.join(remotionSrc, 'scenes', 'animated', 'social', 'DailyRoutineScene.tsx')],
   ['scenes/animated/TeachingWhiteboardScene.tsx', path.join(remotionSrc, 'scenes', 'animated', 'TeachingWhiteboardScene.tsx')],
+  ['scenes/puppet-motion.ts', path.join(remotionSrc, 'scenes', 'puppet-motion.ts')],
   ['scenes/SlideScene.tsx', path.join(remotionSrc, 'scenes', 'SlideScene.tsx')],
   // 教学动作场景（action.*）：2.5D 视差舞台 + 九种布局。依赖 stage/*，必须排在 Router 之前
   ...STAGE_FILES.map((f) => [`stage/${f}`, path.join(remotionSrc, 'stage', f)]),

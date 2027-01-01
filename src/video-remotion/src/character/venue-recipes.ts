@@ -89,8 +89,8 @@ export const VENUE_THEMES: Record<string, VenueTheme> = {
     cloud: '#ffffff',
     hillFar: '#a9dcc2',
     hillNear: '#8ecfae',
-    ground: '#7fc97a',
-    groundTop: '#95d78c',
+    ground: '#f2d492',
+    groundTop: '#f7e3ae',
     path: '#d9c39b',
     wood: '#bb8a5e',
     woodDark: '#84562f',
@@ -486,8 +486,7 @@ export const VENUE_RECIPES: Record<string, VenueRecipe> = {
        * 给 0.5 深就会变成"脚边的护城河"，还被字幕压住——第一版就是这么错的。
        * 这一层是**新原语**，不是新场地：湖、水池、海边都复用它。
        */
-      { kind: 'water', from: -14, to: 14, surfaceY: 0, depth: 0.2, opacity: 0.95 },
-      PADDOCK_FENCE,
+      { kind: 'water', from: -14, to: 14, surfaceY: 0, depth: 0.42, opacity: 0.95 },
       {
         kind: 'decor',
         // 同 meadow：树按"没有滑梯"的镜头宽度摆（6.6 / 8.2 只对带滑梯的公园成立）
@@ -495,8 +494,6 @@ export const VENUE_RECIPES: Record<string, VenueRecipe> = {
           { asset: 'tree', x: -3.2 },
           { asset: 'tree', x: 3.0 },
           { asset: 'tree', x: 4.7, params: { scale: 0.86 } },
-          { asset: 'bench', x: 5.6 },
-          { asset: 'sandbox', x: -2.6 },
         ],
       },
     ],

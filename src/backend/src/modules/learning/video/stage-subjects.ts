@@ -31,7 +31,7 @@ export const STAGE_CANVAS = { width: 1920, height: 1080 } as const;
  * 0.28 是"主体"与"图标"的分界：低于它，观众读到的是装饰而不是被讲解的对象。
  * 渲染端按它算缩放，不按某个主题写死像素。
  */
-export const STAGE_SUBJECT_MIN_HEIGHT_RATIO = 0.28;
+export const STAGE_SUBJECT_MIN_HEIGHT_RATIO = 0.45;
 
 /** 主体脚下那条线（与 character/stage-layout 的 STAGE.groundY 同值，避免主体悬空） */
 export const STAGE_SUBJECT_GROUND_Y = 856;
@@ -51,8 +51,8 @@ export const STAGE_SUBJECT_SLOTS: ReadonlyArray<{
   /** 槽位中心 x（画面坐标） */
   x: number;
 }> = [
-  { position: 'right', x: 1680 },
-  { position: 'left', x: 240 },
+  { position: 'right', x: 1480 },
+  { position: 'left', x: 440 },
 ];
 
 /** 主体最多同时出现几个：超过两个就只留名条，避免把主角挤没 */

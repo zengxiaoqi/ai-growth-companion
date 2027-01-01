@@ -13,6 +13,7 @@ import {
   inferAnimalVariant,
 } from './animal-subjects.config';
 import { LESSON_NODE_ASSET_FAMILIES } from './lesson-node-assets.config';
+import { declaredEnvironmentOf } from './video/environment-declaration';
 import type { SceneGraph } from './video/scene-graph';
 import type { FigureSpec } from './video/figure-spec';
 import { AssetGenService, LessonAssetBudget, stripSvgOuter, type SvgContentBox } from './asset-gen.service';
@@ -164,20 +165,17 @@ export type SceneEnvironmentInput = {
   overlays?: Array<string | { name?: string; label?: string }>;
 };
 
-/** 两条装配链共用声明入口；普通交互道具仍由 prop-art 链负责。 */
+/**
+ * 两条装配链共用声明入口；普通交互道具仍由 prop-art 链负责。
+ *
+ * 声明怎么读只有一处实现（`declaredEnvironmentOf`）：读法与"声明是否已定下环境"
+ * 的判定必须在同一边，否则素材链和场地解析会各读一套，又回到"声明传了一半"。
+ */
 export function sceneEnvironmentInput(scene: any): SceneEnvironmentInput {
-  const props = scene?.props ?? scene?.visual?.props;
-  const rawBackground = scene?.background ?? scene?.visual?.background;
-  const background = typeof rawBackground === 'string' ? rawBackground.trim()
-    : String(rawBackground?.name || rawBackground?.label || '').trim();
-  const overlays = scene?.overlays ?? scene?.visual?.overlays;
+  const declared = declaredEnvironmentOf(scene);
   return {
-    background: background || undefined,
-    overlays: [
-      ...(Array.isArray(overlays) ? overlays : []),
-      ...(Array.isArray(props) ? props.filter((prop) =>
-        ['overlay', 'decoration'].includes(prop?.kind)) : []),
-    ],
+    ...(declared.background ? { background: declared.background } : {}),
+    overlays: declared.overlays,
   };
 }
 
@@ -386,13 +384,17 @@ export class VisualAssetService {
     const habitat = scene.habitat || 'forest';
     const action = scene.action || 'explore';
     const backgroundRole =
-      habitat === 'river' || action === 'swim'
-        ? 'river'
-        : habitat === 'night'
-          ? 'forest-night'
-          : habitat === 'grassland'
-            ? 'grassland'
-            : 'forest-day';
+      // 海边/水下是独立一档：它既不是森林白天的空地，也不是河岸的草坡。
+      // 少了这一档，"海边沙滩"的课会拿森林白天的图当背景（声明了却画错地方）。
+      habitat === 'sea'
+        ? 'sea'
+        : habitat === 'river' || action === 'swim'
+          ? 'river'
+          : habitat === 'night'
+            ? 'forest-night'
+            : habitat === 'grassland'
+              ? 'grassland'
+              : 'forest-day';
     const backgroundName = nameOf(scene.background);
     const requests: AssetRequest[] = [];
     if (backgroundName || includeDefaults) requests.push({
@@ -1455,6 +1457,7 @@ export class VisualAssetService {
       'forest-night': 'night forest',
       grassland: 'grassland meadow',
       river: 'forest river',
+      sea: 'sandy beach by the sea',
       'water-splash': 'water splash',
     };
     if (queries[role]) return queries[role];

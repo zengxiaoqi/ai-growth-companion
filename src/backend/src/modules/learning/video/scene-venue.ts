@@ -45,12 +45,22 @@ export type SceneVenueInput = {
    * 关键词永远会在这种句子里打架。
    */
   declaredVenue?: string;
+  /**
+   * 声明的环境名（`background` 自由字符串，见 environment-declaration.ts）。
+   *
+   * 它不是 venue id：模型可以用"海边沙滩""海底世界"这类名字声明环境，而配方表
+   * 是封闭的。环境名先按关键词映射到已有配方，映射不到就交给素材链出整幅背景图；
+   * 但**只要有声明，关键词就不许再把这一幕改判成别的地方**——否则同名课程里
+   * "草地上"这种顺带提到的词就会把海边判成草原。
+   */
+  declaredEnvironment?: string;
 };
 
 /** 场地是怎么定下来的。落进 props 便于排查"为什么这一幕是森林" */
 export type VenueSource =
   | 'slide'
   | 'declared'
+  | 'declared-environment'
   | 'indoor'
   | 'outdoor'
   | 'habitat'
@@ -86,6 +96,13 @@ export const HABITAT_TO_VENUE: Record<string, string> = {
   grassland: 'meadow',
   forest: 'forest',
   night: 'night',
+  /**
+   * 海边/湖面/水下。配方表里**水的场地只有 riverside**（它的 water 层是新原语，
+   * 注释写明"湖、水池、海边都复用它"）——所以"海"必须映射到这条水配方，
+   * 而不是落到 meadow/forest 的草地森林。这就是"旁白说沙滩、画面是公园"的
+   * 那一层：环境类型没映射到对应世界层。
+   */
+  sea: 'riverside',
 };
 
 /**
@@ -155,7 +172,7 @@ export const OUTDOOR_SPACE_KEYWORDS: readonly string[] = [
  */
 const SPOKEN_HABITAT: ReadonlyArray<{ venue: string; keywords: readonly string[] }> = [
   { venue: 'forest', keywords: ['林子', '林间', '树丛', '灌木丛'] },
-  { venue: 'riverside', keywords: ['河岸', '河边', '溪边', '湖边', '海边', '池边'] },
+  { venue: 'riverside', keywords: ['河岸', '河边', '溪边', '湖边', '海边', '池边', '沙滩', '海滩'] },
   { venue: 'meadow', keywords: ['草坪', '田野', '牧场', '空地'] },
   { venue: 'night', keywords: ['夜晚', '月光', '星空', '天黑'] },
 ];
@@ -166,9 +183,12 @@ const SPOKEN_HABITAT: ReadonlyArray<{ venue: string; keywords: readonly string[]
  * 不能"先命中先赢"：`HABITAT_KEYWORDS` 里 grassland 排在 forest 前面，而分镜
  * 常写"森林的草地上"——同一句里两个都命中，先命中的成了草地，整幕从森林掉到草地。
  * 森林比草地具体（草地可以是森林的一部分），所以按这个顺序挑：
- * 夜 > 河 > 森林 > 草地。
+ * 夜 > 海 > 河 > 森林 > 草地。
+ *
+ * "海"排在"河"前：海边课几乎一定同时出现"水"，河的词表里有单字「水」，
+ * 让河先赢就会把沙滩判成河岸——同一片水，但岸、沙、天都不一样。
  */
-const HABITAT_PRIORITY = ['night', 'river', 'forest', 'grassland'];
+const HABITAT_PRIORITY = ['night', 'sea', 'river', 'forest', 'grassland'];
 
 const habitatRank = (value: string): number => {
   const index = HABITAT_PRIORITY.indexOf(value);
@@ -245,6 +265,21 @@ export function resolveSceneVenues(
       isVenueId(input.declaredVenue) && !(input.timeOfDay && input.declaredVenue === 'night')
         ? input.declaredVenue
         : null;
+    /**
+     * 环境名 → 已有配方。模型声明的环境是自由字符串（"海边沙滩"），配方表是封闭的，
+     * 所以先按同一套关键词把名字映射到配方；映射不到就**不猜**——那一幕交给
+     * 素材链出整幅背景图（名字本身就是查询词），画面不会被改判成别的地方。
+     */
+    const declaredEnvVenue = input.declaredEnvironment
+      ? (() => {
+          const detectedEnv = detectSceneVenue({
+            text: input.declaredEnvironment,
+            usesSlide: false,
+            ...(input.timeOfDay ? { timeOfDay: input.timeOfDay } : {}),
+          });
+          return detectedEnv?.venue ?? null;
+        })()
+      : null;
     const prev = worlds[worlds.length - 1];
 
     let venue: string;
@@ -258,6 +293,16 @@ export function resolveSceneVenues(
     } else if (declared) {
       venue = declared;
       venueFrom = 'declared';
+    } else if (declaredEnvVenue) {
+      /**
+       * 声明的环境名能映射到配方时，它就是这一幕的场地。
+       *
+       * 位置在 venue 声明之后、一切关键词之前：声明是事实，旁白里顺带
+       * 提到的"草地上""树林边"不许再改判——"海边沙滩的草地上"仍然是海边。
+       * （室内线索不在此列：室内是另一层事实，由 venue 声明负责。）
+       */
+      venue = declaredEnvVenue;
+      venueFrom = 'declared-environment';
     } else if (hit?.source === 'indoor') {
       venue = 'classroom';
       venueFrom = 'indoor';

@@ -5,6 +5,8 @@ import {
   STAGE_SUBJECT_MIN_HEIGHT_RATIO,
 } from './stage-subjects';
 import { VideoGenerationAgentService } from '../video-generation-agent.service';
+import * as fs from 'fs';
+import * as path from 'path';
 
 describe('stage subjects（命名主体不许降级成右下角小图标）', () => {
   it('主体图形高度至少占画面高度 28%，且摆在主舞台两侧', () => {
@@ -100,5 +102,15 @@ describe('stage subjects（命名主体不许降级成右下角小图标）', ()
     expect(interaction.bystanders?.map((s: any) => s.label) || []).not.toContain('海星');
     // 海边沙滩的环境判定：habitat 必须是 sea，不能落回森林/草地
     expect((scenes[0] as any).habitat).toBe('sea');
+  });
+  it('生成模板不引用后端类型名（否则 dynamic 引擎 TS 检查失败整条降级）', () => {
+    const source = fs.readFileSync(
+      path.join(__dirname, '..', 'video-generation-agent.service.ts'),
+      'utf8',
+    );
+    // StageSubjectPlacement 只存在于后端 stage-subjects.ts；模板字符串里
+    // 出现它会让 GeneratedLesson.tsx 编译失败（task13 实测）。
+    expect(source).not.toContain('StageSubjectPlacement');
+    expect(source).toContain('stageSubjects');
   });
 });

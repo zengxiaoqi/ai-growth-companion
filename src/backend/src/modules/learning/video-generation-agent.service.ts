@@ -101,7 +101,7 @@ import {
 } from './visual-keywords.config';
 import { checkTemplateFit } from './video/native-template-fit';
 import { drawableCharacter, drawableItem, undrawableItems } from './video/render-drawability';
-import { splitStageSubjects, type StageSubjectPlacement } from './video/stage-subjects';
+import { splitStageSubjects } from './video/stage-subjects';
 import { declaredEnvironmentOf } from './video/environment-declaration';
 import {
   auditSceneContract,
@@ -2396,7 +2396,16 @@ type SceneInteractionView = {
    * 舞台主体：可画但没骨架的命名主体，按主体尺寸摆在表演者两侧
    * （布局由 stage-subjects.ts 算好，渲染层只消费）。
    */
-  stageSubjects?: Array<StageSubjectPlacement & { assetSrc?: string }>;
+  stageSubjects?: Array<{
+    id?: string;
+    label: string;
+    assetSrc?: string;
+    position: "right" | "left";
+    x: number;
+    heightPx: number;
+    top: number;
+    scale: number;
+  }>;
   /**
    * 动作动词声明的承载道具。place 只是分镜的摆放提示，hold/handover/lift
    * 才是"这一秒拿在手里"的语义来源；渲染层按它画手持，不再等 place:"hand"。

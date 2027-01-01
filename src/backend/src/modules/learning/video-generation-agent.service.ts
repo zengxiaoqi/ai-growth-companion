@@ -3648,9 +3648,9 @@ const ActorFigure: React.FC<{
           </svg>
         ) : isStar ? (
           <svg width="360" height="360" viewBox="0 0 200 200" style={{ filter: "drop-shadow(0 22px 18px rgba(0,0,0,0.25))" }}>
-            {limb.map((a, k) => (<g key={k} transform={"rotate(" + (k * 72 + a) + " 100 100)"}><path d="M100 112 L72 52 Q100 2 128 52 Z" fill="#ff8c42" stroke="#e56b1f" strokeWidth="5" strokeLinejoin="round" /><circle cx="100" cy="46" r="6" fill="#ffd9a8" /><circle cx="100" cy="70" r="5" fill="#ffd9a8" /></g>))}
+            {limb.map((a, k) => (<g key={k} transform={"rotate(" + (k * 72 + a) + " 100 100)"}><path d="M100 112 L78 58 L100 8 L122 58 Z" fill="#ff8c42" stroke="#e56b1f" strokeWidth="5" strokeLinejoin="round" /></g>))}
             <circle cx="100" cy="100" r="30" fill="#ff8c42" />
-            <path d="M88 108 Q100 118 112 108" fill="none" stroke="#333" strokeWidth="4" strokeLinecap="round" />
+            
           </svg>
         ) : (<>
         <div

@@ -19,7 +19,7 @@ import { puppetPose, isStarfish, isShell } from "./puppet-motion";
 
 export const StarfishPuppet: React.FC<{size:number;angles:number[]}> = ({size,angles}) => (
   <svg width={size} height={size} viewBox="0 0 200 200" style={{filter:"drop-shadow(0 18px 14px rgba(20,40,60,0.35))"}}>
-    {angles.map((a,k)=>(<g key={k} transform={`rotate(${k*72+a*0.55} 100 100)`}><path d="M100 112 L72 52 Q100 2 128 52 Z" fill="#ff8c42" stroke="#e56b1f" strokeWidth="5" strokeLinejoin="round"/><circle cx="100" cy="46" r="6" fill="#ffd9a8"/><circle cx="100" cy="70" r="5" fill="#ffd9a8"/></g>))}
+    {angles.map((a,k)=>(<g key={k} transform={`rotate(${k*72+a*0.55} 100 100)`}><path d="M100 112 L78 58 L100 8 L122 58 Z" fill="#ff8c42" stroke="#e56b1f" strokeWidth="5" strokeLinejoin="round"/></g>))}
     <circle cx="100" cy="100" r="30" fill="#ff8c42"/>
   </svg>);
 

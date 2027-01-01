@@ -952,6 +952,12 @@ export class VideoGenerationAgentService {
       const payloadScene = alignedPackScenes[index];
       const rawProps = scene?.props ?? scene?.visual?.props ?? payloadScene?.props ?? payloadScene?.visual?.props;
       const environment = sceneEnvironmentInput({
+        // 幕文本要和背景声明一起进来：分镜只写 background.type，具体地点
+        // 得从这一幕自己的旁白/标题/画面描述里读（见 scene-place.ts）。
+        title,
+        narration,
+        visualDescription,
+        onScreenText,
         background: scene?.background ?? scene?.visual?.background ?? payloadScene?.background ?? payloadScene?.visual?.background,
         overlays: scene?.overlays ?? scene?.visual?.overlays ?? payloadScene?.overlays ?? payloadScene?.visual?.overlays,
         props: rawProps,

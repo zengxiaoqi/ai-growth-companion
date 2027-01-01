@@ -164,7 +164,13 @@ describe('stage 1 animal protagonists and actors', () => {
         animationTemplate: { id: scene.template, params: scene.templateParams } });
       expect(imageSources(tree)).toContain('/static/.generated/assets/generated/starfish.svg');
     }
-    expect(generate).toHaveBeenCalledTimes(1);
+    // 这两幕的画面描述都写了「沙滩上的海星」：地点背景也会被生成（同课同地点只画一次），
+    // 角色本身仍然只有一次生成。
+    const generationKind = (call: any[]) => call[2]?.assetKind;
+    const backgrounds = generate.mock.calls.filter((call) => generationKind(call) === 'background');
+    expect(backgrounds.map((call) => call[1])).toEqual(['海边沙滩']);
+    expect(generate.mock.calls.filter((call) => generationKind(call) !== 'background'))
+      .toHaveLength(1);
     const shared = mainResolve.mock.calls[0][3]!.budget;
     expect(shared).toBeInstanceOf(LessonAssetBudget);
     expect(mainResolve.mock.calls.every((call) => call[3]!.budget === shared)).toBe(true);

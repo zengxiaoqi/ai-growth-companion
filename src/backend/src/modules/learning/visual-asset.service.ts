@@ -18,6 +18,7 @@ import type { FigureSpec } from './video/figure-spec';
 import { AssetGenService, LessonAssetBudget, stripSvgOuter, type SvgContentBox } from './asset-gen.service';
 import { PROP_BUILTIN_CANVAS, PROP_BUILTIN_MARKUP } from './video/stage-pure/prop-builtin-markup';
 import type { PropGeometry } from './video/prop-geometry';
+import { findScenePlaceRule, inferScenePlaceName } from './video/scene-place';
 
 export type VisualAssetKind = 'character' | 'background' | 'overlay';
 
@@ -161,6 +162,12 @@ export type VisualAssetResolutionOptions = {
 
 export type SceneEnvironmentInput = {
   background?: string | { name?: string; label?: string };
+  /**
+   * 幕的时段档位（day/night/…）。"在哪儿"（background 的名字）和"什么时候"
+   * 是两个事实：地点能定位到库里已有场景图时，靠它选白天还是夜晚那版。
+   * 缺省即白天，和既有默认档位一致。
+   */
+  backgroundType?: string;
   overlays?: Array<string | { name?: string; label?: string }>;
 };
 
@@ -168,17 +175,54 @@ export type SceneEnvironmentInput = {
 export function sceneEnvironmentInput(scene: any): SceneEnvironmentInput {
   const props = scene?.props ?? scene?.visual?.props;
   const rawBackground = scene?.background ?? scene?.visual?.background;
-  const background = typeof rawBackground === 'string' ? rawBackground.trim()
+  const declared = typeof rawBackground === 'string' ? rawBackground.trim()
     : String(rawBackground?.name || rawBackground?.label || '').trim();
   const overlays = scene?.overlays ?? scene?.visual?.overlays;
   return {
-    background: background || undefined,
+    background: declared || (rawBackground?.type === 'abstract'
+      // 「这一幕不发生在任何地方」是显式声明，连地点词都不该把它拉回某个场景。
+      ? undefined
+      : scenePlaceNameFromScene(scene)),
+    ...(typeof rawBackground?.type === 'string' ? { backgroundType: rawBackground.type } : {}),
     overlays: [
       ...(Array.isArray(overlays) ? overlays : []),
       ...(Array.isArray(props) ? props.filter((prop) =>
         ['overlay', 'decoration'].includes(prop?.kind)) : []),
     ],
   };
+}
+
+/**
+ * 素材库已有地点 → 既有环境档位。`night` 只影响森林：库里有 forest-night 这一版，
+ * 其它地点没有夜间素材，仍用同一张（渲染层会按时段压暗）。
+ */
+function roleForPlaceHabitat(
+  habitat: 'forest' | 'grassland' | 'river' | 'night',
+  night: boolean,
+): string {
+  if (habitat === 'river') return 'river';
+  if (habitat === 'grassland') return 'grassland';
+  return night || habitat === 'night' ? 'forest-night' : 'forest-day';
+}
+
+/**
+ * 幕文本里的具体地点名。
+ *
+ * 背景生成链只在**声明了地点**时才发请求，而分镜只写 background.type（时段/
+ * 室内外）。这两个事实中间差着"在哪儿"，所以在这里补上：显式声明的 name
+ * 永远优先（见上），没有声明时按通用地点词表从这一幕自己的文本里读。
+ * 读不到就是 undefined —— 保持"没有明确地点就不生成"。
+ */
+function scenePlaceNameFromScene(scene: any): string | undefined {
+  return inferScenePlaceName([
+    scene?.title,
+    scene?.narration,
+    scene?.onScreenText,
+    scene?.visualDescription,
+    scene?.imagePrompt,
+    scene?.visualPrompt,
+    scene?.caption ?? scene?.visual?.caption,
+  ]) || undefined;
 }
 
 type ResolveSceneInput = SceneEnvironmentInput & {
@@ -377,7 +421,16 @@ export class VisualAssetService {
     return requests;
   }
 
-  /** 只读取显式名称；不把颜色、时段或旁白猜成具体场景/装饰。 */
+  /**
+   * 只读取显式名称；不把颜色、时段或旁白猜成具体场景/装饰。
+   *
+   * 「显式」包括从幕文本读出来的地点名（见 scene-place.ts）：对它有两种处理，
+   * 取决于素材库有没有这个地点——
+   *  - 库里已有（森林/草原/河边）：走既有环境档位，复用作者画好的本地场景图
+   *    （含 forest-night 昼夜变体），不重新生成；
+   *  - 库里没有（沙滩/海底/雪地…）：按名字精确检索，找不到就生成，
+   *    再不行给带原名的「素材缺失」占位，绝不拿无关的公园图顶替。
+   */
   private buildEnvironmentRequests(
     scene: ResolveSceneInput, topic: string, includeDefaults = false,
   ): AssetRequest[] {
@@ -385,25 +438,37 @@ export class VisualAssetService {
       (typeof value === 'string' ? value : value?.name || value?.label || '').trim();
     const habitat = scene.habitat || 'forest';
     const action = scene.action || 'explore';
-    const backgroundRole =
-      habitat === 'river' || action === 'swim'
+    const roleForHabitat = (value: string) =>
+      value === 'river' || action === 'swim'
         ? 'river'
-        : habitat === 'night'
+        : value === 'night'
           ? 'forest-night'
-          : habitat === 'grassland'
+          : value === 'grassland'
             ? 'grassland'
             : 'forest-day';
+    const backgroundRole = roleForHabitat(habitat);
     const backgroundName = nameOf(scene.background);
+    const place = backgroundName ? findScenePlaceRule(backgroundName) : undefined;
+    // 库里已有的地点走它自己的环境档位。夜间是"什么时候"而不是"在哪儿"：
+    // 「夜晚的森林」仍然要用 forest-night，不能被地点名抹成白天。
+    const night = scene.backgroundType === 'night' || habitat === 'night';
+    const placeRole = place?.habitat
+      ? roleForPlaceHabitat(place.habitat, night)
+      : undefined;
     const requests: AssetRequest[] = [];
     if (backgroundName || includeDefaults) requests.push({
       topic,
       kind: 'background',
-      role: backgroundName || backgroundRole,
+      role: placeRole || backgroundName || backgroundRole,
       // 声明了具体名字就按名字找；只有默认档位才用它的既有查询词（英文场景描述）。
       query: backgroundName || this.queryForRole(backgroundRole),
-      exact: Boolean(backgroundName),
-      declared: Boolean(backgroundName),
-      tags: backgroundName ? [] : [backgroundRole, 'forest', 'nature', habitat],
+      // 库里已有这个地点时是普通档位检索（可按别名命中，含昼夜变体）；
+      // 库里没有时名字就是唯一事实：精确命中，否则生成/明示占位。
+      exact: Boolean(backgroundName) && !placeRole,
+      declared: Boolean(backgroundName) && !placeRole,
+      tags: backgroundName
+        ? [...(place?.habitat ? [place.habitat, placeRole!] : []), backgroundName]
+        : [backgroundRole, 'forest', 'nature', habitat],
       minWidth: 1280,
       minHeight: 720,
     });

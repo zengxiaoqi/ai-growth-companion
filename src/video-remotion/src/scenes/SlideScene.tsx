@@ -17,7 +17,7 @@ import { AnimatedSceneRouter } from "./animated/AnimatedSceneRouter";
 import type { TeachingSlide } from "../data/topic-video";
 import { puppetPose, isStarfish } from "./puppet-motion";
 
-const StarfishPuppet: React.FC<{size:number;angles:number[]}> = ({size,angles}) => (
+export const StarfishPuppet: React.FC<{size:number;angles:number[]}> = ({size,angles}) => (
   <svg width={size} height={size} viewBox="0 0 200 200" style={{filter:"drop-shadow(0 18px 14px rgba(20,40,60,0.35))"}}>
     {angles.map((a,k)=>(<g key={k} transform={`rotate(${k*72+a} 100 100)`}><path d="M100 100 L86 42 Q100 18 114 42 Z" fill="#ff9f43" stroke="#e67e22" strokeWidth="4" strokeLinejoin="round"/><circle cx="100" cy="52" r="5" fill="#ffe0b2"/><circle cx="100" cy="72" r="4" fill="#ffe0b2"/></g>))}
     <circle cx="100" cy="100" r="34" fill="#ffb35c" stroke="#e67e22" strokeWidth="4"/>

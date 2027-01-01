@@ -18,6 +18,8 @@ import { builtinPropGlyph } from "../../../character/prop-art";
 import { PropGlyph } from "../../../character/prop-glyph";
 import { builtinPropIdFor } from "../../../stage/art-manifest";
 import type { TeachingSlide } from "../../../data/topic-video";
+import { puppetPose, isStarfish } from "../../puppet-motion";
+import { StarfishPuppet } from "../../SlideScene";
 
 type AnimatedSceneProps = {
   data: TeachingSlide;
@@ -2956,7 +2958,8 @@ export const StorySceneScene: React.FC<AnimatedSceneProps> = ({
           config: SPRING_CONFIGS.bouncy,
         });
         const itemYOffset = interpolate(itemSpring, [0, 1], [40, 0]);
-        const sway = params.celebrate ? Math.sin((frame / fps) * 2.4) * 3 : 0;
+        const pose = puppetPose(frame / fps, i, width * 0.5);
+        const sway = pose.bodyTilt;
         const celebrateScale = params.celebrate
           ? interpolate(
               frame,
@@ -2971,15 +2974,15 @@ export const StorySceneScene: React.FC<AnimatedSceneProps> = ({
             key={`item-${i}`}
             style={{
               position: "absolute",
-              left: itemX,
-              top: itemY + itemYOffset,
+              left: itemX + pose.walkX,
+              top: itemY + itemYOffset + pose.walkY,
               opacity: itemSpring,
-              transform: `scale(${itemSpring * celebrateScale}) rotate(${sway}deg)`,
+              transform: `scale(${itemSpring * celebrateScale * pose.squash}, ${itemSpring * celebrateScale / pose.squash}) rotate(${sway}deg)`,
               zIndex: 2,
               userSelect: "none",
             }}
           >
-            {renderItem(
+            {isStarfish(item) ? <StarfishPuppet size={itemSize} angles={pose.limbAngles} /> : renderItem(
               item,
               itemSize,
               highlightedPart,
@@ -3095,11 +3098,12 @@ export const StorySceneScene: React.FC<AnimatedSceneProps> = ({
 
       {/* Characters on ground */}
       {characters.map((char, i) => {
-        const baseX = charBaseX + i * 90 + charSlideX;
+        const pose = puppetPose(frame / fps, i, width * 0.5);
+        const baseX = charBaseX + i * 90 + charSlideX + pose.walkX;
         const charY =
           bgConfig.groundY * height -
           characterSize * 1.05 +
-          Math.sin((frame / fps) * 3 + i) * 4 -
+          pose.walkY -
           (params.celebrate ? 18 : 0);
         const charEntrance = spring({
           frame: Math.max(0, frame - 10 - i * 6),
@@ -3120,7 +3124,7 @@ export const StorySceneScene: React.FC<AnimatedSceneProps> = ({
               userSelect: "none",
             }}
           >
-            {renderCharacter(char, characterSize, data.characterAssets?.[char])}
+            {isStarfish(char) ? <StarfishPuppet size={characterSize} angles={pose.limbAngles} /> : renderCharacter(char, characterSize, data.characterAssets?.[char])}
           </div>
         );
       })}

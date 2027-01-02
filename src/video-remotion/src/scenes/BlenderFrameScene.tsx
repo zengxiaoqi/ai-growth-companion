@@ -2,10 +2,14 @@ import React from "react";
 import { AbsoluteFill, Img, staticFile, useCurrentFrame } from "remotion";
 import { FONT_FAMILY } from "../theme/fonts";
 import { SubtitleBar } from "../components/SubtitleBar";
+import { FloatingSubtitle } from "../components/FloatingSubtitle";
+import { DEFAULT_SLIDE_DURATION } from "../data/topic-video";
 import type { TeachingSlide } from "../data/topic-video";
 
 type BlenderFrameSceneProps = {
   data: TeachingSlide;
+  /** continuous：去标题胶囊 + 浮动字幕，与连续模式同 chrome；缺省 slides 原样。 */
+  chrome?: "slides" | "continuous";
 };
 
 function frameFile(pattern: string | undefined, frame: number): string {
@@ -22,7 +26,7 @@ function frameFile(pattern: string | undefined, frame: number): string {
  * 片段比旁白短时停在最后一帧（重复末帧），比旁白长时按旁白时长截断，
  * 保证音画时间轴由 Remotion 的 slide.durationFrames 唯一决定。
  */
-export const BlenderFrameScene: React.FC<BlenderFrameSceneProps> = ({ data }) => {
+export const BlenderFrameScene: React.FC<BlenderFrameSceneProps> = ({ data, chrome = "slides" }) => {
   const frame = useCurrentFrame();
   const sequence = data.blenderFrames;
   if (!sequence || sequence.frameCount < 1) return null;
@@ -46,6 +50,7 @@ export const BlenderFrameScene: React.FC<BlenderFrameSceneProps> = ({ data }) =>
         }}
       />
 
+      {chrome === "slides" && (
       <div
         style={{
           position: "absolute",
@@ -76,8 +81,17 @@ export const BlenderFrameScene: React.FC<BlenderFrameSceneProps> = ({ data }) =>
           {data.title}
         </div>
       </div>
+      )}
 
-      <SubtitleBar narration={data.narration} accentColor={data.accentColor} />
+      {chrome === "continuous" ? (
+        <FloatingSubtitle
+          narration={data.narration}
+          subtitlePages={data.subtitlePages}
+          durationFrames={data.durationFrames || DEFAULT_SLIDE_DURATION}
+        />
+      ) : (
+        <SubtitleBar narration={data.narration} accentColor={data.accentColor} />
+      )}
     </AbsoluteFill>
   );
 };

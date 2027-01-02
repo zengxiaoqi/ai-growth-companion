@@ -4,6 +4,8 @@ import { TopicVideo } from "./compositions/TopicVideo";
 import { WhiteboardDemo } from "./compositions/WhiteboardDemo";
 import { INTRO_DURATION, NUMBER_SCENE_DURATION, OUTRO_DURATION, TRANSITION_DURATION } from "./theme/animations";
 import {
+  CONTINUOUS_INTRO_DURATION,
+  CONTINUOUS_OUTRO_DURATION,
   DEFAULT_SLIDE_DURATION,
   GENERIC_INTRO_DURATION,
   GENERIC_OUTRO_DURATION,
@@ -36,6 +38,10 @@ function calcTopicVideoFrames(props: TeachingVideoData): number {
     (sum, slide) => sum + (slide.durationFrames || DEFAULT_SLIDE_DURATION),
     0,
   );
+  if (props.renderMode === "continuous") {
+    // 硬切无转场重叠：1.5s 片头 + 旁白段 + 1.5s 片尾。
+    return CONTINUOUS_INTRO_DURATION + slideFrames + CONTINUOUS_OUTRO_DURATION;
+  }
   const transitionCount = slideCount + 1;
   return (
     GENERIC_INTRO_DURATION +

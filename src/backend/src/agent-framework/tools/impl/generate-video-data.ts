@@ -41,6 +41,8 @@ export type TeachingVideoData = {
   introBg: string;
   outroBg: string;
   slides: TeachingSlide[];
+  /** 渲染模式：continuous=镜头制连续（默认下发），slides=旧页模型回退。 */
+  renderMode?: 'slides' | 'continuous';
 };
 
 const MAX_ATTEMPTS = 3;

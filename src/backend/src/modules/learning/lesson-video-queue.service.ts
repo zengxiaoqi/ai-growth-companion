@@ -130,8 +130,16 @@ import {
   stripNarrationBoundDeclarations,
 } from './teaching-whiteboard';
 
-// TopicVideo 的 90 帧片头与首个 12 帧转场重叠。
+// TopicVideo slides 模式：90 帧片头与首个 12 帧转场重叠。
 const NATIVE_TOPIC_VIDEO_QA_TIMING = { startSec: 78 / 30, transitionSec: 12 / 30 };
+// continuous 模式：45 帧电影化片头、硬切无转场。
+const CONTINUOUS_TOPIC_VIDEO_QA_TIMING = { startSec: 45 / 30, transitionSec: 0 };
+
+function topicVideoQaTiming(inputProps: Record<string, any> | undefined) {
+  return inputProps?.renderMode === 'continuous'
+    ? CONTINUOUS_TOPIC_VIDEO_QA_TIMING
+    : NATIVE_TOPIC_VIDEO_QA_TIMING;
+}
 
 type ProviderStatus = 'queued' | 'processing' | 'completed' | 'failed' | 'unknown';
 
@@ -3283,7 +3291,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
             outputPath,
             0,
             buildSceneTimeline(slides),
-            NATIVE_TOPIC_VIDEO_QA_TIMING,
+            topicVideoQaTiming(inputProps),
             signal,
           );
           if (verdict) {
@@ -3570,7 +3578,7 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
             0,
             buildSceneTimeline(Array.isArray(inputProps?.slides) ? inputProps.slides : []),
             compositionId === 'TopicVideo'
-              ? NATIVE_TOPIC_VIDEO_QA_TIMING
+              ? topicVideoQaTiming(inputProps)
               : { startSec: 0, transitionSec: 0 },
           );
           if (verdict) {

@@ -46,6 +46,17 @@ export type ResolvedComposition = {
   inputProps: Record<string, any>;
 };
 
+/**
+ * TopicVideo 渲染模式：默认镜头制连续（continuous），
+ * env VIDEO_RENDER_MODE=slides 时回退旧页模型。Blender 混合成片同样尊重
+ * 该开关（其序列帧场景在 continuous 下去标题胶囊、改浮动字幕）。
+ */
+export function resolveVideoRenderMode(
+  env: NodeJS.ProcessEnv = process.env,
+): 'slides' | 'continuous' {
+  return env.VIDEO_RENDER_MODE === 'slides' ? 'slides' : 'continuous';
+}
+
 type ResolveCompositionInput = string | Record<string, any>;
 type OriginalTeachingSlide = TeachingVideoData['slides'][number];
 type TeachingSlide = OriginalTeachingSlide & {
@@ -551,6 +562,7 @@ export class RemotionRenderService implements OnModuleInit {
       this.logger.log(
         `[resolveComposition] narration audio generated for ${enrichedData.slides?.filter((s: any) => s.narrationSrc).length || 0}/${enrichedData.slides?.length || 0} slides`,
       );
+      enrichedData.renderMode = resolveVideoRenderMode();
       return {
         compositionId: 'TopicVideo',
         inputProps: enrichedData,
@@ -572,6 +584,7 @@ export class RemotionRenderService implements OnModuleInit {
       ageGroup: payload.ageGroup === '3-4' ? '3-4' : '5-6',
     });
 
+    videoData.renderMode = resolveVideoRenderMode();
     return { compositionId: 'TopicVideo', inputProps: videoData };
   }
 
@@ -630,6 +643,7 @@ export class RemotionRenderService implements OnModuleInit {
     this.logger.log(
       `[resolveBlenderLesson] topic="${payload.topic}", scenes=${scenes.length}, blenderScenes=${plan.blenderScenes.length}`,
     );
+    enriched.renderMode = resolveVideoRenderMode();
     return { compositionId: 'TopicVideo', inputProps: enriched };
   }
 

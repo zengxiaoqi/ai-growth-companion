@@ -158,18 +158,31 @@ export type TeachingSlide = {
   blenderFrames?: BlenderFrameSequence;
 };
 
+/**
+ * 渲染模式：
+ * - 'slides'：旧页模型（TransitionSeries 页间转场 + 标题/字幕条），回退用；
+ * - 'continuous'：镜头制连续模式（硬切、2–4 秒/镜、运镜+环境动态、浮动字幕）。
+ * 缺省按 'slides' 处理以保持直接传 props 的旧调用不变；后端默认下发
+ * 'continuous'，可用 env VIDEO_RENDER_MODE=slides 回退。
+ */
+export type RenderMode = 'slides' | 'continuous';
+
 export type TeachingVideoData = {
   title: string;
   subtitle: string;
   introBg: string;
   outroBg: string;
   slides: TeachingSlide[];
+  renderMode?: RenderMode;
 };
 
 export const DEFAULT_SLIDE_DURATION = 180; // 6s per slide @30fps
 export const GENERIC_INTRO_DURATION = 90; // 3s
 export const GENERIC_OUTRO_DURATION = 90; // 3s
 export const GENERIC_TRANSITION_DURATION = 12; // 0.4s
+/** 连续模式片头/片尾：1.5s 电影化叠字，无标题页、无转场重叠。 */
+export const CONTINUOUS_INTRO_DURATION = 45;
+export const CONTINUOUS_OUTRO_DURATION = 45;
 
 export const DEFAULT_TOPIC_VIDEO: TeachingVideoData = {
   title: "认识动物",

@@ -579,6 +579,8 @@ describe('RemotionRenderService', () => {
         subtitle: '5-6岁启蒙课程',
         introBg: '#667EEA',
         outroBg: '#F093FB',
+        // 连续镜头模式为默认下发（VIDEO_RENDER_MODE=slides 才回退）
+        renderMode: 'continuous',
         slides: [
           {
             title: '小猫',

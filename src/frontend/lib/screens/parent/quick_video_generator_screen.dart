@@ -983,6 +983,8 @@ class _QuickVideoGeneratorScreenState extends State<QuickVideoGeneratorScreen>
     final errorMsg = task['errorMessage'] as String?;
     final createdAt = task['createdAt'] as String?;
     final hasVideo = task['hasVideo'] as bool? ?? false;
+    final title = (task['title'] as String? ?? task['topic'] as String? ?? '').trim();
+    final description = (task['description'] as String? ?? '').trim();
     final isFailed = status == 'failed';
     final isProcessing = status == 'processing';
     final isPending = status == 'pending';
@@ -1032,6 +1034,22 @@ class _QuickVideoGeneratorScreenState extends State<QuickVideoGeneratorScreen>
                 ),
               ],
             ),
+            const SizedBox(height: 8),
+            Text(
+              title.isNotEmpty ? title : '未命名视频',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
+            if (description.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                description,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+              ),
+            ],
             const SizedBox(height: 8),
 
             // 进度条（仅 processing/pending 显示）

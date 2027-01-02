@@ -668,12 +668,33 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     childId: number,
     limit = 50,
     offset = 0,
-  ): Promise<VideoGenerationTask[]> {
-    return this.taskRepo.find({
+  ): Promise<Array<VideoGenerationTask & { title: string; topic: string; description: string }>> {
+    const tasks = await this.taskRepo.find({
       where: { childId },
       order: { createdAt: 'DESC' },
       take: limit,
       skip: offset,
+    });
+    if (!tasks.length) return tasks as any;
+    const contents = await this.contentRepo.find({
+      where: tasks.map((t) => ({ id: t.contentId })),
+    });
+    const byId = new Map(contents.map((c) => [c.id, c]));
+    const text = (v: any) => (typeof v === 'string' ? v.trim() : '');
+    return tasks.map((task) => {
+      const content: any = byId.get(task.contentId);
+      const payload: any = task.requestPayload || {};
+      const req = payload.__quickGenerate || {};
+      const topic = text(content?.topic) || text(req.topic) || text(payload.topic);
+      const title = text(content?.title) || text(payload.title) || topic;
+      const description =
+        text(content?.subtitle) ||
+        text(content?.content?.summary) ||
+        text(content?.content?.description) ||
+        text(payload.summary) ||
+        text(payload.description) ||
+        (topic && topic !== title ? topic : '');
+      return Object.assign(task, { title, topic, description });
     });
   }
 

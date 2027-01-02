@@ -832,6 +832,9 @@ export class LearningController {
     return tasks.map((task) => ({
       taskId: task.id,
       contentId: task.contentId,
+      title: task.title || task.topic || '',
+      topic: task.topic || '',
+      description: task.description || '',
       status: task.status,
       state: videoTaskState(task.status),
       stage: task.stage,

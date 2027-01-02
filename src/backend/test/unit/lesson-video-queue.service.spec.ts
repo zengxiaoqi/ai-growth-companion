@@ -1117,6 +1117,10 @@ describe('LessonVideoQueueService', () => {
   });
 
   it('ignores stale whiteboard markers outside the effective Watch scenes', () => {
+    // slides 模式下验证白板路由本身；连续模式默认 remotion 第一（见引擎路由）
+    const prevMode = process.env.VIDEO_RENDER_MODE;
+    process.env.VIDEO_RENDER_MODE = 'slides';
+    try {
     const payload = {
       watchScene: {
         scenes: [
@@ -1133,6 +1137,22 @@ describe('LessonVideoQueueService', () => {
 
     expect((service as any).payloadHasWhiteboard(payload)).toBe(false);
     expect((service as any).resolveEngineOrder('auto', payload)[0]).not.toBe('remotion');
+    } finally {
+      if (prevMode === undefined) delete process.env.VIDEO_RENDER_MODE;
+      else process.env.VIDEO_RENDER_MODE = prevMode;
+    }
+  });
+
+  it('routes continuous mode to fixed Remotion first (dynamic template has no ContinuousScene)', () => {
+    const prevMode = process.env.VIDEO_RENDER_MODE;
+    delete process.env.VIDEO_RENDER_MODE;
+    try {
+      expect((service as any).resolveEngineOrder('auto', {})[0]).toBe('remotion');
+      expect((service as any).resolveEngineOrder('dynamic-remotion', {})[0]).toBe('dynamic-remotion');
+    } finally {
+      if (prevMode === undefined) delete process.env.VIDEO_RENDER_MODE;
+      else process.env.VIDEO_RENDER_MODE = prevMode;
+    }
   });
 
   it('syncs current watch scene text into legacy video payload fields', () => {
@@ -1715,6 +1735,10 @@ describe('LessonVideoQueueService', () => {
   });
 
   it('uses fixed Remotion once and stops after the dynamic rebuilt-manifest retry fails', async () => {
+    // dynamic 路径覆盖在 slides 模式下验证；连续模式 remotion 第一
+    const prevMode = process.env.VIDEO_RENDER_MODE;
+    process.env.VIDEO_RENDER_MODE = 'slides';
+    try {
     const videoAgent = createVideoAgent();
     const agentService = createAgentBackedService(videoAgent);
     remotionRender.renderGeneratedComposition
@@ -1746,6 +1770,10 @@ describe('LessonVideoQueueService', () => {
     expect(hyperframesRender.renderLessonVideo).not.toHaveBeenCalled();
     expect(aiService.renderTeachingVideoFromPack).not.toHaveBeenCalled();
     expect(result.buffer).toEqual(Buffer.from('remotion-fallback'));
+    } finally {
+      if (prevMode === undefined) delete process.env.VIDEO_RENDER_MODE;
+      else process.env.VIDEO_RENDER_MODE = prevMode;
+    }
   });
 
   it('uses remotion only when renderEngine is remotion', async () => {

@@ -4573,6 +4573,14 @@ export class LessonVideoQueueService implements OnModuleInit, OnModuleDestroy {
     if (hasWhiteboard && (engine === 'auto' || engine === 'remotion')) {
       return ['remotion', ...base.filter((item) => item !== 'remotion')];
     }
+    // 连续镜头（默认 renderMode）只有 TopicVideo 原生模板实现：dynamic-remotion
+    // 的内嵌 stage 模板没有 ContinuousScene，主体真动永远不生效，成片回退
+    // 图标圆圈+素材缺失占位（2027-01-02 线上鲨鱼课实测）。连续模式下
+    // remotion 必须排第一，dynamic 只作失败兜底；显式指定引擎仍尊重调用方。
+    if ((engine === 'auto' || engine === 'remotion')
+      && String(process.env.VIDEO_RENDER_MODE || '').trim().toLowerCase() !== 'slides') {
+      return ['remotion', ...base.filter((item) => item !== 'remotion')];
+    }
     // 显式指定引擎时尊重调用方；只有 auto 才为了 3D 幕调整顺序
     if (engine !== 'auto') return base;
     if (!this.shouldPreferBuiltInTemplate(payload)) return base;

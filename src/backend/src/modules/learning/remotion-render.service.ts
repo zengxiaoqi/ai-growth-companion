@@ -563,7 +563,7 @@ export class RemotionRenderService implements OnModuleInit {
         `[resolveComposition] using lesson video source: topic="${payload.topic}", slides=${videoData.slides?.length || 0}, ageGroup=${payload.ageGroup || 'unknown'}`,
       );
       const enrichedData = await this.generateNarrationAudioFiles(videoData);
-      await this.resolveSlideSubjects(enrichedData, payload);
+      await this.resolveSlideSubjects(enrichedData, payload, { synthesizeEnvironment: true });
       this.logger.log(
         `[resolveComposition] narration audio generated for ${enrichedData.slides?.filter((s: any) => s.narrationSrc).length || 0}/${enrichedData.slides?.length || 0} slides`,
       );
@@ -1765,7 +1765,26 @@ export class RemotionRenderService implements OnModuleInit {
       if (slide.renderSource === 'blender-3d') return;
       const options = {
         budget, styleId: slide.subjectStyleId, allowExternalAssets: payload.assetPolicy !== 'local',
+        // 连续场景要生成底图+抠图主体，不拿矢量图标冒充（图标圆圈投诉根源）
+        preferGenerated: true,
       };
+      // 装配层塞进来的占位角色（素材缺失 kid）绝不进画面：连续层会把它当主体贴。
+      if (slide.characterAssets) {
+        for (const [name, src] of Object.entries(slide.characterAssets)) {
+          if (genericPeople.test(name) || /^(kid|child|children)$/i.test(name)
+            || String(src).includes('%E7%B4%A0%E6%9D%90%E7%BC%BA%E5%A4%B1')
+            || String(src).includes('素材缺失')) {
+            delete slide.characterAssets[name];
+          }
+        }
+        if (Object.keys(slide.characterAssets).length === 0) slide.characterAssets = undefined;
+      }
+      for (const item of slide.items || []) {
+        if (item.assetSrc && (String(item.assetSrc).includes('%E7%B4%A0%E6%9D%90%E7%BC%BA%E5%A4%B1')
+          || String(item.assetSrc).includes('素材缺失'))) {
+          item.assetSrc = undefined;
+        }
+      }
       const templateId = slide.animationTemplate?.id;
       const continuousEligible = !templateId
         || templateId === 'language.story-scene'

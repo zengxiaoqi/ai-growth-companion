@@ -156,6 +156,8 @@ export type SceneVisualAssetPlan = {
 
 export type VisualAssetResolutionOptions = {
   allowExternalAssets?: boolean;
+  /** 连续场景：文生图已配置时优先生成底图/抠图主体，矢量图标只作兜底 */
+  preferGenerated?: boolean;
   /** 场景契约声明的视觉风格（生成素材时生效；缺省即默认风格） */
   styleId?: string;
   budget?: LessonAssetBudget;
@@ -516,6 +518,12 @@ export class VisualAssetService {
   ): Promise<VisualAsset | null> {
     signal?.throwIfAborted();
     if (request.kind !== 'character' && request.declared) {
+      if (options.preferGenerated && request.kind === 'background'
+        && this.assetGen?.imageGenConfigured) {
+        const generated = await this.generateNamedAsset(request.query, request.topic || '',
+          request.role, signal, options, request.query, request.kind);
+        if (generated.provider !== 'svgFallback') return generated;
+      }
       const exact = { ...request, exact: true };
       const local = await this.findLocalAsset(exact, true) ||
         await this.resolveVectorAsset(exact) || await this.resolveKenneyAsset(exact);
@@ -639,6 +647,11 @@ export class VisualAssetService {
       kind: 'character', role: 'slide-item', query: label, tags: [], exact: true,
       minWidth: 0, minHeight: 0,
     };
+    if (options.preferGenerated && this.assetGen?.imageGenConfigured) {
+      const generated = await this.generateCharacter(
+        animalId || label, topic, request.role, undefined, options, label);
+      if (generated.provider !== 'svgFallback') return generated;
+    }
     const local = await this.resolveVectorAsset(request) ||
       await this.resolveVectorAsset({ ...request, kind: 'overlay' }) ||
       (animalId && await this.resolveVectorAsset({ ...request, query: animalId })) ||

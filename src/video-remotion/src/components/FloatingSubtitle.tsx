@@ -34,9 +34,12 @@ function splitNarrationPages(narration: string): string[] {
 }
 
 /**
- * 连续模式字幕：左下浮动小字 + 底部淡渐变，无 100px 字幕条、无胶囊底板。
+ * 连续模式字幕（2027-01-02 融合样片样式，用户认可后移植）：
+ * 居中单行短句 + 半透明深蓝灰小胶囊 rgba(10,26,38,0.45)（非纯黑），
+ * 26px 字、高 48px（720p 的 6.7%）、贴底 18px、圆角 14px，不挡画面主体；
+ * 页切换 0.25s 淡入淡出弱化存在感（小孩不关注字幕）。
  * 有 subtitlePages 时按真实词边界逐字点亮（已念到 = 全亮，未念到 = 半透明），
- * 页切换时刻与旧模式同源；没有时按旁白时长均匀分页。
+ * 页切换时刻与旧模式同源；没有时按旁白时长均匀分页（每页 ≤18 字）。
  */
 export const FloatingSubtitle: React.FC<FloatingSubtitleProps> = ({
   narration,
@@ -44,10 +47,6 @@ export const FloatingSubtitle: React.FC<FloatingSubtitleProps> = ({
   durationFrames,
 }) => {
   const frame = useCurrentFrame();
-  const fadeIn = interpolate(frame, [0, 8], [0, 1], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
 
   const timedPages = (subtitlePages || []).filter(
     (p) => p && p.tokens.length > 0 && p.tokens.length === p.starts.length,
@@ -55,6 +54,8 @@ export const FloatingSubtitle: React.FC<FloatingSubtitleProps> = ({
 
   let content: React.ReactNode = null;
   let textLength = narration.length;
+  let pageStart = 0;
+  let pageEnd = Math.max(1, durationFrames);
   if (timedPages.length > 0) {
     // 当前页 = 最后一页其首字已开始念；第一页未开始时不显示（等旁白开口）。
     let pageIndex = -1;
@@ -63,11 +64,16 @@ export const FloatingSubtitle: React.FC<FloatingSubtitleProps> = ({
     }
     if (pageIndex < 0) return null;
     const page = timedPages[pageIndex];
+    pageStart = page.starts[0];
+    pageEnd =
+      pageIndex + 1 < timedPages.length
+        ? timedPages[pageIndex + 1].starts[0]
+        : Math.max(pageStart + 1, durationFrames);
     textLength = page.tokens.join("").length;
     content = page.tokens.map((token, i) => (
       <span
         key={i}
-        style={{ opacity: frame >= page.starts[i] ? 1 : 0.45 }}
+        style={{ opacity: frame >= page.starts[i] ? 1 : 0.55 }}
       >
         {token}
       </span>
@@ -77,45 +83,68 @@ export const FloatingSubtitle: React.FC<FloatingSubtitleProps> = ({
     if (pages.length === 0) return null;
     const perPage = Math.max(1, durationFrames) / pages.length;
     const pageIndex = Math.min(pages.length - 1, Math.floor(frame / perPage));
+    pageStart = Math.floor(pageIndex * perPage);
+    pageEnd = Math.floor((pageIndex + 1) * perPage);
     content = pages[pageIndex];
     textLength = pages[pageIndex].length;
   }
 
+  // 0.25s（30fps ≈ 8 帧）淡入淡出，与融合样片一致；页太短时自动收窄不溢出。
+  const fadeFrames = Math.max(
+    1,
+    Math.min(8, Math.floor((pageEnd - pageStart) / 3)),
+  );
+  const opacity =
+    pageEnd - pageStart >= 4
+      ? interpolate(
+          frame,
+          [pageStart, pageStart + fadeFrames, pageEnd - fadeFrames, pageEnd],
+          [0, 1, 1, 0],
+          { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
+        )
+      : 1;
+  // 单行不换行：26px 为基准，长句按可用宽（1280 的 92% 减内边距）等比缩小。
+  const fontSize = Math.max(
+    18,
+    Math.min(26, Math.floor(1140 / Math.max(1, textLength))),
+  );
+
   return (
-    <>
+    <div
+      style={{
+        position: "absolute",
+        left: 0,
+        right: 0,
+        bottom: 18,
+        display: "flex",
+        justifyContent: "center",
+        pointerEvents: "none",
+        zIndex: 9,
+        opacity,
+      }}
+    >
       <div
         style={{
-          position: "absolute",
-          left: 0,
-          right: 0,
-          bottom: 0,
-          height: "26%",
-          background:
-            "linear-gradient(to top, rgba(8,18,28,0.52) 0%, rgba(8,18,28,0.22) 55%, transparent 100%)",
-          pointerEvents: "none",
-          zIndex: 8,
-        }}
-      />
-      <div
-        style={{
-          position: "absolute",
-          left: "4.5%",
-          bottom: "4.5%",
-          maxWidth: "78%",
+          maxWidth: "92%",
+          height: 48,
+          display: "flex",
+          alignItems: "center",
+          padding: "0 18px",
+          borderRadius: 14,
+          background: "rgba(10,26,38,0.45)",
           fontFamily: FONT_FAMILY,
-          fontSize: textLength > 26 ? 25 : textLength > 18 ? 28 : 31,
+          fontSize,
           fontWeight: 700,
-          lineHeight: 1.35,
-          letterSpacing: "0.03em",
+          lineHeight: 1,
+          letterSpacing: "0.02em",
+          whiteSpace: "nowrap",
+          overflow: "hidden",
           color: "#FFFFFF",
-          textShadow: "0 2px 10px rgba(0,0,0,0.75), 0 0 3px rgba(0,0,0,0.6)",
-          opacity: fadeIn,
-          zIndex: 9,
-          pointerEvents: "none",
+          textShadow: "0 1px 4px rgba(0,0,0,0.55)",
         }}
       >
         {content}
       </div>
-    </>
+    </div>
   );
 };

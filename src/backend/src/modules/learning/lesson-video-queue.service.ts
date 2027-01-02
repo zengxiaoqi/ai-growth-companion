@@ -200,9 +200,11 @@ type PreparedVideoCacheFile = {
  *              非白板课程也会换画面，因此旧缓存必须整体失效。
  *   prop-v7 —— 科学非白板场景使用学科概念卡，数学计数场景接入角色和语义文案；
  *              磁铁图示与数轴算式推断也发生变化，旧缓存必须整体失效。
+ *   continuous-v1 —— 镜头制连续模式+主体真动+半透明字幕成为默认画面；
+ *              不升版会命中旧幻灯片 MP4（鲨鱼一家线上实测），必须整体失效。
  */
 const RENDERER_SCHEMA_VERSION = String(
-  process.env.VIDEO_RENDERER_SCHEMA_VERSION ?? 'prop-v7',
+  process.env.VIDEO_RENDERER_SCHEMA_VERSION ?? 'continuous-v1',
 ).trim();
 
 /**

@@ -539,6 +539,40 @@ describe('RemotionRenderService', () => {
     });
   });
 
+  it('synthesizes an underwater background and shark subject for a story scene without a declared place', async () => {
+    const visualAssets = {
+      resolveSceneEnvironment: jest.fn().mockResolvedValue({
+        background: { staticPath: 'generated/sea.svg', provider: 'generated' },
+        overlays: [],
+      }),
+      resolveSlideSubject: jest.fn().mockImplementation(async (label: string) => ({
+        staticPath: `generated/${label}.svg`, provider: 'generated',
+      })),
+    };
+    const svc = new RemotionRenderService(
+      generateVideoDataTool as unknown as GenerateVideoDataTool,
+      voiceService as unknown as VoiceService,
+      visualAssets as any,
+    );
+    const data: any = {
+      title: '鲨鱼一家', subtitle: '', introBg: '#000', outroBg: '#000',
+      slides: [{
+        title: '软骨骨架', bgColor: '#E8F8FF', accentColor: '#00B4D8', layout: 'hero',
+        narration: '软骨比较有弹性，能让身体弯曲；鲨鱼游得灵活还和身体形状有关。',
+        environment: { overlays: [] },
+        animationTemplate: { id: 'language.story-scene', params: {} },
+        items: [{ emoji: '🦈', label: '鲨鱼妈妈' }, { emoji: '🐟', label: '鱼' }],
+        visual: { characters: [], items: ['软骨骨架'] },
+      }],
+    };
+    await (svc as any).resolveSlideSubjects(data, { topic: '鲨鱼一家' });
+    expect(visualAssets.resolveSceneEnvironment).toHaveBeenCalledWith(
+      expect.objectContaining({ background: '海底' }), '鲨鱼一家', undefined, expect.anything(),
+    );
+    expect(data.slides[0].backgroundAssetSrc).toBe('generated/sea.svg');
+    expect(Object.keys(data.slides[0].characterAssets)).toContain('鲨鱼');
+  });
+
   it('falls back to generic topic video data when lesson watch content is unavailable', async () => {
     generateVideoDataTool.execute.mockResolvedValue({
       title: '认识动物',
@@ -588,6 +622,10 @@ describe('RemotionRenderService', () => {
             accentColor: '#FF6B6B',
             layout: 'hero',
             narration: '这是小猫。',
+            // 通用兜底也补场景声明走连续层，草原命中本地场景图。
+            backgroundAssetSrc: 'assets/lesson/backgrounds/grassland.svg',
+            environment: { overlays: [], background: '草原' },
+            overlayAssetSrc: [],
           },
         ],
       },

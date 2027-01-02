@@ -37,6 +37,7 @@ import { buildSceneTimeline, type SceneTimelineEntry } from './visual-qa.service
 import { resolveRemotionProjectDir } from './remotion-paths';
 import { arbitrateNativeTemplate, collectSceneCast } from './video/native-template-arbiter';
 import { findAnimalMentions } from './animal-subjects.config';
+import { inferScenePlaceName } from './video/scene-place';
 import { throwIfVideoAborted } from './video-reliability';
 import type { BlenderScenePlan } from './video/blender-eligibility';
 import { BLENDER_FRAME_PATTERN } from './video/blender-job';
@@ -588,6 +589,7 @@ export class RemotionRenderService implements OnModuleInit {
       ageGroup: payload.ageGroup === '3-4' ? '3-4' : '5-6',
     });
 
+    await this.resolveSlideSubjects(videoData, payload, { synthesizeEnvironment: true });
     videoData.renderMode = resolveVideoRenderMode();
     return { compositionId: 'TopicVideo', inputProps: videoData };
   }
@@ -1736,7 +1738,27 @@ export class RemotionRenderService implements OnModuleInit {
    * （provider=svgFallback）绝不进主体层——宁可无主体退回底图+镜头，
    * 不拿错图/占位冒充。非连续幕保持原行为不变。
    */
-  private async resolveSlideSubjects(data: TeachingVideoData, payload: LessonVideoPayload) {
+  /** 连续幕缺地点声明时的通用场景名（见 resolveSlideSubjects 注释）。 */
+  private continuousBackgroundName(slide: TeachingSlide, topic: string): string {
+    const text = [
+      topic, slide.title, slide.subtitle || '', slide.narration,
+      ...(slide.visual?.characters || []),
+      ...(slide.items || []).map((item) => item.label),
+    ].join(' ');
+    const place = inferScenePlaceName(text);
+    if (place) return place;
+    if (/(鲨鱼|鲸|海豚|章鱼|水母|海星|贝壳|螃蟹|海龟|珊瑚|鱼|虾|蛙|蝌蚪)/.test(text)) return '海底';
+    if (/(鸟|蝴蝶|蜜蜂|蜻蜓|飞机|风筝|云朵|彩虹)/.test(text)) return '天空';
+    if (/(火山|熔岩)/.test(text)) return '火山';
+    if (/(猫|狗|兔|熊|狮|虎|象|猴|狐|狼|鹿|羊|牛|马|猪|鸡|鸭|鹅|蜗牛|蚂蚁|花|树|草)/.test(text)) return '草原';
+    return `${topic || slide.title}场景`;
+  }
+
+  private async resolveSlideSubjects(
+    data: TeachingVideoData,
+    payload: LessonVideoPayload,
+    opts: { synthesizeEnvironment?: boolean } = {},
+  ) {
     const budget = new LessonAssetBudget();
     const genericPeople = /^(老师|小朋友|孩子|小朋友们|妈妈|爸爸|爷爷|奶奶|narrator|teacher|child|children)$/i;
     await Promise.all(data.slides.map(async (slide: TeachingSlide) => {
@@ -1744,15 +1766,39 @@ export class RemotionRenderService implements OnModuleInit {
       const options = {
         budget, styleId: slide.subjectStyleId, allowExternalAssets: payload.assetPolicy !== 'local',
       };
-      if (slide.environment) {
-        const environment = await this.visualAssets.resolveSceneEnvironment(slide.environment, payload.topic, undefined, options);
-        slide.backgroundAssetSrc = environment.background?.staticPath;
-        slide.overlayAssetSrc = environment.overlays.map((asset) => asset.staticPath);
-      }
       const templateId = slide.animationTemplate?.id;
       const continuousEligible = !templateId
         || templateId === 'language.story-scene'
         || templateId === 'action.show';
+      // 连续模式以底图为门槛：分镜没声明地点、幕文本也读不出地点时
+      // （如鲨鱼幕只讲软骨），旧逻辑不发背景请求→无底图→整幕回退
+      // 图标幻灯片，主体真动永远不生效。给合格幕补一个通用场景声明：
+      // 先按主题+幕文本读地点，再按主体栖息地，最后用主题场景兜底；
+      // 同课同名走生成缓存/预算去重，不逐幕烧预算。abstract 显式无地点不补。
+      if (
+        continuousEligible
+        && (slide.environment || opts.synthesizeEnvironment)
+        && !slide.environment?.background
+        && slide.environment?.backgroundType !== 'abstract'
+        && resolveVideoRenderMode() === 'continuous'
+      ) {
+        slide.environment = {
+          ...(slide.environment || { overlays: [] }),
+          background: this.continuousBackgroundName(slide, payload.topic),
+        };
+      }
+      if (slide.environment) {
+        const environment = await this.visualAssets.resolveSceneEnvironment(slide.environment, payload.topic, undefined, options);
+        // 占位底图不进连续层：宁可回退旧场景，也不全屏放「素材缺失」。
+        if (environment.background && environment.background.provider !== 'svgFallback') {
+          slide.backgroundAssetSrc = environment.background.staticPath;
+        } else if (environment.background) {
+          this.logger.warn(
+            `[resolveSlideSubjects] background placeholder rejected for "${slide.title}", continuous layer falls back`,
+          );
+        }
+        slide.overlayAssetSrc = environment.overlays.map((asset) => asset.staticPath);
+      }
       if (continuousEligible && slide.backgroundAssetSrc) {
         const candidates: string[] = [];
         const pushCandidate = (label?: string) => {
@@ -1761,8 +1807,16 @@ export class RemotionRenderService implements OnModuleInit {
           candidates.push(name);
         };
         for (const name of slide.visual?.characters || []) pushCandidate(name);
+        // 旁白点名的动物是主体事实（如鲨鱼幕 items 只有带 emoji 的
+        // 「鲨鱼妈妈/鱼」时，旧候选为空，主体层恒空）。
+        for (const actor of findAnimalMentions(
+          `${payload.topic} ${slide.title} ${slide.narration}`,
+        )) pushCandidate(actor.label);
         for (const item of slide.items || []) {
           if (!item.emoji && !item.assetSrc) pushCandidate(item.label);
+        }
+        for (const item of slide.items || []) {
+          if (item.emoji && !item.assetSrc) pushCandidate(item.label);
         }
         const subjects = candidates.slice(0, 2);
         if (subjects.length > 0) {

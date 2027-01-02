@@ -10,7 +10,7 @@
     "typecheck:3d": "tsc -p tsconfig.check3d.json --noEmit",
     "render:3d-check": "node scripts/render-3d-lesson.cjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test:shot-plan": "tsc src/scenes/continuous/shot-plan.ts src/scenes/continuous/shot-plan.spec.ts --module commonjs --target es2022 --esModuleInterop --skipLibCheck --outDir /tmp/shot-plan-test && node --test /tmp/shot-plan-test/shot-plan.spec.js"
+    "test:shot-plan": "tsc src/scenes/continuous/shot-plan.ts src/scenes/continuous/shot-plan.spec.ts src/scenes/continuous/subject-motion.ts src/scenes/continuous/subject-motion.spec.ts --module commonjs --target es2022 --esModuleInterop --skipLibCheck --outDir /tmp/shot-plan-test && node --test /tmp/shot-plan-test/shot-plan.spec.js /tmp/shot-plan-test/subject-motion.spec.js"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",

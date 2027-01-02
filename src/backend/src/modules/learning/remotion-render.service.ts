@@ -62,6 +62,10 @@ type OriginalTeachingSlide = TeachingVideoData['slides'][number];
 type TeachingSlide = OriginalTeachingSlide & {
   backgroundAssetSrc?: string;
   overlayAssetSrc?: string[];
+  /** 连续模式独立主体层素材（标签→staticPath）；占位图不入此表。 */
+  characterAssets?: Record<string, string>;
+  /** 主体运动方式显式提示；缺省由渲染层按标签+语境通用解析。 */
+  subjectMotion?: string;
   environment?: SceneEnvironmentInput;
   subjectStyleId?: string;
   durationFrames?: number;
@@ -1723,8 +1727,18 @@ export class RemotionRenderService implements OnModuleInit {
   }
 
   /** 仲裁和整课裁剪后才解析通用页，避免为原生模板和被裁掉的幕消耗预算。 */
+  /**
+   * 素材解析。连续镜头幕（无模板 / story-scene / action.show 且有底图）
+   * 额外解析独立主体层：主体不烤在底图里，渲染层按通用运动原语真动
+   * （飞行/游动/爬行/跳跃/形态变化/喷发，见 video-remotion subject-motion）。
+   * 主体候选 = visual.characters（滤掉老师/小朋友等通用人物）→ 无 emoji
+   * 的 items 标签，最多 2 个（形态变化需要两阶段）；占位图
+   * （provider=svgFallback）绝不进主体层——宁可无主体退回底图+镜头，
+   * 不拿错图/占位冒充。非连续幕保持原行为不变。
+   */
   private async resolveSlideSubjects(data: TeachingVideoData, payload: LessonVideoPayload) {
     const budget = new LessonAssetBudget();
+    const genericPeople = /^(老师|小朋友|孩子|小朋友们|妈妈|爸爸|爷爷|奶奶|narrator|teacher|child|children)$/i;
     await Promise.all(data.slides.map(async (slide: TeachingSlide) => {
       if (slide.renderSource === 'blender-3d') return;
       const options = {
@@ -1734,6 +1748,43 @@ export class RemotionRenderService implements OnModuleInit {
         const environment = await this.visualAssets.resolveSceneEnvironment(slide.environment, payload.topic, undefined, options);
         slide.backgroundAssetSrc = environment.background?.staticPath;
         slide.overlayAssetSrc = environment.overlays.map((asset) => asset.staticPath);
+      }
+      const templateId = slide.animationTemplate?.id;
+      const continuousEligible = !templateId
+        || templateId === 'language.story-scene'
+        || templateId === 'action.show';
+      if (continuousEligible && slide.backgroundAssetSrc) {
+        const candidates: string[] = [];
+        const pushCandidate = (label?: string) => {
+          const name = this.toText(label).trim();
+          if (!name || genericPeople.test(name) || candidates.includes(name)) return;
+          candidates.push(name);
+        };
+        for (const name of slide.visual?.characters || []) pushCandidate(name);
+        for (const item of slide.items || []) {
+          if (!item.emoji && !item.assetSrc) pushCandidate(item.label);
+        }
+        const subjects = candidates.slice(0, 2);
+        if (subjects.length > 0) {
+          const resolved = await Promise.all(subjects.map(async (label) => {
+            const asset = await this.visualAssets.resolveSlideSubject(label, payload.topic, options);
+            return { label, asset };
+          }));
+          const characterAssets: Record<string, string> = { ...(slide.characterAssets || {}) };
+          for (const { label, asset } of resolved) {
+            if (asset.provider === 'svgFallback') {
+              this.logger.warn(
+                `[resolveSlideSubjects] subject "${label}" unresolved (placeholder rejected), continuous layer falls back to background+camera`,
+              );
+              continue;
+            }
+            characterAssets[label] = asset.staticPath;
+          }
+          if (Object.keys(characterAssets).length > 0) {
+            slide.characterAssets = characterAssets;
+          }
+          return;
+        }
       }
       if (slide.animationTemplate || !slide.items) return;
       await Promise.all(slide.items.map(async (item) => {

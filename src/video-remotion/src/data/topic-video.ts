@@ -136,6 +136,12 @@ export type TeachingSlide = {
   overlayAssetSrc?: string[];
   /** 按角色身份解析的素材；包含生成图或明确标注缺图的占位，不按位置猜主角。 */
   characterAssets?: Record<string, string>;
+  /**
+   * 主体运动方式显式提示（fly/swim/crawl/hop/morph/erupt/float）。
+   * 缺省时连续模式按主体标签+标题/旁白语境通用解析（subject-motion.ts），
+   * 不按主题硬编码；后端只在确知时下发。
+   */
+  subjectMotion?: string;
   title: string;
   emoji?: string;
   subtitle?: string;

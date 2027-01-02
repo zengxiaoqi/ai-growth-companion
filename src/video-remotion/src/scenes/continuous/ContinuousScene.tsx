@@ -17,9 +17,17 @@ import {
   seededUnit,
   shotAtFrame,
   splitShots,
-  subjectTravel,
   type EnvironmentKind,
 } from "./shot-plan";
+import {
+  SUBJECT_ANCHORS,
+  eruptionParticlesAt,
+  isMorphScene,
+  morphStageAt,
+  resolveSubjectMotionKind,
+  subjectPoseAt,
+  type SubjectMotionKind,
+} from "./subject-motion";
 
 /**
  * 连续镜头场景（阶段一）。
@@ -33,8 +41,9 @@ import {
  * - 无 backgroundAssetSrc → 现有 SlideScene；
  * - 结构化教学模板（白板/概念卡/计数/流程等，画面本身承载信息）→ SlideScene；
  * - 只有场景类（无模板 / story-scene / action.show）+ 有底图才走连续镜头。
- * 主体若只存在于底图里（如写实底图中的动物），它本身不会动——动态来自
- * 镜头、环境与前景层；有独立主体素材时主体会真实位移。
+ * 主体是独立抠图素材层（characterAssets/items.assetSrc），按通用运动
+ * 原语真动（subject-motion.ts：飞行/游动/爬行/跳跃/形态变化/喷发，
+ * 位移+本体变形）；无主体素材时退回底图+镜头+环境层，不放占位图。
  */
 
 const CONTINUOUS_ELIGIBLE_TEMPLATES = new Set([
@@ -196,14 +205,16 @@ const LandLayer: React.FC<{
 
 const EnvironmentLayer: React.FC<{
   kind: EnvironmentKind; frame: number; seed: number; progress: number;
-}> = ({ kind, frame, seed, progress }) => {
+  /** 喷发主题不要花瓣/草坡前景（与火山地貌冲突），只留光感扫过。 */
+  suppressLand?: boolean;
+}> = ({ kind, frame, seed, progress, suppressLand }) => {
   const { width, height, fps } = useVideoConfig();
   const t = frame / fps;
   return (
     <AbsoluteFill style={{ overflow: "hidden", pointerEvents: "none", zIndex: 3 }}>
       {kind === "underwater" ? (
         <UnderwaterLayer t={t} seed={seed} width={width} height={height} />
-      ) : (
+      ) : suppressLand ? null : (
         <LandLayer t={t} seed={seed} width={width} height={height} progress={progress} />
       )}
       {/* 光感扫过：一条柔光带缓慢横扫全屏，两种环境共用 */}
@@ -225,7 +236,14 @@ const EnvironmentLayer: React.FC<{
   );
 };
 
-/* ── 主体层 ─────────────────────────────────────────────────── */
+/* ── 主体层：独立抠图主体真动 ───────────────────────────────────
+ *
+ * 主体不是烤在底图里：characterAssets / items.assetSrc 是独立素材层，
+ * 按 subject-motion.ts 的通用原语做「位移路径 + 本体变形」（飞行巡航
+ * 掉头、游动摆尾弯曲、爬行蠕动伸缩、跳跃腾空落地压扁、形态变化多
+ * 阶段交叉淡化生长、喷发粒子喷泉）。无主体素材时整层为空，画面退回
+ * 底图+镜头+环境层，不崩、不放占位图。
+ */
 
 type SubjectAsset = { src: string; label: string };
 
@@ -242,6 +260,57 @@ function collectSubjects(data: TeachingSlide): SubjectAsset[] {
   return out.slice(0, 4);
 }
 
+/** 喷发粒子层：熔岩弹 + 烟柱，锚在主体顶部喷口。 */
+const EruptionLayer: React.FC<{
+  t: number; seed: number; ventX: number; ventY: number;
+}> = ({ t, seed, ventX, ventY }) => {
+  const { width, height } = useVideoConfig();
+  return (
+    <>
+      {eruptionParticlesAt(t, seed).map((particle, i) => {
+        const size = particle.radiusRatio * height * 2;
+        const isLava = particle.kind === "lava";
+        return (
+          <div
+            key={`erupt-${i}`}
+            style={{
+              position: "absolute",
+              left: ventX + particle.xRatio * width - size / 2,
+              top: ventY + particle.yRatio * height - size / 2,
+              width: size,
+              height: size,
+              borderRadius: "50%",
+              background: isLava
+                ? "radial-gradient(circle at 40% 35%, #FFE9A8, #FF7A1A 55%, #C22E00)"
+                : "radial-gradient(circle at 42% 38%, rgba(210,205,200,0.85), rgba(90,85,90,0.55) 70%, transparent)",
+              opacity: particle.opacity,
+              filter: isLava ? undefined : "blur(6px)",
+              mixBlendMode: isLava ? "screen" : undefined,
+              pointerEvents: "none",
+            }}
+          />
+        );
+      })}
+      {/* 喷口熔岩光晕：呼吸脉动 */}
+      <div
+        style={{
+          position: "absolute",
+          left: ventX - height * 0.16,
+          top: ventY - height * 0.07,
+          width: height * 0.32,
+          height: height * 0.14,
+          borderRadius: "50%",
+          background:
+            "radial-gradient(ellipse at center, rgba(255,140,30,0.55), rgba(255,80,0,0.18) 60%, transparent)",
+          opacity: 0.65 + 0.35 * Math.sin(t * 2.4),
+          mixBlendMode: "screen",
+          pointerEvents: "none",
+        }}
+      />
+    </>
+  );
+};
+
 const SubjectLayer: React.FC<{
   data: TeachingSlide; frame: number; slideIndex: number; progress: number;
 }> = ({ data, frame, slideIndex, progress }) => {
@@ -252,56 +321,94 @@ const SubjectLayer: React.FC<{
   const fadeIn = interpolate(frame, [0, 10], [0, 1], {
     extrapolateLeft: "clamp", extrapolateRight: "clamp",
   });
+  const contextText = `${data.title || ""} ${data.narration || ""}`;
+  const morph = isMorphScene(
+    subjects.map((s) => s.label),
+    contextText,
+    data.subjectMotion,
+  );
+  const morphStages = morph ? morphStageAt(progress, subjects.length) : null;
+
   return (
     <AbsoluteFill style={{ pointerEvents: "none", zIndex: 4 }}>
       {subjects.map((subject, i) => {
-        // 景别定尺寸：主角 62% 高，配角递减；不由版面格子决定。
-        const sizeRatio = i === 0 ? 0.62 : Math.max(0.34, 0.5 - i * 0.06);
+        const kind: SubjectMotionKind = morph
+          ? "morph"
+          : resolveSubjectMotionKind(subject.label, contextText, data.subjectMotion);
+        const anchor = SUBJECT_ANCHORS[kind];
+        // 主角按运动方式定尺寸，配角递减；形态变化各阶段同锚点同尺寸交接。
+        const sizeRatio = morph
+          ? anchor.sizeRatio
+          : i === 0
+            ? anchor.sizeRatio
+            : Math.max(0.3, anchor.sizeRatio - i * 0.09);
         const size = height * sizeRatio;
-        const spread = subjects.length === 1 ? 0 : (i - (subjects.length - 1) / 2) * 0.24;
-        const travel = subjectTravel(progress, slideIndex, i);
-        const bob = Math.sin(t * 2.1 + i * 1.8) * height * 0.012;
-        const sway = Math.sin(t * 1.4 + i * 2.2) * 2.4;
-        const x = width * (0.5 + spread + travel.xRatio);
-        const y = height * 0.6 + bob;
+        const spread = morph || subjects.length === 1
+          ? 0
+          : (i - (subjects.length - 1) / 2) * 0.26;
+        const pose = subjectPoseAt(kind, t, progress, i);
+        const stage = morphStages ? morphStages[i] : null;
+        const opacity = fadeIn * (stage ? stage.opacity : 1);
+        if (opacity <= 0.01) return null;
+        const stageScale = stage ? stage.scale : 1;
+        const x = width * (anchor.x + spread + pose.xRatio);
+        const y = height * (anchor.y + pose.yRatio);
+        const groundY = height * (anchor.y + sizeRatio * 0.42);
+        const airLift = Math.max(0, -pose.yRatio);
         return (
-          <div
-            key={`${subject.src}-${i}`}
-            style={{
-              position: "absolute",
-              left: x,
-              top: y,
-              width: size,
-              transform: `translate(-50%, -50%) rotate(${sway}deg) scaleX(${travel.direction})`,
-              opacity: fadeIn,
-              textAlign: "center",
-            }}
-          >
-            <Img
-              src={resolveSrc(subject.src)}
-              alt={subject.label}
-              style={{
-                width: size,
-                height: size,
-                objectFit: "contain",
-                filter: "drop-shadow(0 22px 18px rgba(10,30,45,0.4))",
-              }}
-            />
-            {subject.label ? (
+          <React.Fragment key={`${subject.src}-${i}`}>
+            {/* 接触阴影：贴地主体（爬/跳/喷发/形态）有影，腾空时影缩小变淡 */}
+            {kind !== "fly" && kind !== "swim" ? (
               <div
                 style={{
-                  fontFamily: FONT_FAMILY,
-                  fontSize: 24,
-                  fontWeight: 800,
-                  color: "#FFFFFF",
-                  textShadow: "0 2px 8px rgba(0,0,0,0.7)",
-                  transform: `scaleX(${travel.direction})`,
+                  position: "absolute",
+                  left: x - size * 0.34,
+                  top: groundY,
+                  width: size * 0.68,
+                  height: size * 0.09,
+                  borderRadius: "50%",
+                  background:
+                    "radial-gradient(ellipse at center, rgba(8,20,28,0.5), transparent 70%)",
+                  opacity: opacity * Math.max(0.25, 1 - airLift * 3.2),
+                  transform: `scaleX(${Math.max(0.55, 1 - airLift * 1.6)})`,
+                  pointerEvents: "none",
                 }}
-              >
-                {subject.label}
-              </div>
+              />
             ) : null}
-          </div>
+            <div
+              style={{
+                position: "absolute",
+                left: x,
+                top: y,
+                width: size,
+                height: size,
+                transform:
+                  `translate(-50%, -50%) rotate(${pose.rotateDeg}deg) ` +
+                  `skewX(${pose.skewXDeg}deg) ` +
+                  `scale(${pose.scaleX * stageScale}, ${pose.scaleY * stageScale})`,
+                opacity,
+              }}
+            >
+              <Img
+                src={resolveSrc(subject.src)}
+                alt={subject.label}
+                style={{
+                  width: size,
+                  height: size,
+                  objectFit: "contain",
+                  filter: "drop-shadow(0 18px 16px rgba(10,30,45,0.35))",
+                }}
+              />
+            </div>
+            {kind === "erupt" ? (
+              <EruptionLayer
+                t={t}
+                seed={slideIndex * 331 + i * 97 + 13}
+                ventX={x}
+                ventY={y - size * 0.21}
+              />
+            ) : null}
+          </React.Fragment>
         );
       })}
       {/* overlay 道具作前景层：比主体更快横移，制造视差 */}
@@ -381,6 +488,14 @@ export const ContinuousScene: React.FC<{
         frame={frame}
         seed={index * 1009 + 77}
         progress={progress}
+        suppressLand={collectSubjects(data).some(
+          (subject) =>
+            resolveSubjectMotionKind(
+              subject.label,
+              `${data.title || ""} ${data.narration || ""}`,
+              data.subjectMotion,
+            ) === "erupt",
+        )}
       />
       <SubjectLayer data={data} frame={frame} slideIndex={index} progress={progress} />
       <FloatingSubtitle

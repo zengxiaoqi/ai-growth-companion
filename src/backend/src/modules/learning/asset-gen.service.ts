@@ -13,7 +13,7 @@
  */
 
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
-import { assetSwitchStatus } from './asset-switch-status';
+import { assetSwitchStatus, recordImageGenError } from './asset-switch-status';
 import { appendAssetMiss } from './asset-miss-log';
 import { promises as fs } from 'fs';
 import * as path from 'path';
@@ -857,7 +857,10 @@ export class AssetGenService implements OnApplicationBootstrap {
         }),
         signal: requestSignal,
       });
-      if (!response.ok) throw new Error(`image API status ${response.status}`);
+      if (!response.ok) {
+        const detail = (await response.text().catch(() => '')).slice(0, 160);
+        throw new Error(`image API status ${response.status}: ${detail}`);
+      }
       const payload = (await response.json()) as any;
       const item = payload?.data?.[0];
       if (item?.b64_json) {
@@ -875,6 +878,7 @@ export class AssetGenService implements OnApplicationBootstrap {
       throw new Error('image API returned neither b64_json nor url');
     } catch (error: any) {
       signal?.throwIfAborted();
+      recordImageGenError(error?.message || 'unknown');
       this.logger.warn(`[AssetGen] "${subject}" layer2 image gen failed: ${error?.message || 'unknown'}`);
       return null;
     } finally {

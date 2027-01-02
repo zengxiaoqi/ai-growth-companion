@@ -56,6 +56,13 @@ jobs:
           else
             echo "No LLM secret set, keep current config"; exit 0
           fi
+          # 文生图层2：SenseNova U1.5-Lite 公测免费配额，复用已有 SENSENOVA_API_KEY。
+          # 此前从未同步 IMAGE_GEN_*，线上 imageGen=off，主体/底图生成不出来回退图标占位。
+          IMG_URL=""; IMG_KEY=""; IMG_MODEL=""
+          if [ -n "$SENSENOVA_API_KEY" ]; then
+            IMG_URL="https://token.sensenova.cn/v1/images/generations"
+            IMG_KEY="$SENSENOVA_API_KEY"; IMG_MODEL="sensenova-u1.5-lite"
+          fi
           printf '%s\n' \
             'cd /data/ai-growth-companion' \
             'cp .env .env.bak-llm' \
@@ -66,7 +73,8 @@ jobs:
             "sed -i \"s|^LLM_API_KEY=.*|LLM_API_KEY=$KEY|\" .env" \
             "grep -q \"^LLM_REASONING_EFFORT=\" .env && sed -i \"s|^LLM_REASONING_EFFORT=.*|LLM_REASONING_EFFORT=$EFFORT|\" .env || echo \"LLM_REASONING_EFFORT=$EFFORT\" >> .env" \
             'grep -q "^VIDEO_QA_GATE=" .env && sed -i "s|^VIDEO_QA_GATE=.*|VIDEO_QA_GATE=warn|" .env || echo "VIDEO_QA_GATE=warn" >> .env' \
-            'grep -E "^LLM_(BASE_URL|MODEL|REASONING)" .env' \
+            "if [ -n \"$IMG_KEY\" ]; then for kv in \"IMAGE_GEN_API_URL=$IMG_URL\" \"IMAGE_GEN_API_KEY=$IMG_KEY\" \"IMAGE_GEN_MODEL=$IMG_MODEL\" \"IMAGE_GEN_SIZE=1024x1024\"; do k=\${kv%%=*}; grep -q \"^\$k=\" .env && sed -i \"s|^\$k=.*|\$kv|\" .env || echo \"\$kv\" >> .env; done; fi" \
+            'grep -E "^LLM_(BASE_URL|MODEL|REASONING)" .env; grep -E "^IMAGE_GEN_(API_URL|MODEL|SIZE)" .env; grep -q "^IMAGE_GEN_API_KEY=." .env && echo "IMAGE_GEN_API_KEY=configured"' \
             | instabox exec yes --stdin --timeout 180 -- sh -s
 
       - name: Deploy to machine yes

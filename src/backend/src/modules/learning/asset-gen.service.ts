@@ -23,6 +23,7 @@ import { extractJsonObject } from '../../agent-framework/core';
 import { stripThinking } from '../../agent-framework/core/utils/thinking-parser';
 import { resolveRemotionPublicDir } from './remotion-paths';
 import { ANIMAL_SUBJECTS, CN_ANIMAL_MAP } from './animal-subjects.config';
+import { removeWhiteBackground } from './image-cutout';
 import { buildPropGeometry, type PropGeometry } from './video/prop-geometry';
 import {
   DEFAULT_VISUAL_STYLE_ID,
@@ -68,7 +69,7 @@ type GenerationStyle = VisualStyleSpec & { assetKind?: GenerationOptions['assetK
 export type SvgValidation = { ok: true } | { ok: false; reason: string };
 
 /** 风格版本进缓存键：改 prompt/校验规则时 +1，旧缓存自然失效 */
-const STYLE_VERSION = 'v2';
+const STYLE_VERSION = 'v3'; // v3: 文生图优先，旧 SVG 图标缓存失效重生成抠图主体
 const MAX_SVG_BYTES = 32 * 1024;
 const MAX_SVG_ELEMENTS = 60;
 const MIN_SVG_SHAPES = 2;
@@ -563,6 +564,31 @@ export class AssetGenService implements OnApplicationBootstrap {
     style: GenerationStyle,
     opts: Pick<GenerationOptions, 'svgOnly' | 'signal' | 'onFailure'> & { skipSvg?: boolean } = {},
   ): Promise<GeneratedIcon | null> {
+    // 文生图已配置时优先层2：连续场景要的是写实底图+抠图主体，
+    // LLM 现画 SVG 只是扁平图标，贴进场景就是用户投诉的「图标圆圈」。
+    // 层2 失败/被 vision 拒再回退层1 SVG，道具（svgOnly）不受影响。
+    if (!opts.svgOnly && this.imageGenConfigured) {
+      const image = await this.generateImage(subject, style, opts.signal);
+      opts.signal?.throwIfAborted();
+      if (image) {
+        const verdict = await this.visionAccept(image, subject, style, opts.signal);
+        opts.signal?.throwIfAborted();
+        if (verdict.pass) {
+          // 非透明渠道的主体/装饰是白底图：vision 验收后去背成抠图再存，
+          // 否则贴进连续场景就是一块白方块。背景图保持满幅不透明；
+          // 已透明的图无白底可去，removeWhiteBackground 原样返回。
+          const stored = style.assetKind !== 'background' ? removeWhiteBackground(image) : image;
+          const saved = await this.save(key, subject, 'image', stored, style, verdict.passed, opts.signal);
+          opts.signal?.throwIfAborted();
+          if (saved) return saved;
+          opts.onFailure?.('image-save-failed');
+        } else {
+          opts.onFailure?.(`image-admission-rejected: ${verdict.reason}`);
+          this.logger.warn(`[AssetGen] "${subject}" layer2 image rejected by vision: ${verdict.reason}`);
+        }
+      } else opts.onFailure?.('image-generation-failed');
+      if (opts.skipSvg) return null;
+    }
     // 层1：LLM 现画 SVG（首画 + 最多一轮带拒绝原因的重画）
     const drawn = opts.skipSvg ? null : await this.drawAcceptedSvg(subject, style, opts.signal, opts.onFailure);
     opts.signal?.throwIfAborted();
@@ -584,27 +610,6 @@ export class AssetGenService implements OnApplicationBootstrap {
     if (opts.svgOnly) {
       this.logger.warn(`[AssetGen] "${subject}" svg-only layer failed — caller falls back to placeholder`);
       return null;
-    }
-
-    // 层2：文生图（未配置则整层关闭）。
-    // 这一层不做重画：单次 120s、按张计费，且失败多是"提示词表达不到位"，
-    // 换一句话重来一遍也未必好——不如直接让调用方回退矢量库。
-    if (this.imageGenConfigured) {
-      const image = await this.generateImage(subject, style, opts.signal);
-      opts.signal?.throwIfAborted();
-      if (image) {
-        const verdict = await this.visionAccept(image, subject, style, opts.signal);
-        opts.signal?.throwIfAborted();
-        if (verdict.pass) {
-          const saved = await this.save(key, subject, 'image', image, style, verdict.passed, opts.signal);
-          opts.signal?.throwIfAborted();
-          if (saved) return saved;
-          opts.onFailure?.('image-save-failed');
-        } else {
-          opts.onFailure?.(`image-admission-rejected: ${verdict.reason}`);
-          this.logger.warn(`[AssetGen] "${subject}" layer2 image rejected by vision: ${verdict.reason}`);
-        }
-      } else opts.onFailure?.('image-generation-failed');
     }
 
     this.logger.warn(`[AssetGen] "${subject}" all layers failed — caller falls back to vector/placeholder`);
@@ -842,7 +847,13 @@ export class AssetGenService implements OnApplicationBootstrap {
           size,
           ...(isGptImage
             ? { output_format: 'png', ...(transparent ? { background: 'transparent' } : {}) }
-            : { response_format: 'b64_json' }),
+            : {
+                response_format: 'b64_json',
+                output_format: 'png',
+                // SenseNova U1 默认带官方水印，公测期 watermark=false 免费去水印；
+                // 儿童画面绝不能带水印。其他兼容接口忽略未知字段。
+                ...(/^sensenova/i.test(model) ? { watermark: false } : {}),
+              }),
         }),
         signal: requestSignal,
       });
